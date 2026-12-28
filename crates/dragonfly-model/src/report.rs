@@ -58,6 +58,10 @@ pub struct Inputs<'a> {
 
 /// Of raw materials, and of the series in each file of one's own.
 const MARKETS: usize = 5;
+/// How good the numbers for a duty were, for every report on one. A test compares it with the table of the trial.
+pub const TRIED: &str = "Tried on the duties since 2018, the middle number was up to 2.7 times what was really lost in the \
+     first whole year. After that it was 0.7 to 1.3 times the loss for the American duties on goods from China and the \
+     European ones on American goods, and 0.9 to 2.1 times for the American ones on steel and aluminium.";
 
 const NOT_MEASURED: &str = "nobody has measured yet how much of the trade went around";
 
@@ -372,13 +376,12 @@ fn notes(inputs: &Inputs, shocks: &[&PolicyShock], mode: Mode, c: &Cuts, ranking
     if duty {
         say(
             "What a duty takes away is worked out from CEPII's elasticities, and those are for the long run: the most is all of \
-             what they say, the middle number a quarter of the exponent and the least a tenth. Tried on the duties since 2018, \
-             the middle was close for the American ones on goods from China and the European ones on American goods, and up to \
-             twice too high for those on steel and aluminium. In the first year less is lost.",
+             what they say, the middle number a quarter of the exponent and the least a tenth.",
         );
+        say(TRIED);
         say(
-            "The range is made for whole industries. Of single goods hit by those duties about half lost less or more than it \
-             says, because trade in single goods goes up and down without any duty.",
+            "The range is made for whole industries. Of single goods hit by those duties a third to a half lost less or more \
+             than it says, because trade in single goods goes up and down without any duty.",
         );
         say(
             "The duty that was there before is not known and is taken as 0. If there was one, the loss is a little smaller.",

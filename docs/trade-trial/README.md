@@ -53,35 +53,38 @@ of the lists, [russia.csv](russia.csv) the bans, and [ways-around.csv](ways-arou
 ### Duties
 
 Lost trade in percent of what would have come without the duty, for the three guesses *others*, *untouched* and *both*. The
-last column is the plain formula `(1 + t)^(e - 1) - 1`, without any market around it and with all of the exponent.
+other columns are what was foretold: the mean for the three guesses, which differ a little because not every good has all of
+them. The last one is the plain formula `(1 + t)^(e - 1) - 1`, without any market around it and with all of the exponent.
 
 | case | year | really lost | least | likely | most | plain formula |
 | --- | --- | --- | --- | --- | --- | --- |
-| USA on China, 213 bn USD | 2019 | 23, 13, 16 | 11 | 24 | 61 | 62 |
+| USA on China, 213 bn USD | 2019 | 23, 13, 16 | 11 | 24 | 61 | 61 |
 | | 2020 | 30, 29, 27 | 13 | 28 | 68 | 69 |
-| | 2021 | 35, 31, 34 | 13 | 28 | 68 | 69 |
-| | 2022 | 33, 29, 33 | 13 | 29 | 68 | 69 |
+| | 2021 | 35, 31, 34 | 13 | 28 | 68 | 68 |
+| | 2022 | 33, 29, 33 | 13 | 29 | 68 | 68 |
 | | 2023 | 40, 25, 28 | 13 | 29 | 68 | 69 |
-| | 2024 | 40, 22, 30 | 13 | 29 | 68 | 70 |
-| EU on USA, 4.1 bn USD | 2019 | 16, 26, 17 | 15 | 33 | 75 | 74 |
-| | 2020 | 30, 37, 31 | 15 | 33 | 75 | 74 |
+| | 2024 | 40, 22, 30 | 13 | 29 | 68 | 69 |
+| EU on USA, 4.1 bn USD | 2019 | 16, 26, 17 | 15 | 33 | 75 | 75 |
+| | 2020 | 30, 37, 31 | 15 | 33 | 75 | 75 |
 | | 2021 | 29, 39, 32 | 15 | 32 | 74 | 74 |
 | USA on steel and aluminium, 22.9 bn USD | 2019 | 16, 20, 17 | 19 | 43 | 86 | 87 |
 | | 2020 | 41, 46, 44 | 19 | 43 | 86 | 87 |
-| | 2021 | 27, 20, 29 | 20 | 44 | 87 | 88 |
+| | 2021 | 27, 20, 29 | 20 | 44 | 87 | 87 |
 
-- **The plain formula is far too strong.** It foretold about two to five times the loss that came. The elasticities of ProTEE
-  describe how much less two countries trade that have had different duties for a long time, not what a new duty does within
-  some years.
+- **The plain formula is far too strong.** It foretold 1.7 to 5.4 times the loss that came, and 2.4 times in the middle. The
+  elasticities of ProTEE describe how much less two countries trade that have had different duties for a long time, not what a
+  new duty does within some years.
 - **The range holds for whole measures**: 34 of these 36 results are inside. The two outside are steel and aluminium in 2019,
   where less was lost than the least.
-- **The middle is the right order of size, and no more.** It was too high in 21 and too low in 15 of the 36. In the third
-  case, which nobody had computed before, it was right for 2020 and one and a half to two times too high for 2019 and 2021.
-  Why is not known. Many firms were allowed to go on without the duty when nobody in the country made the same steel, and
-  prices in 2021 were like in no other year.
+- **The middle is the right order of size, and no more.** It was too high in 21 and too low in 15 of the 36. In 2019, the
+  first whole year, it was one to two times the loss in the first two cases. From 2020 on it was 0.7 to 1.3 times the loss
+  there. The third case, which nobody had computed before, is worse: 2.1 to 2.7 times the loss in 2019, right for 2020 (0.9 to
+  1.1) and 1.5 to 2.1 times the loss in 2021. Why is not known. Many firms were allowed to go on without the duty when nobody
+  in the country made the same steel, and prices in 2021 were like in no other year.
 - **It takes time.** In the first whole year, 2019, less was lost than in the years after, with hardly an exception.
 
-Over all three cases a fifth of the exponent would have done as well as a quarter; a third or a tenth would have been worse:
+Over all three cases a fifth of the exponent would have done as well as a quarter; a third or a tenth would have been worse.
+Each case counts the same here, though the first one has twice as many years:
 
 | part of the exponent | mean miss, in points of a percent | of it too high (+) or too low (-) |
 | --- | --- | --- |
@@ -99,7 +102,8 @@ been looked at: there is none left that could judge the rule.
 **By industry** (China, *others*, industries that sold for more than 0.2 bn USD): 17 to 20 of 21 are inside, and the likely
 number is off by 8 to 18 points. With *untouched* 10 to 18 are inside. Much more than the likely number was lost in metals
 (division 24, by 35 points in the mean of the years), electronics (26, by 23), furniture (31, by 16) and wood (16, by 12),
-less in other vehicles such as bicycles (30, by 17) and chemicals (20, by 11).
+less in other vehicles such as bicycles (30, by 17) and chemicals (20, by 11). Of films and recordings (59, 0.3 bn USD) even
+more was sold than without the duty, in every year.
 
 **By single good** only about half of them are inside (47 to 70 %). A single good is sold more or less for many reasons.
 Nobody should take the number for one code of six digits for more than a hint.

@@ -156,15 +156,16 @@ The exponent `x`:
 
 | case | `x` | why |
 | --- | --- | --- |
-| least | `(e - 1) / 10` | the first year of the smallest effects that were seen |
+| least | `(e - 1) / 10` | the smallest losses that were seen in the first whole year |
 | most likely | `(e - 1) / 4` | the years after the first, as it was with the duties of 2018 |
 | most | `e - 1` | all of what the source says, after many years |
 
 These parts do not come from a theory, but from what happened after the American duties on goods from China and the European
 ones on American goods. For the American duties on steel and aluminium, which had no part in choosing them, the likely number
-was right for one year and up to twice too high for two. A study that follows what happened to trade when many countries
-changed their ordinary duties (Boehm, Levchenko and Pandalai-Nayar 2023) finds an exponent of -0.76 in the short run and about
--2 after seven to ten years. A quarter of ProTEE is -2.1 for the good in the middle.
+was right for 2020, but 2.1 to 2.7 times what was really lost in 2019 and 1.5 to 2.1 times in 2021. A study that follows what
+happened to trade when many countries changed their ordinary duties (Boehm, Levchenko and Pandalai-Nayar 2023) finds an
+exponent of -0.76 in the short run and about -2 after seven to ten years. A quarter of ProTEE is -2.1 for the good in the
+middle.
 
 The elasticity of a code is its own estimate in ProTEE. If there is none, it is the mean of the goods with the same four
 digits, if at least two of them have one, else that of the same two digits, else of all, and the report says which. The least
@@ -296,7 +297,7 @@ and proves nothing: prices often move when a measure is announced and not when i
   estimates.
 - **One industry is one kitchen.** `C26` is chips, telephones and medical scanners in one. A ban on one chip that is worth
   little and stops a whole car factory looks small here. That is why the watchlist and the bottlenecks exist.
-- **A single good is not foretold well.** Only about half of the single goods were inside the range in the trial. For the
+- **A single good is not foretold well.** Only 47 to 70 % of the single goods were inside the range in the trial. For the
   American duties on goods from China nine of ten whole industries were, or two of three, depending on how one guesses what
   would have come without the duties.
 - **Nothing happens over time.** The result is a year with the shock against the same year without it. How long it takes and

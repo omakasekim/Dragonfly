@@ -54,9 +54,10 @@ pub struct Elasticity {
 /// most.
 ///
 /// Its numbers are for the long run, for duties that are meant to stay. What the American duties of 2018 took away from the
-/// Chinese, and the European ones from the Americans, was much less: an eighth to a sixth of the exponent foretells what was
-/// lost in the first whole year, and a little more than a quarter what was lost from the third year on. Between a tenth and
-/// all of it lies what most industries lost, but only half of the single goods. The trial is in docs/trade-trial.
+/// Chinese, and the European ones from the Americans, was much less: between a tenth and a quarter of the exponent foretells
+/// what was lost in the first whole year, about a quarter what was lost in the second, and a little more, with much around
+/// it, from the third year on. Between a tenth and all of it lies what most industries lost, but only half of the single
+/// goods. The trial is in docs/trade-trial.
 pub const SEEN: Cases = [10.0, 4.0, 1.0];
 
 /// The estimates of goods that belong together.
