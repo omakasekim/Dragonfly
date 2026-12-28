@@ -24,7 +24,10 @@ pub mod world;
 
 pub use alert::{AlertKind, Basis, Check, EvasionAlert, Strength};
 pub use concordance::{Goods, InEdition, Uses};
-pub use contagion::{ContagionReport, Impact, Mode, Sector, TableRef, WatchItem};
+pub use contagion::{
+    Benchmark, Bottleneck, ContagionReport, Cut, Dampened, EconomyImpact, Hidden, Impact, Mode, Orders, PriceImpact,
+    Quote, Reading, Sector, TableRef, Total, TradeChange, WatchItem,
+};
 pub use country::{Country, Economy, Region};
 pub use fetch::{Document, Fetch, FetchError, Folder, Planned, Request, Secret};
 pub use goods::{Hs6, HsRevision};
