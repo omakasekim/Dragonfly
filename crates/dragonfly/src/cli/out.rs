@@ -71,7 +71,11 @@ pub fn may_fetch(yes: bool) -> Result<bool, Failure> {
     let _ = write!(std::io::stderr(), "Fetch this? [y/N] ");
     let mut answer = String::new();
     let read = std::io::stdin().read_line(&mut answer).is_ok();
-    Ok(read && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+    let may = read && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes");
+    if !may {
+        say("Nothing was fetched.");
+    }
+    Ok(may)
 }
 
 /// A line on standard error that stays.
