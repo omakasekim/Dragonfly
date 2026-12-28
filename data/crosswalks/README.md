@@ -23,3 +23,33 @@ Taiwan is not in the statistics of the United Nations under its name: UN Comtrad
 
 The numbers of UN Comtrade that are no country of today: the world, groups, areas "not elsewhere specified", bunkers, and
 countries that have ended.
+
+## hs6.csv
+
+The goods of the Harmonized System in the editions of 2007, 2012, 2017 and 2022: every code of each of them, 5052, 5205,
+5387 and 5612. A line holds for all editions from `first` to `last`.
+
+| Column | What it is |
+|---|---|
+| `hs6` | The code of six digits |
+| `first`, `last` | The first and the last edition in which it exists and the rest of the line holds |
+| `industry` | The division that makes the goods, in the two digits that ISIC Rev. 4, NACE Rev. 2 and CPA 2.1 have in common. Where there are several, the number of codes of eight digits for each: `28:3 29:5` |
+| `use` | Who uses the goods: `i` firms that use them up, `c` investment, `f` households; with the same kind of numbers. Empty for some codes that ended before 2012 |
+
+About 40 codes of an edition are made by more than one industry of the input-output tables. Their parts count codes, not
+trade: nothing in the source says how much of a code goes where.
+
+## hs6-editions.csv
+
+What became of a code. A line says that the goods of `code` in the edition `from` have the codes `becomes` in the edition
+`to`. A code that is in the edition and has no line holds the same goods in both.
+
+Both files are made by `scripts/gen-hs-crosswalks.py` from `CN.txt`, `CN8-PRED-SUCC.txt`, `CN8-CPA21.txt` and
+`CN8-BEC5.txt`, which Eurostat publishes about the Combined Nomenclature, the European customs nomenclature of eight
+digits whose first six are the Harmonized System
+([folder](https://ec.europa.eu/eurostat/api/dissemination/files/?dir=comext/COMEXT_METADATA/CLASSIFICATIONS_AND_RELATIONS),
+the files of 1 December 2026 and 20 November 2025). Source: Eurostat, © European Union,
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Its notice says: "Reuse of statistical data, metadata,
+publications, and other dissemination tools published on this website for commercial or non-commercial purposes is
+authorised provided the source is acknowledged." The two files are derived from Eurostat's, shortened to six digits;
+Eurostat is not responsible for them.

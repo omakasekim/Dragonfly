@@ -8,6 +8,7 @@
 //! from outside is a stored document with a [`Provenance`], so that a result can be computed again from the same bytes.
 
 mod alert;
+mod concordance;
 mod contagion;
 mod country;
 mod fetch;
@@ -20,6 +21,7 @@ mod time;
 mod web;
 
 pub use alert::{AlertKind, EvasionAlert};
+pub use concordance::{Goods, InEdition, Uses};
 pub use contagion::{ContagionReport, Impact, Mode, Sector, TableRef, WatchItem};
 pub use country::{Country, Economy, Region};
 pub use fetch::{Document, Fetch, FetchError, Folder, Planned, Request, Secret};
