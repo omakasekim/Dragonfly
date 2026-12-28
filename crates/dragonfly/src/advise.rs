@@ -574,7 +574,8 @@ mod tests {
         // The same command again: the run is done, so it begins anew.
         assert!(r.manifest.ended.is_some());
         // The text can be made again from the files alone.
-        let mut again = Run::open(&d.path().join("runs"), "shk_2025_islands").unwrap();
+        drop(r);
+        let mut again = Run::take(&d.path().join("runs"), "shk_2025_islands").unwrap();
         brief::write(&mut again, &e.store).unwrap();
         assert_eq!(text(&again, brief::BRIEF), md);
     }

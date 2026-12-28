@@ -2,10 +2,16 @@
 //!
 //! `run.json` names the steps in their order: which tool was called with which arguments, how far the store was then, and
 //! the hash of the result. It is written after every step, so a run that was killed can go on where it was.
+//!
+//! Only one Dragonfly at a time writes into it, and that one holds a locked file beside the folder.
 
 use std::collections::BTreeMap;
-use std::fs;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -55,16 +61,90 @@ pub struct Manifest {
     pub files: BTreeMap<String, ContentHash>,
 }
 
+/// The right to write into the folder of a run. Nobody else has it until the last copy of this is dropped or the process ends,
+/// however it ends.
+#[derive(Clone, Debug)]
+pub struct Held(Arc<Lock>);
+
+#[derive(Debug)]
+struct Lock {
+    /// That of the run.
+    folder: PathBuf,
+    /// It lies beside the folder and not in it: an earlier run is moved away with all that is in it.
+    path: PathBuf,
+    /// Whether the folder of all runs was made for it.
+    made: bool,
+    _file: File,
+}
+
+impl Held {
+    /// Takes `runs/<name>`, whether there is a run or not.
+    pub fn take(runs: &Path, name: &str) -> Result<Held, Failure> {
+        Held::of(runs.join(name))
+    }
+
+    fn of(folder: PathBuf) -> Result<Held, Failure> {
+        let say = |e: std::io::Error| Failure(format!("{}: {e}", folder.display()));
+        let folder = match folder.file_name() {
+            Some(_) => folder,
+            // Such as `.`, which does not say beside what the file has to lie.
+            None => folder.canonicalize().map_err(say)?,
+        };
+        let say = |e: std::io::Error| Failure(format!("{}: {e}", folder.display()));
+        let name = folder.file_name().unwrap_or_default().to_string_lossy();
+        let path = folder.with_file_name(format!(".{name}.lock"));
+        let runs = path.parent().unwrap_or(Path::new(""));
+        let made = !runs.as_os_str().is_empty() && !runs.exists();
+        // A process that is just being started holds the lock for a moment, too: hence more than one try.
+        for tries in 0..=20 {
+            if tries > 0 {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            fs::create_dir_all(runs).map_err(say)?;
+            let file = match OpenOptions::new().write(true).create(true).truncate(false).open(&path) {
+                Ok(file) => file,
+                // Whoever had made the folder has just removed it again.
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(say(e)),
+            };
+            match file.try_lock() {
+                Ok(()) => {}
+                Err(TryLockError::WouldBlock) => continue,
+                Err(TryLockError::Error(e)) => return Err(say(e)),
+            }
+            // Whoever had it has removed it in the end, and by now somebody else may have locked a new one.
+            let ours = file.metadata().map_err(say)?;
+            if fs::metadata(&path).is_ok_and(|now| (now.dev(), now.ino()) == (ours.dev(), ours.ino())) {
+                return Ok(Held(Arc::new(Lock { folder, path, made, _file: file })));
+            }
+        }
+        Err(Failure(format!("{}: another Dragonfly is at work on it", folder.display())))
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // It is still locked. Whoever waits for it sees that it is gone, and takes a new one.
+        let _ = fs::remove_file(&self.path);
+        if self.made {
+            // This works only if nothing has come of the run and the folder is empty.
+            let _ = self.path.parent().map(fs::remove_dir);
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Run {
     pub path: PathBuf,
     pub manifest: Manifest,
+    /// `None`: it was opened to be read, and nothing can be written into it.
+    held: Option<Held>,
 }
 
 impl Run {
-    /// The run in `runs/<shock_id>` that was broken off, if it was asked for in the same way and can go on.
-    pub fn broken_off(runs: &Path, store: &Store, shock_id: &ShockId, asked: &Value) -> Result<Option<Run>, Failure> {
-        let Ok(run) = Run::open(runs, shock_id.as_str()) else { return Ok(None) };
+    /// The run that was broken off in the place that we hold, if it was asked for in the same way and can go on.
+    pub fn broken_off(held: &Held, store: &Store, shock_id: &ShockId, asked: &Value) -> Result<Option<Run>, Failure> {
+        let Ok(run) = Run::at(held.0.folder.clone(), Some(held.clone())) else { return Ok(None) };
         let m = &run.manifest;
         let same = m.ended.is_none()
             && m.dragonfly == env!("CARGO_PKG_VERSION")
@@ -74,21 +154,21 @@ impl Run {
         Ok(same.then_some(run))
     }
 
-    /// Begins a run in `runs/<shock_id>`. One that is there already is kept under the name `<shock_id>.<time of its begin>`.
-    pub fn begin(runs: &Path, store: &Store, shock_id: &ShockId, made_up: bool, asked: Value) -> Result<Run, Failure> {
-        let path = runs.join(shock_id.as_str());
+    /// Begins a run in the place that we hold. One that is there already is kept under the name `<shock_id>.<time of its begin>`.
+    pub fn begin(held: &Held, store: &Store, shock_id: &ShockId, made_up: bool, asked: Value) -> Result<Run, Failure> {
+        let path = held.0.folder.clone();
         let say = |e: std::io::Error| Failure(format!("{}: {e}", path.display()));
         if path.exists() && fs::read_dir(&path).map_err(say)?.next().is_some() {
             let old = read_manifest(&path).map_err(|e| {
                 Failure(format!("{} is there already, and it is no run of Dragonfly: {e}", path.display()))
             })?;
             let when = old.begun.strftime("%Y%m%dT%H%M%SZ");
-            let mut to = runs.join(format!("{shock_id}.{when}"));
+            let mut to = path.with_file_name(format!("{shock_id}.{when}"));
             for n in 2.. {
                 if !to.exists() {
                     break;
                 }
-                to = runs.join(format!("{shock_id}.{when}.{n}"));
+                to = path.with_file_name(format!("{shock_id}.{when}.{n}"));
             }
             fs::rename(&path, &to).map_err(say)?;
         }
@@ -104,16 +184,29 @@ impl Run {
             inputs: vec![],
             files: BTreeMap::new(),
         };
-        let run = Run { path, manifest };
+        let run = Run { path, manifest, held: Some(held.clone()) };
         run.save()?;
         Ok(run)
     }
 
-    /// Reads a run, by its folder or by its name in `runs`, and looks whether its files are still what they were.
+    /// Opens a run to read it, by its folder or by its name in `runs`.
     pub fn open(runs: &Path, name: &str) -> Result<Run, Failure> {
-        let given = PathBuf::from(name);
-        let path = if given.join(MANIFEST).is_file() { given } else { runs.join(name) };
-        let run = Run { manifest: read_manifest(&path)?, path };
+        Run::at(folder(runs, name), None)
+    }
+
+    /// Opens a run to write into it.
+    pub fn take(runs: &Path, name: &str) -> Result<Run, Failure> {
+        let path = folder(runs, name);
+        // What is not there is not locked either.
+        read_manifest(&path)?;
+        let held = Held::of(path.clone())?;
+        // Read only now: before, somebody else could still write into it.
+        Run::at(path, Some(held))
+    }
+
+    /// Reads the run in a folder, and looks whether its files are still what they were.
+    fn at(path: PathBuf, held: Option<Held>) -> Result<Run, Failure> {
+        let run = Run { manifest: read_manifest(&path)?, path, held };
         for s in &run.manifest.steps {
             run.bytes(&s.file, &s.sha256)?;
         }
@@ -131,6 +224,23 @@ impl Run {
 
     fn save(&self) -> Result<(), Failure> {
         text::write(&self.path.join(MANIFEST), &pretty(&self.manifest))
+    }
+
+    /// Whether we may write into the folder.
+    fn ours(&self) -> Result<(), Failure> {
+        match self.held {
+            Some(_) => Ok(()),
+            None => Err(Failure(format!("{}: it was only opened to be read", self.path.display()))),
+        }
+    }
+
+    /// What to say if the type of a result does not fit to it. Its hash is that of the run, so nobody has changed it.
+    pub fn from_another_version(&self, file: &str, why: impl std::fmt::Display) -> Failure {
+        let (path, id) = (self.path.join(file), &self.manifest.shock_id);
+        Failure(format!(
+            "{}: {why}. Another version of Dragonfly has written it: dragonfly run {id} computes it anew",
+            path.display()
+        ))
     }
 
     fn bytes(&self, file: &str, hash: &ContentHash) -> Result<Vec<u8>, Failure> {
@@ -159,6 +269,7 @@ impl Run {
         moment: Moment,
         json: &[u8],
     ) -> Result<(), Failure> {
+        self.ours()?;
         if self.step(name).is_some() {
             return Err(Failure(format!("this run already has a step {name}")));
         }
@@ -171,6 +282,7 @@ impl Run {
 
     /// Forgets a step and all that came after it, because they are to be done anew.
     pub fn forget_from(&mut self, name: &str) -> Result<(), Failure> {
+        self.ours()?;
         let Some(at) = self.manifest.steps.iter().position(|s| s.name == name) else { return Ok(()) };
         let gone = self.manifest.steps.split_off(at);
         self.save()?;
@@ -193,12 +305,12 @@ impl Run {
     pub fn read<T: DeserializeOwned>(&self, name: &str) -> Result<Option<T>, Failure> {
         let Some(step) = self.step(name) else { return Ok(None) };
         let bytes = self.result(step)?;
-        let v = serde_json::from_slice(&bytes);
-        v.map(Some).map_err(|e| Failure(format!("{}: {e}", self.path.join(&step.file).display())))
+        serde_json::from_slice(&bytes).map(Some).map_err(|e| self.from_another_version(&step.file, e))
     }
 
     /// Writes a file that is only made from the steps, in the place of the one that was there.
     pub fn write(&mut self, file: &str, bytes: &[u8]) -> Result<PathBuf, Failure> {
+        self.ours()?;
         let path = self.path.join(file);
         text::write(&path, bytes)?;
         self.manifest.files.insert(file.into(), ContentHash::of(bytes));
@@ -207,10 +319,17 @@ impl Run {
     }
 
     pub fn end(&mut self, inputs: Vec<Provenance>) -> Result<(), Failure> {
+        self.ours()?;
         self.manifest.inputs = inputs;
         self.manifest.ended = Some(now());
         self.save()
     }
+}
+
+/// The folder that somebody means by a path or by a name in `runs`.
+fn folder(runs: &Path, name: &str) -> PathBuf {
+    let given = PathBuf::from(name);
+    if given.join(MANIFEST).is_file() { given } else { runs.join(name) }
 }
 
 fn read_manifest(path: &Path) -> Result<Manifest, Failure> {
@@ -260,11 +379,88 @@ mod tests {
         (d, s, "shk_1".parse().unwrap())
     }
 
+    fn hold(runs: &Path) -> Held {
+        Held::take(runs, "shk_1").unwrap()
+    }
+
+    fn names(folder: &Path) -> Vec<String> {
+        let mut all: Vec<String> =
+            fs::read_dir(folder).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        all.sort();
+        all
+    }
+
+    /// Two that write into the same folder would take each other's results for damaged ones.
+    #[test]
+    fn only_one_at_a_time_writes_into_a_run() {
+        let (d, store, id) = place();
+        let runs = d.path().join("runs");
+        let held = hold(&runs);
+        let mut r = Run::begin(&held, &store, &id, true, json!({})).unwrap();
+        r.add("demand", "t", json!({}), Moment::default(), b"{}").unwrap();
+        let before = fs::read(runs.join("shk_1/run.json")).unwrap();
+        // By whatever name somebody calls it.
+        let inside = runs.join("shk_1/steps/..");
+        let busy = |e: Failure| assert!(e.0.ends_with("shk_1: another Dragonfly is at work on it"), "{}", e.0);
+        busy(Held::take(&runs, "shk_1").unwrap_err());
+        busy(Run::take(&runs, "shk_1").unwrap_err());
+        busy(Run::take(d.path(), inside.to_str().unwrap()).unwrap_err());
+        // Everybody can read it, and nobody writes into what was opened for that.
+        let mut read = Run::open(&runs, "shk_1").unwrap();
+        for wrote in [
+            read.add("supply", "t", json!({}), Moment::default(), b"{}"),
+            read.write("BRIEF.md", b"text").map(drop),
+            read.forget_from("demand"),
+            read.end(vec![]),
+        ] {
+            assert!(wrote.unwrap_err().0.ends_with("it was only opened to be read"));
+        }
+        assert_eq!(fs::read(runs.join("shk_1/run.json")).unwrap(), before);
+        assert_eq!(names(&runs.join("shk_1")), ["run.json", "steps"]);
+        // Another shock is nobody's business, and the file is no run.
+        drop(Held::take(&runs, "shk_2").unwrap());
+        assert_eq!((names(&runs), Run::all(&runs).len()), (vec![".shk_1.lock".to_string(), "shk_1".into()], 1));
+        // It ends with the last one who has it, and leaves nothing behind.
+        drop(held);
+        busy(Run::take(&runs, "shk_1").unwrap_err());
+        drop(r);
+        assert_eq!(names(&runs), ["shk_1"]);
+        // Whoever was killed leaves its file there, and nobody has it.
+        fs::write(runs.join(".shk_1.lock"), b"").unwrap();
+        let mut r = Run::take(&runs, "shk_1").unwrap();
+        r.write("BRIEF.md", b"text").unwrap();
+        drop(r);
+        assert_eq!(names(&runs), ["shk_1"]);
+        assert!(Run::take(&runs, "shk_3").is_err());
+        assert_eq!(names(&runs), ["shk_1"], "nothing is locked that is not there");
+    }
+
+    #[test]
+    fn the_place_of_a_run_is_given_from_hand_to_hand() {
+        let d = tempfile::tempdir().unwrap();
+        // It is made for the first one, and nothing comes of any of them.
+        let runs = d.path().join("runs");
+        let inside = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|s| {
+            for _ in 0..4 {
+                s.spawn(|| {
+                    for _ in 0..25 {
+                        let held = std::iter::repeat_with(|| Held::take(&runs, "shk_1")).find_map(Result::ok).unwrap();
+                        assert_eq!(inside.fetch_add(1, std::sync::atomic::Ordering::SeqCst), 0, "two at once");
+                        inside.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                        drop(held);
+                    }
+                });
+            }
+        });
+        assert!(names(d.path()).is_empty(), "{:?}", names(d.path()));
+    }
+
     #[test]
     fn a_run_comes_back_and_changes_are_noticed() {
         let (d, store, id) = place();
         let runs = d.path().join("runs");
-        let mut r = Run::begin(&runs, &store, &id, true, json!({})).unwrap();
+        let mut r = Run::begin(&hold(&runs), &store, &id, true, json!({})).unwrap();
         let at = store.moment().unwrap();
         r.add("demand", "run_icio_contagion", json!({"shock_id": "shk_1"}), at, &pretty(&json!({"loss": -1.5})))
             .unwrap();
@@ -281,6 +477,9 @@ mod tests {
         );
         assert_eq!(there.read::<Value>("demand").unwrap(), Some(json!({"loss": -1.5})));
         assert_eq!(there.read::<Value>("supply").unwrap(), None);
+        // What nobody has changed and this version cannot read is from another one, and there is a way out.
+        let why = there.read::<Step>("demand").unwrap_err().0;
+        assert!(why.contains("unknown field `loss`") && why.ends_with("dragonfly run shk_1 computes it anew"), "{why}");
         let file = r.path.join("steps/01-demand.json");
         fs::write(&file, fs::read_to_string(&file).unwrap().replace("1.5", "2.5")).unwrap();
         assert!(Run::open(&runs, "shk_1").unwrap_err().0.contains("its hash is another"));
@@ -291,13 +490,14 @@ mod tests {
         let (d, store, id) = place();
         let runs = d.path().join("runs");
         for _ in 0..3 {
-            Run::begin(&runs, &store, &id, false, json!({})).unwrap();
+            Run::begin(&hold(&runs), &store, &id, false, json!({})).unwrap();
         }
         assert_eq!(Run::all(&runs).len(), 3);
         assert!(Run::all(&runs).iter().any(|r| r.0 == "shk_1"));
         let other: ShockId = "shk_2".parse().unwrap();
         text::write(&runs.join("shk_2/letters.txt"), b"mine").unwrap();
-        assert!(Run::begin(&runs, &store, &other, false, json!({})).unwrap_err().0.contains("no run of Dragonfly"));
+        let held = Held::take(&runs, "shk_2").unwrap();
+        assert!(Run::begin(&held, &store, &other, false, json!({})).unwrap_err().0.contains("no run of Dragonfly"));
         assert_eq!(fs::read(runs.join("shk_2/letters.txt")).unwrap(), b"mine");
     }
 
@@ -305,9 +505,10 @@ mod tests {
     fn what_was_broken_off_goes_on_if_it_is_the_same() {
         let (d, store, id) = place();
         let asked = json!({"watch": 3});
-        let there = |asked: &Value| Run::broken_off(d.path(), &store, &id, asked).unwrap();
+        let held = hold(d.path());
+        let there = |asked: &Value| Run::broken_off(&held, &store, &id, asked).unwrap();
         assert!(there(&asked).is_none(), "there is none");
-        let mut r = Run::begin(d.path(), &store, &id, false, asked.clone()).unwrap();
+        let mut r = Run::begin(&held, &store, &id, false, asked.clone()).unwrap();
         for name in ["a", "b", "c"] {
             r.add(name, "t", json!({}), Moment::default(), b"{}").unwrap();
         }
@@ -321,7 +522,7 @@ mod tests {
         );
         assert!(there(&json!({"watch": 4})).is_none(), "somebody wants another");
         let other = Store::open(&d.path().join("other")).unwrap();
-        assert!(Run::broken_off(d.path(), &other, &id, &asked).unwrap().is_none(), "with other data");
+        assert!(Run::broken_off(&held, &other, &id, &asked).unwrap().is_none(), "with other data");
         again.end(vec![]).unwrap();
         assert!(there(&asked).is_none(), "it is done");
     }
@@ -329,7 +530,7 @@ mod tests {
     #[test]
     fn a_manifest_cannot_name_files_elsewhere() {
         let (d, store, id) = place();
-        let mut r = Run::begin(d.path(), &store, &id, false, json!({})).unwrap();
+        let mut r = Run::begin(&hold(d.path()), &store, &id, false, json!({})).unwrap();
         r.add("a", "t", json!({}), Moment::default(), b"{}").unwrap();
         for bad in ["../data/state.sqlite", "/etc/hosts", "steps/../../x", "", "a//b", ".hidden"] {
             r.manifest.steps[0].file = bad.into();

@@ -243,7 +243,7 @@ pub fn all_of_it(
 }
 
 pub fn report(here: &Here, name: &str) -> Result<u8, Failure> {
-    let mut run = Run::open(&here.runs, name)?;
+    let mut run = Run::take(&here.runs, name)?;
     let made_up = demo::folder(&here.data, &run.manifest.dragonfly).join("data");
     let store = if run.manifest.made_up { Store::open_scratch(&made_up)? } else { here.store()? };
     let found = brief::write(&mut run, &store)?;

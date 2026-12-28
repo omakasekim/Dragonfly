@@ -146,7 +146,8 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let store = Store::open(&d.path().join("data")).unwrap();
         let (a, id) = ("https://example.org/a", "shk_1".parse().unwrap());
-        let mut run = Run::begin(d.path(), &store, &id, false, json!({})).unwrap();
+        let held = crate::runs::Held::take(d.path(), "shk_1").unwrap();
+        let mut run = Run::begin(&held, &store, &id, false, json!({})).unwrap();
         let mut results = vec![];
         for (name, text) in [("one", "first"), ("two", "second")] {
             store.keep_bytes(text.as_bytes(), "test", a, "CC0").unwrap();

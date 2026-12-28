@@ -22,7 +22,7 @@ use crate::brief;
 use crate::engine::{Engine, Origin};
 use crate::goods::Goods;
 use crate::mcp::Job;
-use crate::runs::{Run, pretty, sources};
+use crate::runs::{Held, Run, pretty, sources};
 use crate::talk::Answers;
 use crate::text::{count, line};
 use crate::tools::{SHOCKS, Table};
@@ -104,7 +104,9 @@ pub fn run(
     if let Some(a) = agent {
         asked["agent"] = json!(a.name());
     }
-    let run = match Run::broken_off(runs, &e.store, &id, &asked)? {
+    // Another one that computes the same shock would write into the same folder.
+    let held = Held::take(runs, id.as_str())?;
+    let run = match Run::broken_off(&held, &e.store, &id, &asked)? {
         Some(run) if still_kept(&run, e, &id)? => run,
         _ => {
             told("checking the evidence");
@@ -113,7 +115,7 @@ pub fn run(
             let Some(shock) = accepted else { return Ok(Ended::Refused(answer.value())) };
             check_period(&shock, wish.period)?;
             let made_up = matches!(e.origin, Origin::MadeUp(_));
-            let mut run = Run::begin(runs, &e.store, &id, made_up, asked)?;
+            let mut run = Run::begin(&held, &e.store, &id, made_up, asked)?;
             run.add(SHOCK, "emit_policy_shock", proposal.clone(), e.store.moment()?, &answer.json)?;
             run
         }

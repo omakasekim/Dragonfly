@@ -2,12 +2,16 @@
 
 #![cfg(unix)]
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::Value;
 
 /// A home of its own for each test.
 struct Home(tempfile::TempDir);
@@ -89,12 +93,45 @@ impl Home {
     fn asked(&self) -> usize {
         fs::read_to_string(self.path("memory/asked")).unwrap_or_default().lines().count()
     }
+
+    /// Every file in a folder, with what is in it.
+    fn files(&self, name: &str) -> BTreeMap<PathBuf, Vec<u8>> {
+        let (mut out, mut folders) = (BTreeMap::new(), vec![self.path(name)]);
+        while let Some(f) = folders.pop() {
+            for e in fs::read_dir(f).unwrap().flatten() {
+                if e.path().is_dir() {
+                    folders.push(e.path());
+                } else {
+                    out.insert(e.path(), fs::read(e.path()).unwrap());
+                }
+            }
+        }
+        out
+    }
+
+    /// Follows the measure with the agent [`SLOW`], and comes back when that one keeps the run waiting for its last answer.
+    fn at_work(&self) -> Child {
+        self.expect(0, &made_up(&["find", "854231", "--country", "TKL"]));
+        let mut first = self.command(&made_up(&FOLLOW)).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let journal = self.path(&format!("{RUN}/agent/journal.jsonl"));
+        let last = || fs::read_to_string(&journal).unwrap_or_default().lines().last().unwrap_or_default().to_string();
+        let end = Instant::now() + Duration::from_secs(60);
+        while !(self.path("memory/waiting").exists() && last().contains(r#""event":"working""#)) {
+            assert!(first.try_wait().unwrap().is_none(), "it has ended before");
+            assert!(Instant::now() < end, "it does not come so far: {}", last());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        first
+    }
 }
 
 /// With one good to search for, so that there is another one that the agent can add.
 const LOOK: [&str; 7] = ["investigate", "USA", "TKL", "--day", "2025-06-24", "--watch", "1"];
 
+const ID: &str = "shk_2025_99001_tkl_1";
 const RUN: &str = "runs/shk_2025_99001_tkl_1";
+/// The same measure without a search for it.
+const FOLLOW: [&str; 6] = ["run", ID, "--watch", "1", "--agent", "script"];
 /// What the list of searches says about the one that found it.
 const LED_TO: &str = "led to shk_2025_99001_tkl_1";
 
@@ -108,6 +145,18 @@ case $q in
 *'"paragraphs"'*) echo '{"paragraphs": ["The suppliers lose {{demand.total}} of output."], "further": []}' ;;
 *'- o1: '*) echo 'The notice fits. {"propose": "o1"}' ;;
 *) echo '{"call": {"tool": "verify_policy_registry", "arguments": {"entity_or_hs_code": "854231", "registry": "federal_register", "country": "TKL"}}}' ;;
+esac"#;
+
+/// The same for a measure that is known, but it keeps its last answer back until somebody lets it go.
+const SLOW: &str = r#"
+q=$(cat)
+echo asked >>"$MEMORY/asked"
+case $q in
+*'"watch"'*) echo '{"watch": [], "why": "the list is short"}' ;;
+*)
+    echo there >"$MEMORY/waiting"
+    while [ ! -e "$MEMORY/go" ]; do sleep 0.05; done
+    echo '{"paragraphs": ["The suppliers lose {{demand.total}} of output."], "further": []}' ;;
 esac"#;
 
 fn made_up<'a>(args: &[&'a str]) -> Vec<&'a str> {
@@ -188,6 +237,52 @@ fn goes_on_after_every_crash() {
     });
     let tried = next.load(Ordering::SeqCst);
     assert!(tried > 16, "{tried}");
+}
+
+/// Two would write into the same folder. The second one says so and leaves everything as it is, and the first one ends whole.
+#[test]
+fn only_one_at_a_time_works_on_a_run() {
+    let home = Home::new(SLOW);
+    let first = home.at_work();
+    let (before, asked) = (home.files("runs"), home.asked());
+    for args in [&FOLLOW[..], &["run", ID], &["report", ID]] {
+        let o = home.run(&made_up(args));
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!((o.status.code(), o.stdout.as_slice()), (Some(2), &b""[..]), "{args:?}: {err}");
+        assert!(err.contains(&format!("{RUN}: another Dragonfly is at work on it")), "{args:?}: {err}");
+    }
+    assert!(home.files("runs") == before, "it has changed something");
+    assert_eq!(home.asked(), asked, "nobody pays for a second one");
+    // The list is for everybody, and knows of one run.
+    assert_eq!(home.expect(0, &["report"]).matches(ID).count(), 1);
+    fs::write(home.path("memory/go"), "").unwrap();
+    let o = first.wait_with_output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    assert!(home.text(&format!("{RUN}/BRIEF.md")).contains("The suppliers lose **"));
+    let left: Vec<_> = fs::read_dir(home.path("runs")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, [ID], "nothing else is left");
+    let out = home.expect(0, &made_up(&["replay", ID]));
+    assert!(out.contains("Every step gives the same bytes again"), "{out}");
+}
+
+/// Whoever is killed gives its place back, although its agent is still at work.
+#[test]
+fn the_next_one_goes_on_where_a_killed_one_was() {
+    let home = Home::new(SLOW);
+    let mut first = home.at_work();
+    first.kill().unwrap();
+    assert_eq!(first.wait().unwrap().signal(), Some(9));
+    let read = || serde_json::from_str::<Value>(&home.text(&format!("{RUN}/run.json"))).unwrap();
+    let (before, steps, asked) = (read(), home.files(&format!("{RUN}/steps")), home.asked());
+    assert!(before["ended"].is_null() && !steps.is_empty(), "{before}");
+    home.agent(HONEST);
+    home.expect(0, &made_up(&FOLLOW));
+    let after = read();
+    assert_eq!((&after["begun"], &after["steps"]), (&before["begun"], &before["steps"]));
+    assert!(after["ended"].is_string() && home.files(&format!("{RUN}/steps")) == steps);
+    assert_eq!(home.asked(), asked + 1, "only the question that was open is asked once more");
+    let left: Vec<_> = fs::read_dir(home.path("runs")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, [ID], "no second run, and nothing that locks it");
 }
 
 /// Neither the agent nor what it starts writes into the store, where a notice of its own would be believed.

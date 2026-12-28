@@ -57,7 +57,7 @@ fn step<T: DeserializeOwned>(run: &Run, name: &str) -> Result<(Maybe<T>, String,
         Some(why) => Maybe::unknown(why),
         None => {
             let read = serde_json::from_value(v.clone());
-            Maybe::Known(read.map_err(|e| Failure(format!("{}: {e}", run.path.join(&s.file).display())))?)
+            Maybe::Known(read.map_err(|e| run.from_another_version(&s.file, e))?)
         }
     };
     Ok((result, s.file.clone(), v))
