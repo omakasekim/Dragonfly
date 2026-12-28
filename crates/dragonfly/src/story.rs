@@ -5,8 +5,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use dragonfly_core::jiff::ToSpan;
 use dragonfly_core::{Country, Date, Evidence, Maybe, PolicyShock, Provenance, Range};
 use dragonfly_sense::gate::Check;
+use dragonfly_sense::gdelt::Stream;
 use dragonfly_sense::tension::{Party, Tension, Verdict};
 
 use crate::doc::{Block, Span, Table, Text, Tile, t};
@@ -20,7 +22,7 @@ mod contagion;
 mod ways;
 
 pub use contagion::{dampened, demand, feedback, feedback_facts, markets, noun, prices, report_facts, supply};
-pub use ways::{alert, corridor, discrepancy, sources_of, trace_facts, traced};
+pub use ways::{alert, can_be_anything, corridor, discrepancy, sources_of, trace_facts, traced};
 
 /// How many rows of a long table stand in a brief. The files of the run have all of them.
 pub const ROWS: usize = 10;
@@ -291,6 +293,24 @@ pub fn sources(all: &[Provenance]) -> Vec<Block> {
     ]
 }
 
+/// GDELT wants to be named wherever its data are used. It has a file for every quarter of an hour, which would be thousands of
+/// lines in the list of documents.
+pub fn news_source(days: &[Maybe<Tension>]) -> Option<Block> {
+    let known: Vec<&Tension> = days.iter().filter_map(Maybe::known).collect();
+    let (first, last) = (known.iter().map(|d| d.day).min()?, known.iter().map(|d| d.day).max()?);
+    let first = first.checked_sub(i64::from(known[0].window_days).days()).ok()?;
+    let read = if known[0].stream == Stream::English {
+        "in English"
+    } else {
+        "in 65 other languages, translated by a machine"
+    };
+    Some(Block::Paragraph(vec![
+        text("The numbers on the news: events that the machine of "),
+        Span::Link("The GDELT Project".into(), "https://www.gdeltproject.org/".into()),
+        text(format!(" has read out of articles {read} from {} to {}.", words::day(first), words::day(last))),
+    ]))
+}
+
 /// What stands on top: the few numbers for somebody who reads nothing else.
 pub fn tiles(facts: &Facts, ids: &[(&str, &str)]) -> Block {
     let tile = |(id, label): &(&str, &str)| {
@@ -305,7 +325,7 @@ pub fn tiles(facts: &Facts, ids: &[(&str, &str)]) -> Block {
 #[cfg(test)]
 pub mod tests {
     use dragonfly_core::world::World;
-    use dragonfly_core::{ContagionReport, EvasionAlert, Month, Store, WatchItem};
+    use dragonfly_core::{ContagionReport, EvasionAlert, Month, Store, Strength, WatchItem};
     use dragonfly_trace::trace;
     use serde_json::{Value, json};
 
@@ -552,6 +572,24 @@ pub mod tests {
         let said = "How much of the lost trade came back this way is not known: NRU publishes nothing and sold USA clearly more \
                     than before.\n";
         assert_eq!(m.matches(said).count(), hidden.searches.iter().filter(|s| s.direct.fell).count(), "{m}");
+        // Weak signs are no findings: nobody reads their names beside those that passed every check.
+        let mut doubtful = r.clone();
+        for a in doubtful.searches.iter_mut().flat_map(|s| &mut s.alerts) {
+            a.strength = Strength::Weak;
+        }
+        let blocks = traced(&doubtful, &facts, &Goods::default());
+        let m = show("weak-ways", "Where the goods went", &blocks);
+        assert!(m.contains("| 854231 | Nothing clear, 1 weak sign |") && !m.contains("Through Niue"), "{m}");
+        assert!(doc::html("x", &blocks).contains("weak signs, no finding"), "the surge and the gap");
+        // From nothing to all: the number in the middle would look like a finding.
+        let mut anything = r.clone();
+        anything.absorption_range = Maybe::Known(Range { low: 0.0, central: 0.0, high: 1.0 });
+        let m = show("any-ways", "Where the goods went", &traced(&anything, &facts, &Goods::default()));
+        assert!(
+            m.contains("cannot be told: by the trade statistics it can be nothing, and it can be all of it."),
+            "{m}"
+        );
+        assert!(!m.contains("came back through third countries, as far as"), "{m}");
         // Unknown stays unknown, and nothing in the text turns it into a number.
         let none = trace::watch(&store, &world, &shock(), &[], None).unwrap();
         let mut facts = Facts::default();

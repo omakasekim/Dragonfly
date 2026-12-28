@@ -176,6 +176,10 @@ impl Findings {
         match &self.traced {
             Maybe::Known(r) => {
                 out.push(match &r.absorption_range {
+                    Maybe::Known(all) if story::can_be_anything(all) => {
+                        t("How much of the lost trade came back through third countries cannot be told: by the trade \
+                         statistics it can be nothing, and it can be all of it.")
+                    }
                     Maybe::Known(_) => vec![
                         text("In the trade statistics, "),
                         self.fact("trace.absorption"),
@@ -197,10 +201,22 @@ impl Findings {
                 out.push(t(format!("Where the goods went was not found out: {}", sentence(&why.unknown))));
             }
         }
-        if self.left.known().is_some() {
-            out.push(vec![text("Without what came back, the loss is "), self.fact("left.demand.total"), text(".")]);
+        if self.told_what_came_back()
+            && let Some(left) = self.left.known()
+        {
+            let what = if left.report.reading == Reading::Exposure { "what hangs on it" } else { "the loss" };
+            out.push(vec![
+                text(&format!("Without what came back, {what} is ")),
+                self.fact("left.demand.total"),
+                text("."),
+            ]);
         }
         out
+    }
+
+    /// Whether the search has narrowed down how much of the lost trade came back.
+    fn told_what_came_back(&self) -> bool {
+        self.traced.known().and_then(|r| r.absorption_range.known()).is_some_and(|r| !story::can_be_anything(r))
     }
 
     /// The whole text. `run` says when and with what it was computed.
@@ -230,15 +246,14 @@ impl Findings {
             )));
         }
         out.extend(story::conditions(&self.shock));
-        out.push(story::tiles(
-            &self.facts,
-            &[
-                ("demand.total", self.demand.known().map_or("Lost output", story::noun)),
-                ("demand.value_added", "Value added in it"),
-                ("trace.absorption", "Came back another way"),
-                ("left.demand.total", "Left of the loss"),
-            ],
-        ));
+        let mut tiles = vec![
+            ("demand.total", self.demand.known().map_or("Lost output", story::noun)),
+            ("demand.value_added", "Value added in it"),
+        ];
+        if self.told_what_came_back() {
+            tiles.extend([("trace.absorption", "Came back another way"), ("left.demand.total", "Left of it")]);
+        }
+        out.push(story::tiles(&self.facts, &tiles));
         out.push(Block::Heading("In short".into()));
         out.push(Block::List(self.in_short()));
         out.push(Block::Note(t(format!("{NO_PROOF} Nothing here is investment advice."))));
@@ -280,6 +295,7 @@ impl Findings {
     fn end(&self, run: &Run) -> Vec<Block> {
         let mut out = self.unknowns();
         out.extend(story::sources(&run.manifest.inputs));
+        out.extend(story::news_source(&self.news));
         out.extend(checked(run));
         out
     }
@@ -288,7 +304,9 @@ impl Findings {
         fn of<'a>(notes: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
             notes.map(String::as_str).filter(|n| *n != NO_PROOF).collect()
         }
-        let news = of(self.news.iter().filter_map(Maybe::known).flat_map(|d| &d.notes));
+        let news: Vec<String> =
+            self.news.iter().filter_map(Maybe::known).flat_map(|d| &d.notes).map(|n| words::channels_in(n)).collect();
+        let news = of(news.iter());
         let model = of([&self.demand, &self.supply].into_iter().filter_map(Maybe::known).flat_map(|r| &r.notes));
         let trade = of(self
             .traced

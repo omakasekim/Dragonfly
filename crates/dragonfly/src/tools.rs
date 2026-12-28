@@ -437,7 +437,27 @@ fn notes() -> Value {
 }
 
 pub fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
-    serde_json::from_value(arguments).map_err(|e| format!("the arguments are wrong: {}", line(&e.to_string(), 500)))
+    let why = match T::deserialize(&arguments) {
+        Ok(v) => return Ok(v),
+        Err(e) => e.to_string(),
+    };
+    let where_ = match culprit::<T>(&arguments, &why) {
+        Some(name) => format!("the argument {} is wrong", line(name, 60)),
+        None => "the arguments are wrong".into(),
+    };
+    Err(format!("{where_}: {}", line(&why, 500)))
+}
+
+/// The argument that an error is about: without it there is none, or another one. The error itself does not say it.
+fn culprit<'v, T: DeserializeOwned>(arguments: &'v Value, why: &str) -> Option<&'v str> {
+    // What is missing or not known has its name in the error.
+    let all = arguments.as_object().filter(|o| o.len() <= 40 && !why.contains(" field `"))?;
+    let without = |name: &str| {
+        let rest: serde_json::Map<String, Value> =
+            all.iter().filter(|(k, _)| *k != name).map(|(k, v)| (k.clone(), v.clone())).collect();
+        T::deserialize(&Value::Object(rest)).err().map(|e| e.to_string())
+    };
+    all.keys().map(String::as_str).find(|k| without(k).is_none_or(|e| e != why))
 }
 
 fn stage<'c>(c: &'c Call<'c>) -> Result<Trace<'c>, String> {

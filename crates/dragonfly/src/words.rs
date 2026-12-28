@@ -138,6 +138,11 @@ pub fn channel(c: Channel) -> &'static str {
     }
 }
 
+/// The notes of stage 1 call the channels as the tools do: `articles of economic_trade`.
+pub fn channels_in(note: &str) -> String {
+    note.replace("economic_trade", "economy and trade").replace("military_posture", "military posture")
+}
+
 pub fn registry(r: Registry) -> &'static str {
     match r {
         Registry::OfacSdn => "the sanctions list of the US Treasury (OFAC SDN)",

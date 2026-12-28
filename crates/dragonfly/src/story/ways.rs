@@ -25,6 +25,11 @@ fn share(r: &Range) -> String {
     format::range(r, |v| percent(v * 100.0))
 }
 
+/// From next to nothing to next to all: then the middle value says no more than any other one.
+pub fn can_be_anything(share: &Range) -> bool {
+    share.low <= 0.05 && share.high >= 0.95
+}
+
 fn from_to(s: &Search) -> String {
     format!("from {} to {}", the(s.origin), the(s.destination))
 }
@@ -82,7 +87,11 @@ pub fn trace_facts(facts: &mut Facts, traced: &Traced, at: (&str, &Value)) {
 /// The part on where the goods went.
 pub fn traced(r: &Traced, facts: &Facts, goods: &Goods) -> Vec<Block> {
     let mut out = vec![Block::Heading("Where the goods went".into())];
-    out.push(Block::Paragraph(match &r.absorption_ratio {
+    out.push(Block::Paragraph(match &r.absorption_range {
+        Maybe::Known(all) if can_be_anything(all) => t(
+            "How much of the lost trade came back through third countries cannot be told: by the trade statistics it can be \
+             nothing, and it can be all of it.",
+        ),
         Maybe::Known(_) => vec![
             text("Of what the direct trade has lost, "),
             fact(facts, "trace.absorption"),

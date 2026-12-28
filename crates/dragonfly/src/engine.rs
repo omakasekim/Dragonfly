@@ -432,7 +432,17 @@ pub mod tests {
         // Not even a refusal: the arguments make no sense.
         let mut no_sense = rumour();
         no_sense["magnitude"] = json!({"type": "ad_valorem_pct", "value": "a lot"});
-        assert!(ask(&mut e, "emit_policy_shock", no_sense).unwrap_err().contains("the arguments are wrong"));
+        assert!(ask(&mut e, "emit_policy_shock", no_sense).unwrap_err().contains("the argument magnitude is wrong"));
+        // Whoever made the mistake hears where it is, also if there are two.
+        let mut look =
+            json!({"entity_or_hs_code": "854231", "registry": "federal_register", "since": "", "until": "soon"});
+        let mut why = |look: &Value| ask(&mut e, "verify_policy_registry", look.clone()).unwrap_err();
+        assert!(why(&look).starts_with("the argument since is wrong: expected four digit year"), "{}", why(&look));
+        look["since"] = json!("2025-01-01");
+        assert!(why(&look).starts_with("the argument until is wrong"), "{}", why(&look));
+        look.as_object_mut().unwrap().remove("registry");
+        look["until"] = json!("2025-12-31");
+        assert_eq!(why(&look), "the arguments are wrong: missing field `registry`");
     }
 
     /// Whatever the schema refuses, the type refuses as well, and the other way round.

@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use dragonfly_core::jiff::ToSpan;
-use dragonfly_core::{ContagionReport, Date, Failure, Maybe, Month, Period, PolicyShock, ShockId, WatchItem};
+use dragonfly_core::{ContagionReport, Date, Evidence, Failure, Maybe, Month, Period, PolicyShock, ShockId, WatchItem};
 use dragonfly_sense::gate::Verdict;
 use dragonfly_trace::trace::{self, Traced};
 use serde::de::DeserializeOwned;
@@ -124,7 +124,14 @@ pub fn run(
     let Chain { mut run, engine, adviser, .. } = chain;
     told("writing the brief");
     let results = run.manifest.steps.iter().map(|s| read(&run.result(s)?)).collect::<Result<Vec<Value>, _>>()?;
-    run.manifest.inputs = sources(&results);
+    let mut inputs = sources(&results);
+    // The notice or the list is named in the shock, by its hash and its address only.
+    for proof in results.iter().filter_map(|r| r["shock"]["evidence"].as_array()).flatten() {
+        let proof: Evidence = serde_json::from_value(proof.clone()).map_err(|e| Failure(e.to_string()))?;
+        let kept = engine.store.document_from(&proof.sha256(), proof.url())?.map(|d| d.provenance);
+        inputs.extend(kept.filter(|p| !inputs.contains(p)));
+    }
+    run.manifest.inputs = inputs;
     let found = brief::write(&mut run, &engine.store)?;
     if let Some(a) = adviser {
         let part = a.write(&found.facts, found.demand.known(), &found.own_text(&run))?;
@@ -453,6 +460,25 @@ pub mod tests {
             let left = f.after.output_delta.central / f.before.output_delta.central;
             assert!(near(left, 9.0 / 13.0), "{left}");
         }
+
+        // The brief names what it rests on: the notice, and the people behind the news.
+        let notice = &r.manifest.inputs.iter().find(|p| p.url.contains("2025-99001")).expect("the notice is a source");
+        let shock: Verdict = r.read(SHOCK).unwrap().unwrap();
+        assert_eq!(notice.sha256, shock.shock.unwrap().evidence[0].sha256());
+        let text = |f: &brief::Findings| format!("{:?}", f.in_short());
+        let mut found = brief::Findings::of(&r).unwrap();
+        let md = String::from_utf8(r.file(brief::BRIEF).unwrap().unwrap()).unwrap();
+        assert!(
+            md.contains("[The GDELT Project]") && md.contains("articles in English from 25 May 2025 to 25 June 2025"),
+            "{md}"
+        );
+        assert!(text(&found).contains("Without what came back, the loss is "), "{}", text(&found));
+        // A share from nothing to all is no finding, and neither is what would be left then.
+        let mut wide = traced.clone();
+        wide.absorption_range = Maybe::Known(dragonfly_core::Range { low: 0.0, central: 0.0, high: 1.0 });
+        found.traced = Maybe::Known(wide);
+        let said = text(&found);
+        assert!(said.contains("cannot be told") && !said.contains("Without what came back"), "{said}");
 
         // The same from the stored documents alone.
         let again =
