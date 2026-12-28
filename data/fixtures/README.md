@@ -18,7 +18,7 @@ Five economies with two industries, `C24` (metals) and `C26` (electronics):
 What happens, and where it can be seen:
 
 1. **The measure.** From 2025-07-01 the United States take a duty of 25 percent on the chips 854231 and 854232 from Tokelau.
-   The events and the notice are in `sense/`.
+   The notice is in `sense/`. The events are written by the program itself, `made_up.rs` in `dragonfly-sense`.
 2. **What the tables say.** In the year before, the two goods were worth 360 million euros. With elasticities of -4 and -2 the
    duty takes away 75 million of that most likely, 52 million at least and 179 million at most. With Tokelau loses whoever
    delivers to it, Norfolk Island most of all. And whoever builds something of the chips pays more or has fewer.
@@ -46,3 +46,16 @@ instead, for the tests of the tables alone.
 `make.py` writes all of them and works out `expected.json` with fractions, by means that have nothing in common with the
 program. `python3 make.py --check` says whether the files are still what it writes. In the program, `dragonfly_core::world`
 answers from these files as the real servers would.
+
+## `sense/`: lists and a notice
+
+They have the form of the real files, and a handful of entries that nobody can take for real ones: a chip works on an atoll, a
+keeper of a lighthouse called Madeupov, a ship called Paper Canoe.
+
+| File | Form |
+|---|---|
+| `sdn.csv`, `alt.csv`, `add.csv`, `sdn_comments.csv` | the American list as CSV: entries, other names, addresses, and the ends of remarks that are too long for a row |
+| `sdn.xml`, `consolidated.xml` | the American lists as XML |
+| `eu.xml` | the list of the European Union, with a name in Cyrillic letters |
+| `uk.xml` | the list of the United Kingdom |
+| `notice.xml`, `notice.json` | the measure on the chips from Tokelau, as the Federal Register gives out its texts, and what it says about them |

@@ -1540,5 +1540,55 @@
   "because": [
    "timestamp_utc"
   ]
+ },
+ {
+  "name": "one more item that needs a licence for Iran",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds one additional HTS-6 Code entry corresponding to one industrial item to supplement no. 7; consequently, this item will now require a license for export or reexport to Iran under § 746.7(a)(1)(ii)."
+  ],
+  "target": "IRN",
+  "instrument": "export_control",
+  "hs": [
+   "854800"
+  ],
+  "day": "2023-05-19",
+  "expect": "verified"
+ },
+ {
+  "name": "the same from the day of the earlier rule that it corrects",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds one additional HTS-6 Code entry corresponding to one industrial item to supplement no. 7; consequently, this item will now require a license for export or reexport to Iran under § 746.7(a)(1)(ii)."
+  ],
+  "target": "IRN",
+  "instrument": "export_control",
+  "hs": [
+   "854800"
+  ],
+  "day": "2023-02-24",
+  "expect": "refused",
+  "because": [
+   "timestamp_utc"
+  ]
+ },
+ {
+  "name": "goods of Canada that may not come in, in an annex of pictures",
+  "notice": "2026-18837",
+  "quotes": [
+   "(1) Except as otherwise provided in this proclamation, certain products of Canada, as set forth in the Annex to this proclamation, are excluded from importation into the United States, effective with respect to goods imported on or after 12:01 a.m. eastern time on September 29, 2026."
+  ],
+  "target": "CAN",
+  "instrument": "sanction",
+  "direction": "imports",
+  "ban": true,
+  "hs": [
+   "870323"
+  ],
+  "day": "2026-09-29",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
  }
 ]
