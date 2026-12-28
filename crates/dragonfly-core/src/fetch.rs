@@ -8,7 +8,9 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::{ContentHash, Failure, Provenance, Timestamp};
+use serde::{Deserialize, Serialize};
+
+use crate::{ContentHash, Failure, Maybe, Provenance, Timestamp};
 
 /// Something that must not be shown or stored, such as a key. It has no JSON, and its `Debug` tells nothing.
 #[derive(Clone, PartialEq, Eq)]
@@ -246,6 +248,26 @@ impl From<FetchError> for Failure {
     fn from(e: FetchError) -> Failure {
         Failure(e.to_string())
     }
+}
+
+/// What a stage would download for one source. `dragonfly sync` shows it and asks before anything is fetched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Planned {
+    /// The short name by which the user can choose or leave it, such as `gdelt`.
+    pub source: String,
+    /// In a few words, such as `events of the last 30 days`.
+    pub what: String,
+    /// The host that is asked.
+    pub host: String,
+    /// The licence with its attribution.
+    pub licence: String,
+    /// How much would come over the network now. 0 if all of it is stored and fresh.
+    pub bytes: Maybe<u64>,
+    /// How many questions that takes.
+    pub questions: u64,
+    /// The age of what is stored, if there is something.
+    pub stored: Option<Timestamp>,
 }
 
 pub trait Fetch {

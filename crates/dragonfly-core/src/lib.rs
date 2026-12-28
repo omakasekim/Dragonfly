@@ -22,7 +22,7 @@ mod web;
 pub use alert::{AlertKind, EvasionAlert};
 pub use contagion::{ContagionReport, Impact, Mode, Sector, TableRef, WatchItem};
 pub use country::{Country, Economy, Region};
-pub use fetch::{Document, Fetch, FetchError, Folder, Request, Secret};
+pub use fetch::{Document, Fetch, FetchError, Folder, Planned, Request, Secret};
 pub use goods::{Hs6, HsRevision};
 pub use jiff::{Timestamp, civil::Date};
 pub use number::{Maybe, Range};
