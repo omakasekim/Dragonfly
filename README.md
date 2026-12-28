@@ -79,8 +79,8 @@ their tables beside them.
   Dragonfly put 160 countries to the test and raised a strong or moderate alert for 7: Kazakhstan, Armenia, Georgia, Azerbaijan,
   Kyrgyzstan, Belarus and Tajikistan. [Economists have described this case](https://users.ox.ac.uk/~econ0247/Roundabout.pdf): they
   count 286 million dollars of such cars going to Armenia, Kazakhstan and Kyrgyzstan from May to December 2022, Dragonfly 276
-  million (source: UN Comtrade). The rules were finished with these cars in view. On six more goods of the same paper they did worse: in three of them at
-  least one of the three countries was found, in none all three. [More](docs/roundabout.md)
+  million (source: UN Comtrade). The rules were finished with these cars in view. On six more goods of the same paper they did
+  worse: in three of them at least one of the three countries was found, in none all three. [More](docs/roundabout.md)
 - **False alarms and misses.** Where nothing has happened, a search like that one gives 0.16 such alerts. Of detours through members
   of the EU it finds 31 of 100, even if all of the lost trade goes that way. [More](docs/calibration.md)
 

@@ -81,8 +81,9 @@ goes on where it stopped.
 A step that could not be done has the reason in the place of its result, and the run goes on. A run that was broken off goes on
 where it was, with the same command.
 
-Only one Dragonfly at a time writes into a run. It holds a locked file beside the folder, `runs/.<shock_id>.lock`, which is gone
-when it is done. A second one says that another is at work on it, and changes nothing.
+Only one Dragonfly at a time writes into a run. It holds a locked file beside the folder, `runs/.<shock_id>.lock`, and removes it
+when it is done. A second one says that another is at work on it, and changes nothing. If the first one is killed, the empty file
+stays, but the system has unlocked it: the next one goes on where it was, and removes it in the end.
 
 `dragonfly replay` makes a fresh store, puts in the documents that the first one had at the time of each step and nothing else,
 does every step again and compares each byte of the result. So a result that depends on anything that is not stored is found

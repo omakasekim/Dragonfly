@@ -265,7 +265,7 @@ fn only_one_at_a_time_works_on_a_run() {
     assert!(out.contains("Every step gives the same bytes again"), "{out}");
 }
 
-/// Whoever is killed gives its place back, although its agent is still at work.
+/// Whoever is killed leaves a file behind that nobody has locked any more.
 #[test]
 fn the_next_one_goes_on_where_a_killed_one_was() {
     let home = Home::new(SLOW);
@@ -275,6 +275,7 @@ fn the_next_one_goes_on_where_a_killed_one_was() {
     let read = || serde_json::from_str::<Value>(&home.text(&format!("{RUN}/run.json"))).unwrap();
     let (before, steps, asked) = (read(), home.files(&format!("{RUN}/steps")), home.asked());
     assert!(before["ended"].is_null() && !steps.is_empty(), "{before}");
+    assert!(home.path(&format!("runs/.{ID}.lock")).exists(), "this is what the next one has to cope with");
     home.agent(HONEST);
     home.expect(0, &made_up(&FOLLOW));
     let after = read();
