@@ -14,8 +14,8 @@ Nobody has to believe a language model for that:
   beside the number. What is known roughly is a range.
 
 It works with every agent that takes a question and prints an answer, as an MCP server with the agent you already use, and
-without any agent. For macOS and Linux. No account, no key, no telemetry. All data comes from public offices and is stored on
-your computer.
+without any agent. For macOS and Linux. No account, no key, no telemetry. All data comes from open sources and is stored on your
+computer.
 
 [See it](#see-it) · [How it works](#how-it-works) · [How good is it?](#how-good-is-it) · [Install](#install) ·
 [With real data](#with-real-data) · [With an agent](#with-an-agent) · [What it cannot do](#what-it-cannot-do) ·
@@ -24,7 +24,7 @@ your computer.
 ## See it
 
 `dragonfly demo` needs no network and takes some seconds. It plays the whole way in a made-up world, in which the United States
-put a duty of 25 % on chips from Tokelau, an atoll with 1,500 people:
+put a duty of 25 % on chips from Tokelau, three atolls in the Pacific:
 
 ```
 The United States puts a duty of 25 % on goods from Tokelau

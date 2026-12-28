@@ -1,7 +1,7 @@
 //! The made-up world: everything can be tried in it in seconds, without the network and without a real country being
 //! accused of anything.
 //!
-//! The United States put a duty on chips from Tokelau, an atoll with 1,500 people, and Niue suddenly buys many chips there.
+//! The United States put a duty on chips from Tokelau, three atolls in the Pacific, and Niue suddenly buys many chips there.
 
 use std::path::{Path, PathBuf};
 
