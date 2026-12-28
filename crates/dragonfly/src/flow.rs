@@ -259,6 +259,55 @@ pub mod tests {
         }
     }
 
+    fn expected() -> Value {
+        serde_json::from_str(dragonfly_core::world::EXPECTED).unwrap()
+    }
+
+    fn number(v: &Value) -> f64 {
+        let text = v.as_str().unwrap_or_else(|| panic!("{v} is no number"));
+        let (a, b) = text.split_once('/').unwrap_or((text, "1"));
+        a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
+    }
+
+    fn near(a: f64, b: f64) -> bool {
+        (a - b).abs() <= 1e-9 * b.abs().max(1e-3)
+    }
+
+    /// Compares a report of the program with what `make.py` has worked out: `story` holds the three cases, and the way to a
+    /// number inside of each goes through `path`, with the name of the industry at its end.
+    fn compare(r: &ContagionReport, mode: &str, story: &Value) {
+        let of = |case: &str, path: &str, cell: &str| number(&story[case][mode].pointer(path).unwrap()[cell]);
+        let whole = |path: &str| {
+            let sum = |case: &str| {
+                let cells = story[case][mode].pointer(path).unwrap().as_object().unwrap();
+                cells.values().map(number).sum::<f64>()
+            };
+            [sum("most"), sum("likely"), sum("least")]
+        };
+        let same = |r: &Range, right: [f64; 3]| [r.low, r.central, r.high].iter().zip(right).all(|(a, b)| near(*a, b));
+        assert!(same(&r.total.output_delta, whole("/orders/all")), "{mode}: {:?}", r.total);
+        assert!(same(&r.total.without_double_counting, whole("/once")), "{mode}: {:?}", r.total);
+        let cells = story["likely"][mode]["once"].as_object().unwrap();
+        for cell in cells.keys() {
+            let three = |path: &str| ["most", "likely", "least"].map(|case| of(case, path, cell));
+            let there = r.ranking.iter().find(|i| format!("{}_{}", i.economy, i.sector) == *cell);
+            let Some(i) = there else {
+                assert_eq!(three("/orders/all"), [0.0; 3], "{mode}: {cell} is missing");
+                continue;
+            };
+            let o = &i.orders;
+            for (what, got, path) in [
+                ("first", &o.first, "/orders/first"),
+                ("second", &o.second, "/orders/second"),
+                ("later", &o.later, "/orders/rest"),
+                ("all", &i.total_output_delta, "/orders/all"),
+                ("once", &i.without_double_counting, "/once"),
+            ] {
+                assert!(same(got, three(path)), "{mode}, {cell}, {what}: {got:?}, and not {:?}", three(path));
+            }
+        }
+    }
+
     #[test]
     fn the_whole_story_in_the_made_up_world() {
         let d = tempfile::tempdir().unwrap();
@@ -267,19 +316,86 @@ pub mod tests {
         let wish = Wish::default();
         let proposal = checked(&e, &runs, &wish);
         let r = done(&mut e, &runs, &proposal, &wish);
-        for s in &r.manifest.steps {
-            let v: Value = r.read(&s.name).unwrap().unwrap();
-            println!("{} {}", s.name, line(&v.to_string(), 300));
+        let expected = expected();
+        let story = &expected["story"];
+
+        // Stage 2: what the tariff takes away, and how that spreads in both directions.
+        for (step, mode) in [(DEMAND, "demand"), (SUPPLY, "supply")] {
+            let c: ContagionReport = r.read(step).unwrap().unwrap();
+            compare(&c, mode, story);
+            let codes: Vec<String> = c.watchlist.iter().map(|w| w.hs_code.to_string()).collect();
+            assert_eq!(codes, ["854231", "854232"], "the larger trade first");
+            for t in &c.trade {
+                let part = |case: &str| -100.0 * number(&story[case]["lost_parts"][t.hs_code.as_str()]);
+                let got = t.change_pct.known().unwrap();
+                let right = [part("most"), part("likely"), part("least")];
+                assert!(
+                    [got.low, got.central, got.high].iter().zip(right).all(|(a, b)| near(*a, b)),
+                    "{t:?}, {right:?}"
+                );
+            }
+            assert!(!c.prices.is_empty(), "a duty makes things dearer");
+            for p in &c.prices {
+                let cell = format!("{}_{}", p.economy, p.sector);
+                // The larger the loss, the less of the dear goods is left to buy, so the cases need not be in this order.
+                let mut right =
+                    ["least", "likely", "most"].map(|k| 100.0 * number(&story[k]["dearer_products"][&cell]));
+                assert!(near(p.pct.central, right[1]), "{p:?}, {right:?}");
+                right.sort_by(f64::total_cmp);
+                assert!(near(p.pct.low, right[0]) && near(p.pct.high, right[2]), "{p:?}, {right:?}");
+            }
         }
-        let left: Feedback = r.read(FEEDBACK).unwrap().unwrap();
-        let near = |r: &Range, v: f64| (r.central - v).abs() < 1e-9;
-        println!(
-            "{:?} {:?} {:?} {}",
-            left.absorption_ratio,
-            left.before,
-            left.after,
-            near(&left.absorption_ratio, 0.0)
-        );
+
+        // Stage 3: the chips go through NIU, the memories do not go anywhere.
+        let traced: Traced = r.read(TRACE).unwrap().unwrap();
+        let absorbed = traced.absorption_range.known().copied().unwrap();
+        assert!(near(absorbed.central, number(&story["absorbed"])), "{absorbed:?}");
+        assert!(near(*traced.absorption_ratio.known().unwrap(), 4.0 / 13.0));
+        for s in &traced.searches {
+            let right = &expected["trade"][s.hs_code.as_str()]["2026-01..2026-06"];
+            assert_eq!(s.judged.to_string(), "2026-01..2026-06");
+            assert!(
+                near(s.direct.before_usd - s.direct.after_usd, 1000.0 * number(&right["drop_kusd"])),
+                "{:?}",
+                s.direct
+            );
+            let through: Vec<(&str, dragonfly_core::Strength)> =
+                s.alerts.iter().filter_map(|a| a.intermediary_country.map(|c| (c.iso3(), a.strength))).collect();
+            if s.hs_code.as_str() == "854231" {
+                assert!(through.iter().all(|t| *t == ("NIU", dragonfly_core::Strength::Strong)), "{through:?}");
+                assert!(near(*s.rerouting_absorption_ratio.known().unwrap(), number(&expected["absorption"])));
+                let gap = s.alerts.iter().find(|a| a.kind == dragonfly_core::AlertKind::MirrorGap).expect("a gap");
+                assert!(gap.mirror_gap_usd.known().is_some_and(|g| g.low > 0.0), "{gap:?}");
+            } else {
+                assert!(through.is_empty(), "{through:?}");
+                assert_eq!(s.rerouting_absorption_ratio.known(), Some(&0.0));
+            }
+        }
+
+        // Back to stage 2: what is left of the loss after the ways around.
+        for (step, mode) in [(FEEDBACK, "demand"), (FEEDBACK_SUPPLY, "supply")] {
+            let f: Feedback = r.read(step).unwrap().unwrap();
+            assert_eq!(f.absorption_ratio, absorbed);
+            compare(&f.report, mode, story);
+            for i in &f.report.ranking {
+                let cell = format!("{}_{}", i.economy, i.sector);
+                let left = i.dampened.known().unwrap();
+                let right = &story["after"][mode];
+                assert!(
+                    near(left.total_output_delta.central, number(&right["orders"]["all"][&cell])),
+                    "{cell}: {left:?}"
+                );
+                assert!(near(left.without_double_counting.central, number(&right["once"][&cell])), "{cell}: {left:?}");
+                // The first way is in proportion to the loss. The least loss goes with the most that came back.
+                let part = |loss: f64, back: f64| loss * (1.0 - back);
+                assert!(near(left.total_output_delta.low, part(i.total_output_delta.low, absorbed.low)), "{cell}");
+                assert!(near(left.total_output_delta.high, part(i.total_output_delta.high, absorbed.high)), "{cell}");
+            }
+            let left = f.after.output_delta.central / f.before.output_delta.central;
+            assert!(near(left, 9.0 / 13.0), "{left}");
+        }
+
+        // The same from the stored documents alone.
         let again = with_job(|job| {
             crate::replay::replay(&r, &e.store, &mut |s, step| {
                 if step.name == SHOCK {
@@ -287,22 +403,15 @@ pub mod tests {
                     s.put(SHOCKS, "shk_2025_islands", &v["shock"]).unwrap();
                     return Ok(r.result(step).unwrap());
                 }
-                let begin = std::time::Instant::now();
-                let out = Engine::again(s, step, job);
-                println!("{} again in {:?}", step.name, begin.elapsed());
-                out
+                Engine::again(s, step, job)
             })
         })
         .unwrap();
-        println!("{again:?}");
-        assert!(again.same());
+        assert!(again.same(), "{again:?}");
         if let Some(to) = std::env::var_os("DRAGONFLY_SHOW") {
             for p in brief::paths(&r) {
-                std::fs::copy(
-                    &p,
-                    std::path::Path::new(&to).join(format!("whole-{}", p.file_name().unwrap().display())),
-                )
-                .unwrap();
+                let name = format!("whole-{}", p.file_name().unwrap().display());
+                std::fs::copy(&p, Path::new(&to).join(name)).unwrap();
             }
         }
     }
