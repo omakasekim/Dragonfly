@@ -1,0 +1,106 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Made up for the tests of Dragonfly. Nobody in it exists, and nothing in it is true. The form is that of the UK Sanctions List. -->
+<Designations xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <DateGenerated>23/06/2025</DateGenerated>
+  <Designation>
+    <LastUpdated>02/06/2025</LastUpdated>
+    <DateDesignated>01/06/2025</DateDesignated>
+    <UniqueID>MUP0001</UniqueID>
+    <OFSIGroupID>90001</OFSIGroupID>
+    <Names>
+      <Name>
+        <Name6>Atoll Chip Works Company Limited</Name6>
+        <NameType>Primary Name</NameType>
+      </Name>
+      <Name>
+        <Name6>ACW</Name6>
+        <NameType>ALias</NameType>
+        <AliasStrength>Low quality a.k.a</AliasStrength>
+      </Name>
+      <Name>
+        <Name6>Atoll Semiconductor</Name6>
+        <NameType>Alias</NameType>
+        <AliasStrength>Good quality a.k.a</AliasStrength>
+      </Name>
+    </Names>
+    <NonLatinNames>
+      <NonLatinName>
+        <NameNonLatinScript>Атолл Чип Воркс</NameNonLatinScript>
+      </NonLatinName>
+    </NonLatinNames>
+    <RegimeName>The Made-up (Sanctions) (Tests) Regulations 2025</RegimeName>
+    <IndividualEntityShip>Entity</IndividualEntityShip>
+    <DesignationSource>UK</DesignationSource>
+    <SanctionsImposed>Asset freeze|Trust Services Sanctions</SanctionsImposed>
+    <OtherInformation>Made up</OtherInformation>
+    <Addresses>
+      <Address>
+        <AddressLine1>1 Lagoon Road</AddressLine1>
+        <AddressCountry>Tokelau</AddressCountry>
+      </Address>
+    </Addresses>
+    <EntityDetails>
+      <Entity>
+        <BusinessRegistrationNumbers>
+          <BusinessRegistrationNumber>(made up): 190000101 (Niue),
+7700000101/770000101 (Tokelau) </BusinessRegistrationNumber>
+        </BusinessRegistrationNumbers>
+      </Entity>
+    </EntityDetails>
+  </Designation>
+  <Designation>
+    <LastUpdated>02/06/2025</LastUpdated>
+    <DateDesignated>01/06/2025</DateDesignated>
+    <UniqueID>MUP0002</UniqueID>
+    <Names>
+      <Name>
+        <Name1>Ivan</Name1>
+        <Name2>Testovich</Name2>
+        <Name6>MADEUPOV</Name6>
+        <NameType>Primary name</NameType>
+      </Name>
+    </Names>
+    <RegimeName>The Made-up (Sanctions) (Tests) Regulations 2025</RegimeName>
+    <IndividualEntityShip>Individual</IndividualEntityShip>
+    <SanctionsImposed>Asset freeze|Travel Ban</SanctionsImposed>
+    <IndividualDetails>
+      <Individual>
+        <DOBs>
+          <DOB>dd/mm/1969</DOB>
+        </DOBs>
+        <Nationalities>
+          <Nationality>Tokelau</Nationality>
+        </Nationalities>
+        <PassportDetails>
+          <Passport>
+            <PassportNumber>P00000102</PassportNumber>
+          </Passport>
+        </PassportDetails>
+      </Individual>
+    </IndividualDetails>
+  </Designation>
+  <Designation>
+    <LastUpdated>02/06/2025</LastUpdated>
+    <DateDesignated>01/06/2025</DateDesignated>
+    <UniqueID>MUP0003</UniqueID>
+    <Names>
+      <Name>
+        <Name6>Paper Canoe</Name6>
+        <NameType>Primary name</NameType>
+      </Name>
+    </Names>
+    <RegimeName>The Made-up (Sanctions) (Tests) Regulations 2025</RegimeName>
+    <IndividualEntityShip>Ship</IndividualEntityShip>
+    <SanctionsImposed>Prohibition of port entry</SanctionsImposed>
+    <ShipDetails>
+      <Ship>
+        <IMONumbers>
+          <IMONumber>IMO1234567</IMONumber>
+        </IMONumbers>
+        <CurrentBelievedFlagOfShips>
+          <CurrentBelievedFlagOfShip>Tokelau</CurrentBelievedFlagOfShip>
+        </CurrentBelievedFlagOfShips>
+      </Ship>
+    </ShipDetails>
+  </Designation>
+</Designations>

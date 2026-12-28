@@ -9,11 +9,11 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use dragonfly_core::jiff::ToSpan;
-use dragonfly_core::{ContentHash, Date, Failure, Folder, Timestamp};
+use dragonfly_core::{ContentHash, Date, Failure, Folder, Registry, Timestamp};
 use md5::{Digest, Md5};
 
-use crate::cameo;
 use crate::gdelt::{ExportFile, Stream};
+use crate::{cameo, registry};
 
 /// The first and the last day of the events. They are news of the day after.
 pub const FIRST_DAY: Date = Date::constant(2025, 5, 22);
@@ -224,9 +224,45 @@ pub fn events(folder: &Path) -> Result<EventServer, Failure> {
     Ok(server)
 }
 
+/// The American list in the form of its CSV files: entries, aliases, addresses, ends of remarks.
+pub const SDN_AS_CSV: [&str; 4] = [
+    include_str!("../../../data/fixtures/sense/sdn.csv"),
+    include_str!("../../../data/fixtures/sense/alt.csv"),
+    include_str!("../../../data/fixtures/sense/add.csv"),
+    include_str!("../../../data/fixtures/sense/sdn_comments.csv"),
+];
+
+/// A made-up list of a handful of names in the form of the real one.
+pub fn list(r: Registry) -> Option<&'static str> {
+    match r {
+        Registry::OfacSdn => Some(include_str!("../../../data/fixtures/sense/sdn.xml")),
+        Registry::OfacConsolidated => Some(include_str!("../../../data/fixtures/sense/consolidated.xml")),
+        Registry::EuSanctions => Some(include_str!("../../../data/fixtures/sense/eu.xml")),
+        Registry::UkSanctions => Some(include_str!("../../../data/fixtures/sense/uk.xml")),
+        Registry::FederalRegister | Registry::EurLex | Registry::GlobalTradeAlert => None,
+    }
+}
+
+/// Lets a server have the lists, and the catalogues that say where they are.
+fn lists(folder: &Path, mut server: Folder, at: Timestamp) -> Result<Folder, Failure> {
+    let mut put = |name: &str, url: &str, text: &str| -> Result<(), Failure> {
+        let path = folder.join(name);
+        fs::write(&path, text).map_err(say)?;
+        server = std::mem::take(&mut server).with(url, path, at);
+        Ok(())
+    };
+    for (url, text) in registry::made_up_catalogues() {
+        put(&format!("{}.json", ContentHash::of(url.as_bytes())), url, &text)?;
+    }
+    for (r, url) in registry::made_up_addresses() {
+        put(&format!("{}.xml", r.as_str()), &url, list(r).unwrap_or_default())?;
+    }
+    Ok(server)
+}
+
 /// Everything that stage 1 needs, written into a folder that is there. What it returns answers for the addresses of the real
 /// sources, as if it had been fetched on the 1st of July 2025.
 pub fn world(folder: &Path) -> Result<Folder, Failure> {
     let at = quarter(LAST_DAY.saturating_add(1.day()), 8)?;
-    events(folder)?.open(Folder::new(), at)
+    lists(folder, events(folder)?.open(Folder::new(), at)?, at)
 }

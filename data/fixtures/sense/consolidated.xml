@@ -1,0 +1,22 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- Made up for the tests of Dragonfly. Nobody in it exists, and nothing in it is true. The form is that of OFAC's CONSOLIDATED.XML. -->
+<sdnList xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML">
+  <publshInformation>
+    <Publish_Date>06/20/2025</Publish_Date>
+    <Record_Count>1</Record_Count>
+  </publshInformation>
+  <sdnEntry>
+    <uid>501</uid>
+    <lastName>LAGOON SAVINGS BANK</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>MADEUP-SECTOR</program>
+    </programList>
+    <addressList>
+      <address>
+        <uid>601</uid>
+        <country>Tokelau</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+</sdnList>

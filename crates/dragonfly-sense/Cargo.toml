@@ -13,6 +13,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+any_ascii = "0.3"
 dragonfly-core = { path = "../dragonfly-core" }
 csv = "1.4"
 # GDELT and nobody else gives MD5 sums. They show a damaged file, not a forged one.
@@ -22,6 +23,8 @@ serde = { version = "1", features = ["derive"] }
 # Without this a number that was written and read again can be another one in its last digit.
 serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
+strsim = "0.11"
+unicode-normalization = "0.1"
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [dev-dependencies]

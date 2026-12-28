@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Made up for the tests of Dragonfly. Nobody in it exists, and nothing in it is true. The form is that of the EU's file 1.1. -->
+<export xmlns="http://eu.europa.ec/fpi/fsd/export" generationDate="2025-06-21T17:36:34.526+02:00" globalFileId="1">
+    <sanctionEntity designationDetails="" designationDate="2025-05-30" unitedNationId="" euReferenceNumber="EU.9001.1" logicalId="1">
+        <remark>Made up</remark>
+        <regulation regulationType="regulation" organisationType="council" publicationDate="2025-05-30" entryIntoForceDate="2025-05-31" numberTitle="2025/9001 (OJ L)" programme="MADEUP" logicalId="1">
+            <publicationUrl>https://eur-lex.europa.eu/eli/reg_impl/2025/9001/oj</publicationUrl>
+        </regulation>
+        <subjectType code="enterprise" classificationCode="E"/>
+        <nameAlias firstName="" middleName="" lastName="" wholeName="Atoll Chip Works Co., Ltd." function="" title="" nameLanguage="" strong="true" regulationLanguage="en" logicalId="11"/>
+        <nameAlias firstName="" middleName="" lastName="" wholeName="Атолл Чип Воркс" function="" title="" nameLanguage="RU" strong="true" regulationLanguage="en" logicalId="12"/>
+        <identification diplomatic="false" knownExpired="false" number="7700000101" identificationTypeCode="taxid" countryIso2Code="TK" countryDescription="TOKELAU" logicalId="13"/>
+        <address city="Atafu" street="1 Lagoon Road" poBox="" zipCode="" countryIso2Code="TK" countryDescription="TOKELAU" logicalId="14"/>
+    </sanctionEntity>
+    <sanctionEntity designationDetails="" designationDate="" unitedNationId="" euReferenceNumber="EU.9002.2" logicalId="2">
+        <regulation regulationType="regulation" organisationType="council" publicationDate="2025-05-30" entryIntoForceDate="2025-05-31" numberTitle="2025/9001 (OJ L)" programme="MADEUP" logicalId="1">
+            <publicationUrl>https://eur-lex.europa.eu/eli/reg_impl/2025/9001/oj</publicationUrl>
+        </regulation>
+        <subjectType code="person" classificationCode="P"/>
+        <nameAlias firstName="Ivan" middleName="Testovich" lastName="Madeupov" wholeName="Ivan Testovich Madeupov" function="Keeper of the made-up lighthouse" gender="M" title="" nameLanguage="" strong="true" regulationLanguage="en" logicalId="21"/>
+        <citizenship region="" countryIso2Code="TK" countryDescription="TOKELAU" regulationLanguage="en" logicalId="22"/>
+    </sanctionEntity>
+</export>

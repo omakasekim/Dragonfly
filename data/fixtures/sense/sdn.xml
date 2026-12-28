@@ -1,0 +1,164 @@
+<?xml version="1.0" standalone="yes"?>
+<!-- Made up for the tests of Dragonfly. Nobody in it exists, and nothing in it is true. The form is that of OFAC's SDN.XML. -->
+<sdnList xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns="https://sanctionslistservice.ofac.treas.gov/api/PublicationPreview/exports/XML">
+  <publshInformation>
+    <Publish_Date>06/20/2025</Publish_Date>
+    <Record_Count>7</Record_Count>
+  </publshInformation>
+  <sdnEntry>
+    <uid>101</uid>
+    <lastName>ATOLL CHIP WORKS CO., LTD.</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>MADEUP-TKL</program>
+      <program>MADEUP-CHIPS</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>9001</uid>
+        <idType>Tax ID No.</idType>
+        <idNumber>7700000101</idNumber>
+        <idCountry>Tokelau</idCountry>
+      </id>
+      <id>
+        <uid>9002</uid>
+        <idType>Secondary sanctions risk:</idType>
+        <idNumber>made up, section 1 of nothing</idNumber>
+      </id>
+    </idList>
+    <akaList>
+      <aka>
+        <uid>201</uid>
+        <type>a.k.a.</type>
+        <category>strong</category>
+        <lastName>ATOLL SEMICONDUCTOR</lastName>
+      </aka>
+      <aka>
+        <uid>202</uid>
+        <type>a.k.a.</type>
+        <category>weak</category>
+        <lastName>ACW</lastName>
+      </aka>
+    </akaList>
+    <addressList>
+      <address>
+        <uid>301</uid>
+        <address1>1 Lagoon Road</address1>
+        <city>Atafu</city>
+        <country>Tokelau</country>
+      </address>
+      <address>
+        <uid>302</uid>
+        <city>Alofi</city>
+        <country>Niue</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>102</uid>
+    <firstName>Ivan Testovich</firstName>
+    <lastName>MADEUPOV</lastName>
+    <title>Keeper of the made-up lighthouse</title>
+    <sdnType>Individual</sdnType>
+    <programList>
+      <program>MADEUP-TKL</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>9003</uid>
+        <idType>Passport</idType>
+        <idNumber>P00000102</idNumber>
+        <idCountry>Tokelau</idCountry>
+      </id>
+      <id>
+        <uid>9004</uid>
+        <idType>Gender</idType>
+        <idNumber>Male</idNumber>
+      </id>
+    </idList>
+    <akaList>
+      <aka>
+        <uid>203</uid>
+        <type>a.k.a.</type>
+        <category>strong</category>
+        <lastName>MADEUPOFF</lastName>
+        <firstName>Iwan</firstName>
+      </aka>
+    </akaList>
+    <nationalityList>
+      <nationality>
+        <uid>401</uid>
+        <country>Tokelau</country>
+        <mainEntry>true</mainEntry>
+      </nationality>
+    </nationalityList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>103</uid>
+    <lastName>PAPER CANOE</lastName>
+    <sdnType>Vessel</sdnType>
+    <programList>
+      <program>MADEUP-TKL</program>
+    </programList>
+    <idList>
+      <id>
+        <uid>9005</uid>
+        <idType>Vessel Registration Identification</idType>
+        <idNumber>IMO 1234567</idNumber>
+      </id>
+    </idList>
+    <vesselInfo>
+      <callSign>ZK0000</callSign>
+      <vesselType>Canoe</vesselType>
+      <vesselFlag>Tokelau</vesselFlag>
+      <vesselOwner>Atoll Chip Works Co., Ltd.</vesselOwner>
+    </vesselInfo>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>104</uid>
+    <lastName>PAPER PLANE 104</lastName>
+    <sdnType>Aircraft</sdnType>
+    <programList>
+      <program>MADEUP-TKL</program>
+    </programList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>105</uid>
+    <lastName>NORTH &amp; SOUTH TRADING S.A.</lastName>
+    <sdnType>Entity</sdnType>
+    <programList>
+      <program>MADEUP-NIU</program>
+    </programList>
+    <addressList>
+      <address>
+        <uid>303</uid>
+        <country>Niue</country>
+      </address>
+    </addressList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>106</uid>
+    <firstName>José</firstName>
+    <lastName>EXAMPLE NÚÑEZ</lastName>
+    <sdnType>Individual</sdnType>
+    <programList>
+      <program>MADEUP-NIU</program>
+    </programList>
+  </sdnEntry>
+  <sdnEntry>
+    <uid>107</uid>
+    <firstName>Ivan Testovich</firstName>
+    <lastName>MADEUPOV</lastName>
+    <sdnType>Individual</sdnType>
+    <programList>
+      <program>MADEUP-NIU</program>
+    </programList>
+    <nationalityList>
+      <nationality>
+        <uid>402</uid>
+        <country>Niue</country>
+        <mainEntry>true</mainEntry>
+      </nationality>
+    </nationalityList>
+  </sdnEntry>
+</sdnList>
