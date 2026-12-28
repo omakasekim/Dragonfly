@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use dragonfly_core::{ContagionReport, Date, Failure, Maybe, PolicyShock, Reading, Store};
 use dragonfly_model::report::Feedback;
+use dragonfly_sense::gate::Check;
 use dragonfly_sense::tension::Tension;
 use dragonfly_trace::trace::{NO_PROOF, Traced};
 use serde::de::DeserializeOwned;
@@ -28,7 +29,8 @@ const GOODS: &str = "goods.json";
 pub struct Findings {
     pub shock: PolicyShock,
     pub published: Option<Date>,
-    /// What the check of the evidence has to say.
+    /// What the check of the evidence has found, and what it has to say.
+    pub checks: Vec<Check>,
     pub gate: Vec<String>,
     pub news: Vec<Maybe<Tension>>,
     pub demand: Maybe<ContagionReport>,
@@ -100,8 +102,9 @@ impl Findings {
             Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| Failure(format!("{GOODS}: {e}")))?,
             None => Goods::default(),
         };
+        let checks = serde_json::from_value(gate["checks"].clone()).unwrap_or_default();
         let gate = texts(&gate["notes"]);
-        Ok(Findings { shock, published, gate, news, demand, supply, traced, left, left_supply, goods, facts })
+        Ok(Findings { shock, published, checks, gate, news, demand, supply, traced, left, left_supply, goods, facts })
     }
 
     fn fact(&self, id: &str) -> Span {
@@ -200,6 +203,7 @@ impl Findings {
         out.push(Block::List(self.in_short()));
         out.push(Block::Note(t(format!("{NO_PROOF} Nothing here is investment advice."))));
         out.extend(story::what_happened(&self.shock, self.published, &self.goods));
+        out.extend(story::borne_out(&self.checks));
         out.extend(story::news(&self.news));
         let missing = |title: &str, why: Option<&str>| {
             why.into_iter()

@@ -5,7 +5,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dragonfly_core::{Date, Evidence, Maybe, PolicyShock, Provenance, Range};
+use dragonfly_core::{Country, Date, Evidence, Maybe, PolicyShock, Provenance, Range};
+use dragonfly_sense::gate::Check;
 use dragonfly_sense::tension::{Party, Tension, Verdict};
 
 use crate::doc::{Block, Span, Table, Text, Tile, t};
@@ -67,6 +68,42 @@ pub fn what_happened(s: &PolicyShock, published: Option<Date>, goods: &Goods) ->
         });
     }
     out
+}
+
+/// What the check of the evidence has found, claim by claim, in the words of the documents.
+pub fn borne_out(checks: &[Check]) -> Vec<Block> {
+    if checks.is_empty() {
+        return vec![];
+    }
+    let row = |c: &Check| vec![claim(&c.claim), line(&c.words, 400), line(&c.place, 200)];
+    vec![
+        Block::Smaller("What bears it out".into()),
+        Block::Table(Table {
+            head: head(&["The shock says", "The document says", "Where"]),
+            rows: checks.iter().map(row).collect(),
+            left: 3,
+        }),
+    ]
+}
+
+/// `target_country: TKL` as a person would say it.
+fn claim(s: &str) -> String {
+    let (field, says) = s.split_once(": ").unwrap_or((s, ""));
+    let name = match field {
+        "source_country" => "Who took the measure",
+        "target_country" => "At whom it is aimed",
+        "timestamp_utc" => "Since",
+        "magnitude" => "How strong",
+        "hs_codes" => "Goods",
+        "evidence" => "On a list",
+        other => other,
+    };
+    let (first, rest) = says.split_at(says.find([',', ' ']).unwrap_or(says.len()));
+    let says = match first.parse::<Country>() {
+        Ok(c) => format!("{}{rest}", c.name()),
+        Err(_) => says.into(),
+    };
+    line(&if says.is_empty() { name.to_string() } else { format!("{name}: {says}") }, 200)
 }
 
 fn verdict(v: Verdict) -> &'static str {
@@ -427,6 +464,30 @@ pub mod tests {
             std::fs::write(std::path::Path::new(&to).join("story.md"), m).unwrap();
         }
     }
+
+    #[test]
+    fn every_claim_stands_beside_the_words_that_bear_it_out() {
+        let c = |claim: &str, words: &str| Check { claim: claim.into(), words: words.into(), place: "Annex A".into() };
+        let checks = [
+            c("target_country: TKL, as one of all countries", "from any country"),
+            c("hs_codes: 854231", "8542.31 | **processors**"),
+            c("magnitude: 25 % on top", "25 percent"),
+            c("evidence: ofac_sdn entry 1", "x"),
+            c("something else", "x"),
+        ];
+        let m = doc::markdown("x", &borne_out(&checks));
+        for part in [
+            "| At whom it is aimed: Tokelau, as one of all countries | from any country | Annex A |",
+            r"| Goods: 854231 | 8542.31 \| \*\*processors\*\* | Annex A |",
+            "| How strong: 25 % on top |",
+            r"| On a list: ofac\_sdn entry 1 |",
+            "| something else |",
+        ] {
+            assert!(m.contains(part), "{part}\n{m}");
+        }
+        assert!(borne_out(&[]).is_empty());
+    }
+
     fn show(name: &str, title: &str, b: &[Block]) -> String {
         if let Some(to) = std::env::var_os("DRAGONFLY_SHOW") {
             std::fs::write(std::path::Path::new(&to).join(format!("{name}.html")), doc::html(title, b)).unwrap();

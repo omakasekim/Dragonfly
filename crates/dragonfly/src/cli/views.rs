@@ -1,8 +1,8 @@
 //! Results as blocks of text and tables.
 
 use dragonfly_core::{Audit, Maybe, PolicyShock};
+use dragonfly_sense::gate::Check;
 use dragonfly_sense::tension;
-
 use serde_json::Value;
 
 use crate::doc::{Block, Span, Table, t};
@@ -111,6 +111,7 @@ pub fn judged(v: &Value) -> Vec<Block> {
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
     let word = |v: &Value| line(v.as_str().unwrap_or_default(), 1000);
     let id = word(&v["shock_id"]);
+    let checks: Vec<Check> = serde_json::from_value(v["checks"].clone()).unwrap_or_default();
     let mut out = Vec::new();
     if v["shock"].is_null() {
         out.push(Block::Heading(format!("Refused: {id}")));
@@ -123,6 +124,8 @@ pub fn judged(v: &Value) -> Vec<Block> {
             ]
         };
         out.push(Block::List(list(&v["refused"]).iter().map(one).collect()));
+        // Whoever corrects the proposal wants to know what was right in it.
+        out.extend(story::borne_out(&checks));
         return out;
     }
     out.push(Block::Heading(format!("Accepted: {id}")));
@@ -131,6 +134,7 @@ pub fn judged(v: &Value) -> Vec<Block> {
         out.extend(story::conditions(&s));
         // Without its heading: this is the answer to one question, and not a chapter.
         out.extend(story::what_happened(&s, published, &Goods::default()).into_iter().skip(1));
+        out.extend(story::borne_out(&checks));
         out.push(Block::Paragraph(t(format!(
             "Confidence {}, from the kind of evidence. dragonfly run {id} follows it to the end.",
             number(s.confidence, 2)

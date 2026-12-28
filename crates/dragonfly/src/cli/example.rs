@@ -17,7 +17,7 @@ pub fn run(here: &Here, folder: &Path, yes: bool) -> Result<u8, Failure> {
     let e = here.engine("user")?;
     if !here.offline {
         say(
-            "This needs some 160 answers of UN Comtrade and a few of Eurostat and the European Central Bank, and no key.",
+            "This needs some 150 answers of UN Comtrade, some twenty of Eurostat and the European Central Bank, and no key.",
         );
         say(
             "UN Comtrade takes about twenty seconds for each, so it is an hour. What is stored is not asked for again.",

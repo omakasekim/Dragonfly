@@ -35,3 +35,7 @@ your computer, one question at a time. Every result names the documents behind i
 The crosswalks in [data/crosswalks](../data/crosswalks/README.md) hold codes: of countries, of goods, and which industry makes which
 goods. Those about goods are derived from files of Eurostat under CC BY 4.0. Everything in [data/fixtures](../data/fixtures/README.md)
 is made up.
+
+The program itself holds six numbers of somebody else: the consumer prices of the United States in 2017 to 2022, with which the
+[documented case](roundabout.md) counts older dollars as the paper does. They are from the
+[Bureau of Labor Statistics](https://www.bls.gov/cpi/) (CUUR0000SA0) and in the public domain.
