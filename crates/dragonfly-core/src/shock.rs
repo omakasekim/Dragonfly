@@ -123,7 +123,8 @@ pub enum Magnitude {
     VolumeChangePct { value: f64 },
     /// Nothing may pass any more.
     Ban,
-    /// The evidence does not say. Stage 2 can then say who is exposed, and not how much is lost.
+    /// The evidence names none, or not the same for all goods and producers. Stage 2 can then say who is exposed, and not how
+    /// much is lost.
     NotStated,
 }
 

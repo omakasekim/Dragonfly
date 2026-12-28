@@ -17,6 +17,7 @@ use crate::doc::{self, Block, Span, Text, t};
 use crate::facts::Facts;
 use crate::goods::Goods;
 use crate::runs::{Run, pretty};
+use crate::story::Said;
 use crate::text::{and, line, sentence};
 use crate::words::{self, the};
 use crate::{flow, story};
@@ -141,9 +142,9 @@ impl Findings {
                 let less = r.total.output_delta.central <= 0.0;
                 out.push(match (r.reading, less) {
                     (Reading::Exposure, _) => vec![
-                        text("How strong the measure is, nobody has said. Output of "),
+                        text("Which part of the trade the measure stops is not known here. Output of "),
                         self.fact("demand.total"),
-                        text(" a year hangs on the trade that it could stop."),
+                        text(" a year hangs on all of it."),
                     ],
                     (Reading::Loss, _) => vec![
                         text("By the model, the suppliers of these goods and all who supply them "),
@@ -265,7 +266,8 @@ impl Findings {
         let missing = |title: &str, why: Option<&str>| {
             why.into_iter()
                 .flat_map(|w| {
-                    [Block::Heading(title.into()), Block::Paragraph(t(format!("Not known: {}", line(w, 800))))]
+                    let why = sentence(&format!("Not known: {}", line(w, 800)));
+                    [Block::Heading(title.into()), Block::Paragraph(t(why))]
                 })
                 .collect::<Vec<_>>()
         };
@@ -283,7 +285,7 @@ impl Findings {
             Maybe::Unknown(_) => missing("Where the goods went", self.traced.why()),
         });
         out.extend(match (&self.left, &self.left_supply) {
-            (Maybe::Unknown(_), Maybe::Unknown(_)) => missing("What is left of the loss", self.left.why()),
+            (Maybe::Unknown(_), Maybe::Unknown(_)) => missing(story::left_title(self.demand.known()), self.left.why()),
             (a, b) => story::feedback(a.known(), b.known(), &self.facts),
         });
         out.extend(self.demand.known().map(story::markets).unwrap_or_default());
@@ -299,22 +301,19 @@ impl Findings {
     }
 
     fn unknowns(&self) -> Vec<Block> {
-        fn of<'a>(notes: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
-            notes.map(String::as_str).filter(|n| *n != NO_PROOF).collect()
+        fn said(who: impl Into<String>, notes: &[String]) -> Said<'_> {
+            (who.into(), notes.iter().map(String::as_str).filter(|n| *n != NO_PROOF).collect())
         }
-        let news: Vec<String> =
-            self.news.iter().filter_map(Maybe::known).flat_map(|d| &d.notes).map(|n| words::channels_in(n)).collect();
-        let news = of(news.iter());
-        let model = of([&self.demand, &self.supply].into_iter().filter_map(Maybe::known).flat_map(|r| &r.notes));
-        let trade = of(self
-            .traced
-            .known()
-            .into_iter()
-            .flat_map(|r| r.notes.iter().chain(r.searches.iter().flat_map(|s| &s.notes))));
-        story::unknowns(&[
-            ("On the evidence", of(self.gate.iter())),
-            ("On the news", news),
-            ("On the model", model),
+        let days = self.news.iter().filter_map(Maybe::known);
+        let news: Vec<(String, Vec<String>)> =
+            days.map(|d| (words::day(d.day), d.notes.iter().map(|n| words::channels_in(n)).collect())).collect();
+        let model = [("Who sells less", &self.demand), ("Who lacks the goods", &self.supply)];
+        let mut trade = self.traced.known().map(story::notes_of).unwrap_or_default();
+        trade.iter_mut().for_each(|(_, notes)| notes.retain(|n| *n != NO_PROOF));
+        story::unknowns_of(&[
+            ("On the evidence", vec![said("", &self.gate)]),
+            ("On the news", news.iter().map(|(day, notes)| said(day.as_str(), notes)).collect()),
+            ("On the model", model.iter().filter_map(|(who, r)| Some(said(*who, &r.known()?.notes))).collect()),
             ("On the trade statistics", trade),
         ])
     }
@@ -344,9 +343,31 @@ pub fn write(run: &mut Run, store: &Store) -> Result<Findings, Failure> {
     }
     run.write(NUMBERS, &pretty(&found.facts.all()))?;
     let (title, blocks) = (words::headline(&found.shock), found.blocks(run));
-    run.write(BRIEF, doc::markdown(&title, &blocks).as_bytes())?;
     run.write(REPORT, doc::html(&title, &blocks).as_bytes())?;
+    run.write(BRIEF, doc::markdown(&title, &with_hints(blocks)).as_bytes())?;
     Ok(found)
+}
+
+/// What somebody can open in the page stands nowhere else. So each part of a text says at its end what the page has in addition.
+pub fn with_hints(blocks: Vec<Block>) -> Vec<Block> {
+    let (mut out, mut more) = (Vec::new(), Vec::<String>::new());
+    let small = |s: String| s.chars().take(1).flat_map(char::to_lowercase).chain(s.chars().skip(1)).collect();
+    for b in blocks.into_iter().map(Some).chain([None]) {
+        if matches!(b, None | Some(Block::Heading(_))) && !more.is_empty() {
+            out.push(Block::Paragraph(t(format!("{REPORT} has more on this: {}.", more.join("; ")))));
+            more.clear();
+        }
+        match b {
+            Some(Block::More(what, _)) => {
+                let what = small(what);
+                if !more.contains(&what) {
+                    more.push(what);
+                }
+            }
+            b => out.extend(b),
+        }
+    }
+    out
 }
 
 /// Where the texts of a run are.
@@ -362,4 +383,31 @@ fn codes(f: &Findings) -> Vec<(dragonfly_core::Hs6, dragonfly_core::HsRevision)>
         all.extend(r.watchlist.iter().map(|w| (w.hs_code, w.hs_revision)));
     }
     all.into_iter().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_text_names_what_only_the_page_has() {
+        let more = |s: &str| Block::More(s.into(), vec![Block::Paragraph(t("Hidden."))]);
+        let heading = |s: &str| Block::Heading(s.into());
+        let blocks = vec![
+            heading("Trade"),
+            more("Who else was looked at"),
+            Block::Smaller("870380".into()),
+            more("20 weak signs, no finding"),
+            more("Who else was looked at"),
+            heading("Prices"),
+            Block::Paragraph(t("None.")),
+            heading("Sources"),
+            more("Every document with its hash"),
+        ];
+        let md = doc::markdown("x", &with_hints(blocks));
+        let hint = "report.html has more on this: who else was looked at; 20 weak signs, no finding.\n\n## Prices";
+        assert!(md.contains(hint), "{md}");
+        assert!(md.ends_with("report.html has more on this: every document with its hash.\n"), "{md}");
+        assert_eq!(md.matches(REPORT).count(), 2, "{md}");
+    }
 }

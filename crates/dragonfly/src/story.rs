@@ -15,14 +15,16 @@ use crate::doc::{Block, Span, Table, Text, Tile, t};
 use crate::facts::{Facts, Show};
 use crate::format::{maybe, number};
 use crate::goods::Goods;
-use crate::text::{count, line, sentence, size};
+use crate::text::{and, count, line, sentence, size};
 use crate::words;
 
 mod contagion;
 mod ways;
 
-pub use contagion::{dampened, demand, feedback, feedback_facts, markets, noun, prices, report_facts, supply};
-pub use ways::{alert, can_be_anything, corridor, discrepancy, sources_of, trace_facts, traced};
+pub use contagion::{
+    dampened, demand, feedback, feedback_facts, left_title, markets, noun, prices, report_facts, supply,
+};
+pub use ways::{alert, can_be_anything, corridor, discrepancy, notes_of, sources_of, trace_facts, traced};
 
 /// How many rows of a long table stand in a brief. The files of the run have all of them.
 pub const ROWS: usize = 10;
@@ -238,10 +240,40 @@ pub fn news_facts(facts: &mut Facts, day: &Tension, at: (&str, &serde_json::Valu
 
 /// Everything that the results say they do not know or take for granted, by the part that says it, each sentence once.
 pub fn unknowns(parts: &[(&str, Vec<&str>)]) -> Vec<Block> {
+    let parts: Vec<_> = parts.iter().map(|(name, notes)| (*name, vec![(String::new(), notes.clone())])).collect();
+    unknowns_of(&parts)
+}
+
+/// What a result is about, and what it says it does not know. Without a name it speaks for all under the same heading.
+pub type Said<'a> = (String, Vec<&'a str>);
+
+/// The same where several results stand under one heading, such as the searches for two destinations. What all of them say stands
+/// there as it is. What only some of them say can be wrong for the others, so it is said for which ones it holds.
+pub fn unknowns_of(parts: &[(&str, Vec<Said>)]) -> Vec<Block> {
+    const NAMED: usize = 3;
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
-    for (name, notes) in parts {
-        let items: Vec<Text> = notes.iter().filter(|n| seen.insert(**n)).map(|n| t(line(n, 800))).collect();
+    for (name, results) in parts {
+        let all = results.iter().filter(|(who, _)| !who.is_empty()).count();
+        let mut items: Vec<Text> = vec![];
+        for n in results.iter().flat_map(|(_, notes)| notes) {
+            if !seen.insert(*n) {
+                continue;
+            }
+            let mut by: Vec<String> =
+                results.iter().filter(|(_, notes)| notes.contains(n)).map(|(who, _)| who.clone()).collect();
+            let said = text(line(n, 800));
+            if by.len() >= all || by.iter().any(String::is_empty) {
+                items.push(vec![said]);
+                continue;
+            }
+            if by.len() > NAMED + 1 {
+                let more = by.len() - NAMED;
+                by.truncate(NAMED);
+                by.push(format!("{more} more"));
+            }
+            items.push(vec![Span::Strong(format!("{}: ", and(&by))), said]);
+        }
         if !items.is_empty() {
             out.extend((!name.is_empty()).then(|| Block::Smaller((*name).into())));
             out.push(Block::List(items));
@@ -269,7 +301,7 @@ pub fn sources(all: &[Provenance]) -> Vec<Block> {
             let (first, last) = (days.first().expect("a group"), days.last().expect("a group"));
             let when = if first == last { first.to_string() } else { format!("{first} to {last}") };
             vec![
-                source.to_string(),
+                words::source(source),
                 line(licence, 300),
                 when,
                 docs.len().to_string(),
@@ -326,6 +358,7 @@ pub fn tiles(facts: &Facts, ids: &[(&str, &str)]) -> Block {
 pub mod tests {
     use dragonfly_core::world::World;
     use dragonfly_core::{ContagionReport, EvasionAlert, Month, Store, Strength, WatchItem};
+    use dragonfly_model::report::Feedback;
     use dragonfly_trace::trace;
     use serde_json::{Value, json};
 
@@ -402,6 +435,33 @@ pub mod tests {
                 "after": {"at": "2025-07", "value": 9770.0}, "change_pct": -0.65, "usual_pct": 5.1, "why": "Chips need it."}]
         }))
         .unwrap()
+    }
+
+    /// What is true of one search only is not said as if it were true of all.
+    #[test]
+    fn a_note_says_for_which_result_it_holds() {
+        let to = |who: &str, notes: &[&'static str]| (who.to_string(), notes.to_vec());
+        let md = |parts: &[(&str, Vec<Said>)]| doc::markdown("x", &unknowns_of(parts));
+        let two = md(&[
+            ("On the news", vec![to("1 July", &["Machines misread."])]),
+            (
+                "On the trade",
+                vec![
+                    to("", &["Trade moves for many reasons."]),
+                    to("Cars to Niue", &["Late.", "It did not fall."]),
+                    to("Cars to Norfolk", &["Late.", "Machines misread."]),
+                ],
+            ),
+        ]);
+        for line in ["- Trade moves for many reasons.", "- Late.", "- **Cars to Niue:** It did not fall."] {
+            assert_eq!(two.matches(&format!("\n{line}\n")).count(), 1, "{line}: {two}");
+        }
+        // Said once above, where it is true of all.
+        assert_eq!(two.matches("Machines misread.").count(), 1, "{two}");
+        // Of many it names some.
+        let many: Vec<Said> = (1..=8).map(|n| to(&format!("Way {n}"), if n < 7 { &["Few."] } else { &[] })).collect();
+        assert!(md(&[("", many)]).contains("- **Way 1, Way 2, Way 3 and 3 more:** Few."));
+        assert!(unknowns_of(&[("On the news", vec![to("1 July", &[])])]).is_empty());
     }
 
     /// An alert on the way around, over 18 months of which one is not known.
@@ -497,6 +557,41 @@ pub mod tests {
         }
     }
 
+    /// A share from nothing to all takes nothing off, and where no strength is known there is no loss of which something is left.
+    #[test]
+    fn what_is_left_is_said_only_where_it_can_be_told() {
+        let range = |low, central, high| Range { low, central, high };
+        let part = |r: &ContagionReport, share: Range| {
+            let (id, total) = (r.shock_id.clone(), r.total.clone());
+            let f = Feedback {
+                shock_id: id,
+                absorption_ratio: share,
+                before: total.clone(),
+                after: total,
+                report: r.clone(),
+            };
+            doc::markdown("x", &feedback(Some(&f), None, &Facts::default()))
+        };
+        let mut r = report("demand");
+        let told = part(&r, range(0.2, 0.3, 0.4));
+        assert!(told.contains("## What is left of the loss\n"), "{told}");
+        assert!(told.contains("| A year | As if nothing went around | What is left |"), "{told}");
+        let not_told = part(&r, range(0.0, 0.0, 1.0));
+        assert!(not_told.contains("it cannot be told how much") && !not_told.contains('|'), "{not_told}");
+        // The same in a report that stands alone.
+        let lost = r.total.output_delta;
+        r.absorption_ratio = Maybe::Known(0.0);
+        for (left, said) in [(lost.high, "0 % of the lost trade was seen"), (0.0, "it cannot be told how much")] {
+            let mut total = r.total.clone();
+            total.output_delta = range(lost.low, lost.central, left);
+            r.total_dampened = Maybe::Known(total);
+            let m = doc::markdown("x", &dampened(&r));
+            assert!(m.contains(said), "{m}");
+        }
+        r.reading = dragonfly_core::Reading::Exposure;
+        assert!(part(&r, range(0.2, 0.3, 0.4)).contains("## What still hangs on it\n"));
+    }
+
     #[test]
     fn every_claim_stands_beside_the_words_that_bear_it_out() {
         let c = |claim: &str, words: &str| Check { claim: claim.into(), words: words.into(), place: "Annex A".into() };
@@ -583,8 +678,14 @@ pub mod tests {
         assert!(doc::html("x", &blocks).contains("weak signs, no finding"), "the surge and the gap");
         // From nothing to all: the number in the middle would look like a finding.
         let mut anything = r.clone();
-        anything.absorption_range = Maybe::Known(Range { low: 0.0, central: 0.0, high: 1.0 });
+        let wide = Maybe::Known(Range { low: 0.0, central: 0.0, high: 1.0 });
+        anything.absorption_range = wide.clone();
+        for s in &mut anything.searches {
+            s.absorption_range = wide.clone();
+        }
         let m = show("any-ways", "Where the goods went", &traced(&anything, &facts, &Goods::default()));
+        assert_eq!(m.matches("USD | cannot be told |").count(), anything.searches.len(), "{m}");
+        assert!(m.contains("came back this way cannot be told: it can be nothing") && !m.contains("0 to 100"), "{m}");
         assert!(
             m.contains("cannot be told: by the trade statistics it can be nothing, and it can be all of it."),
             "{m}"
@@ -597,6 +698,56 @@ pub mod tests {
         let m = show("no-ways", "Where the goods went", &traced(&none, &facts, &Goods::default()));
         assert!(m.contains("is not known: nothing could be searched for."), "{m}");
         assert_eq!(facts.get("trace.absorption").unwrap().text, "not known");
+    }
+
+    /// The picture of the README is the chart that the program draws of the made-up world, with its legend inside. To draw it anew:
+    /// `DRAGONFLY_DRAW=1 cargo test -p dragonfly the_picture_of_the_readme`.
+    #[test]
+    fn the_picture_of_the_readme_is_what_the_program_draws() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let world = World::new(&store);
+        let item =
+            serde_json::from_value::<WatchItem>(json!({"hs_code": "854231", "hs_revision": "HS2022", "origin": "TKL",
+            "destination": "USA", "likely_intermediaries": ["NIU"], "direct_usd": 24e7, "why": "It is made up."}));
+        let r = trace::watch(&store, &world, &shock(), &[item.unwrap()], None).unwrap();
+        let page = doc::html("x", &traced(&r, &Facts::default(), &Goods::default()));
+        let between = |from: &str, to: &str| {
+            let rest = &page[page.find(from).expect("a chart") + from.len()..];
+            rest[..rest.find(to).expect("an end")].to_string()
+        };
+        // What moves under the pointer has no place in a picture.
+        let mut chart = between("class=\"chart\">", "</svg>");
+        chart.truncate(chart.find("<g class=\"at\"").expect("something to point at"));
+        let (mut legend, mut x) = (String::new(), 52);
+        for (k, name) in
+            ["Tokelau to the United States", "Tokelau to Niue", "Niue to the United States"].iter().enumerate()
+        {
+            let (line, begins) = (x + 18, x + 24);
+            legend += &format!(
+                "<line class=\"s{k} line\" x1=\"{x}\" x2=\"{line}\" y1=\"48\" y2=\"48\"/><text class=\"soft\" x=\"{begins}\" \
+                 y=\"52\">{name}</text>\n"
+            );
+            x += 50 + 7 * name.len();
+        }
+        let svg = format!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 760 350\" class=\"chart\" font-family=\"system-ui, \
+             sans-serif\">\n<style>{}</style>\n<rect width=\"760\" height=\"350\" rx=\"8\" fill=\"var(--ground)\"/>\n<text \
+             x=\"16\" y=\"26\" font-size=\"14\" font-weight=\"600\">Processors (854231) in USD a month, in the made-up \
+             world</text>\n{legend}<g transform=\"translate(0 62)\">{chart}</g>\n</svg>\n",
+            crate::chart::STYLE
+        );
+        assert_eq!(svg.matches(" line\" d=").count(), 3, "three lines: {svg}");
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/pictures/way-around.svg");
+        if std::env::var_os("DRAGONFLY_DRAW").is_some() {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, &svg).unwrap();
+        }
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap_or_default(),
+            svg,
+            "docs/pictures/way-around.svg is old: see above how to draw it anew"
+        );
     }
 
     #[test]

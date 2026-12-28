@@ -7,7 +7,7 @@ use dragonfly_trace::search::{Search, Verdict};
 use dragonfly_trace::trace::{Corridor, Discrepancy, Traced};
 use serde_json::Value;
 
-use super::{ROWS, fact, head, text};
+use super::{ROWS, Said, fact, head, text};
 use crate::chart::Line;
 use crate::doc::{Block, Lines, Span, Table, Text, t};
 use crate::facts::{Facts, Show};
@@ -34,6 +34,20 @@ fn from_to(s: &Search) -> String {
     format!("from {} to {}", the(s.origin), the(s.destination))
 }
 
+/// What a search is about: `854231 from Tokelau to the United States`.
+fn case_of(s: &Search) -> String {
+    format!("{} {}", s.hs_code, from_to(s))
+}
+
+/// What the searches do not know, each for its own goods and way.
+pub fn notes_of(r: &Traced) -> Vec<Said<'_>> {
+    fn all(notes: &[String]) -> Vec<&str> {
+        notes.iter().map(String::as_str).collect()
+    }
+    let one = |s| (case_of(s), all(&s.notes));
+    [(String::new(), all(&r.notes))].into_iter().chain(r.searches.iter().map(one)).collect()
+}
+
 /// Under which name the numbers of a search stand: `trace.854231.TKL_USA`.
 fn place(s: &Search) -> String {
     format!("trace.{}.{}_{}", s.hs_code, s.origin, s.destination)
@@ -49,7 +63,7 @@ pub fn trace_facts(facts: &mut Facts, traced: &Traced, at: (&str, &Value)) {
         &Show::Share,
     );
     for (i, s) in traced.searches.iter().take(ROWS).enumerate() {
-        let (id, what) = (place(s), format!("{} {}", s.hs_code, from_to(s)));
+        let (id, what) = (place(s), case_of(s));
         let mut add = |name: &str, about: String, pointer: String, show: Show| {
             facts.add(&format!("{id}.{name}"), &about, at, &format!("/searches/{i}{pointer}"), &show);
         };
@@ -174,7 +188,7 @@ fn overview(all: &[Search]) -> Vec<Block> {
             words::capital(&found),
             usd(s.direct.before_usd),
             usd(s.direct.after_usd),
-            maybe(&s.absorption_range, share),
+            maybe(&s.absorption_range, |r| if can_be_anything(r) { "cannot be told".into() } else { share(r) }),
         ]);
         row
     };
@@ -228,7 +242,11 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
         None => chart(std::slice::from_ref(&s.direct.series), since),
     });
     out.extend(not_told(s).map(|why| Block::Paragraph(t(why))));
-    if let (Maybe::Known(back), Some(chance)) = (&s.absorption_range, s.by_chance.known()) {
+    if s.absorption_range.known().is_some_and(can_be_anything) {
+        out.push(Block::Paragraph(t(
+            "How much of the lost trade came back this way cannot be told: it can be nothing, and it can be all of it.",
+        )));
+    } else if let (Maybe::Known(back), Some(chance)) = (&s.absorption_range, s.by_chance.known()) {
         // Without this number nobody can tell whether the share is large.
         out.push(Block::Paragraph(vec![
             text("Share of the lost trade that came back this way: "),

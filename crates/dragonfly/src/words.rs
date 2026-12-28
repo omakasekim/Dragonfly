@@ -155,6 +155,29 @@ pub fn registry(r: Registry) -> &'static str {
     }
 }
 
+/// How everybody knows a source. The store and the tools have short names for them.
+pub fn source(id: &str) -> String {
+    let known = [
+        ("gdelt", "GDELT"),
+        ("federal_register", "US Federal Register"),
+        ("eur_lex", "EUR-Lex, Official Journal of the EU"),
+        ("ofac_sdn", "US Treasury, OFAC, SDN list"),
+        ("ofac_consolidated", "US Treasury, OFAC, other lists"),
+        ("eu_sanctions", "European Commission, sanctions list"),
+        ("uk_sanctions", "UK sanctions list"),
+        ("figaro", "Eurostat, FIGARO"),
+        ("icio", "OECD, ICIO"),
+        ("baci", "CEPII, BACI"),
+        ("protee", "CEPII, ProTEE"),
+        ("ecb", "European Central Bank"),
+        ("ecb_rates", "European Central Bank"),
+        ("world_bank_prices", "World Bank, prices"),
+        ("un_comtrade", "UN Comtrade"),
+        ("eurostat_comext", "Eurostat, Comext"),
+    ];
+    known.iter().find(|(short, _)| *short == id).map_or_else(|| id.into(), |(_, name)| name.to_string())
+}
+
 /// What a journal calls the kind of a document. The catalogue of the European Union has codes for them.
 pub fn act(kind: &str) -> String {
     let known = [

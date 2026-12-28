@@ -545,7 +545,7 @@ impl Offer {
             (Some("ad_valorem_pct"), Some(v)) => format!("{} on top of the duty before", format::exact(v)),
             (Some("volume_change_pct"), Some(v)) => format!("quantity {}", format::exact(v)),
             (Some("ban"), _) => "a ban".into(),
-            _ => "how strong is not stated".into(),
+            _ => "no single strength".into(),
         };
         let codes: Vec<&str> = s["hs_codes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let first = codes.iter().take(8).copied().collect::<Vec<_>>().join(", ");

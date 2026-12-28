@@ -315,7 +315,7 @@ figcaption{font-weight:600}details{margin:.75rem 0}summary{cursor:pointer;color:
 .wide{overflow-x:auto;margin:.75rem 0}table{border-collapse:collapse;width:100%;font-size:.875rem}
 th,td{padding:.4rem .75rem .4rem 0;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
 th{color:var(--soft);font-weight:500}.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-td{overflow-wrap:anywhere}.fact{text-decoration:underline dotted var(--base);text-underline-offset:.2em}
+td{overflow-wrap:break-word;max-width:26rem}.fact{text-decoration:underline dotted var(--base);text-underline-offset:.2em}
 @media print{body{background:none}main{max-width:none}figure,.note,.tiles div{box-shadow:none;border:1px solid #ccc}}
 ";
 

@@ -121,7 +121,8 @@ pub fn policy_shock() -> Value {
                 object(&["type", "value"], json!({"type": kind("volume_change_pct"),
                     "value": value("Percent of the quantity: -40 is a cut by 40 %")})),
                 object(&["type"], json!({"type": {"enum": ["ban", "not_stated"],
-                    "description": "ban: nothing may pass. not_stated: the evidence does not say"}})),
+                    "description": "ban: nothing may pass. not_stated: the evidence names no strength, or not the same for all of \
+                                    these goods"}})),
             ]},
             "confidence": {"type": "number", "minimum": 0, "maximum": 1,
                 "description": "Give 0. The program works it out from the kind of evidence, and what stands here does not count"},

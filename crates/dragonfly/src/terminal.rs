@@ -106,6 +106,14 @@ impl Terminal {
             }
             widths[widest] -= 1;
         }
+        // Where there is room, no title is deeper than two lines.
+        while widths.iter().sum::<usize>() + BETWEEN * n.saturating_sub(1) < self.width.min(100) {
+            let deep = |i: &usize| head.get(*i).map_or(0, |h| fold(h, widths[*i]).len());
+            match (0..n).max_by_key(deep).filter(|i| deep(i) > 2) {
+                Some(deepest) => widths[deepest] += 1,
+                None => break,
+            }
+        }
         let one = |cells: &[String]| {
             let cell = |i: usize| {
                 let c = cells.get(i).map_or(String::new(), |c| line(c, widths[i]));
@@ -217,9 +225,13 @@ mod tests {
         let t = table(&[["Tokelau", "metals (C24)", "14.01"], ["Côte d'Ivoire", "metals (C24)", "−1,252.2"]]);
         assert_eq!(
             plain(100).table(&t),
-            "                                 Lost\n                              output,\n                              million\n\
-             Economy        Industry           EUR\nTokelau        metals (C24)     14.01\nCôte d'Ivoire  metals (C24)  −1,252.2"
+            "                             Lost output,\nEconomy        Industry       million EUR\n\
+             Tokelau        metals (C24)         14.01\nCôte d'Ivoire  metals (C24)      −1,252.2"
         );
+        // In a narrow window the title goes down instead of cutting the numbers.
+        let narrow = plain(40).table(&t);
+        assert!(narrow.lines().count() > 4 && narrow.lines().all(|l| l.chars().count() <= 40), "{narrow}");
+        assert!(narrow.ends_with("−1,252.2"), "{narrow}");
     }
 
     #[test]

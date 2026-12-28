@@ -130,8 +130,7 @@ pub fn trace(here: &Here, id: &ShockId, wish: &Wish) -> Result<u8, Failure> {
         story::feedback_facts(&mut facts, "demand", &f, ("", &l.value()));
         b.extend(story::feedback(Some(&f), None, &facts));
     }
-    let notes = traced.notes.iter().chain(traced.searches.iter().flat_map(|s| &s.notes));
-    b.extend(story::unknowns(&[("", notes.map(String::as_str).collect())]));
+    b.extend(story::unknowns_of(&[("", story::notes_of(&traced))]));
     show(&b);
     Ok(YES)
 }
@@ -253,7 +252,7 @@ pub fn report(here: &Here, name: &str) -> Result<u8, Failure> {
         return Ok(YES);
     }
     let mut b = vec![Block::Heading(words::headline(&found.shock))];
-    b.extend(found.blocks(&run));
+    b.extend(brief::with_hints(found.blocks(&run)));
     show(&b);
     let [md, html] = brief::paths(&run);
     say(&format!("written: {} and {}", md.display(), html.display()));

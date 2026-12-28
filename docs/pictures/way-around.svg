@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 350" class="chart" font-family="system-ui, sans-serif">
+<style>
+:root{color-scheme:light dark;--page:#f9f9f9;--ground:#fff;--ink:#191919;--soft:#666;--grid:#e7e7e7;--base:#c2c2c2;
+--ring:rgba(11,11,11,.1);--s0:#257de0;--s1:#f47230;--s2:#00b894;--good:#0aac23;--warning:#fbb315;--serious:#f18a59}
+@media(prefers-color-scheme:dark){:root{--page:#0b0b0b;--ground:#191919;--ink:#efefef;--soft:#9c9c9c;--grid:#303030;
+--base:#474747;--ring:rgba(255,255,255,.1);--s0:#338ced;--s1:#e76624;--s2:#00a888}}
+.s0{--c:var(--s0)}.s1{--c:var(--s1)}.s2{--c:var(--s2)}
+.chart{display:block;width:100%;height:auto;margin:.5rem 0;font-size:12px}
+.chart text{fill:var(--ink)}.chart .soft{fill:var(--soft)}.chart .tick{fill:var(--soft);font-variant-numeric:tabular-nums}
+.grid{stroke:var(--grid)}.base{stroke:var(--base)}
+.fill{fill:var(--c)}.line{fill:none;stroke:var(--c);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.dot{fill:var(--c);stroke:var(--ground);stroke-width:2}.range{fill:none;stroke:var(--ink);stroke-width:1.5}
+.event{stroke:var(--soft);stroke-width:1.5;stroke-dasharray:6 4}
+.hit{fill:transparent}.cross{stroke:var(--soft);opacity:0}
+.at:hover .cross,.at:focus .cross{opacity:1}.mark:hover .fill,.mark:focus .fill{filter:brightness(1.12)}
+.at:focus,.mark:focus{outline:none}.mark:focus-visible .hit{stroke:var(--s0);stroke-width:2}
+.legend{display:flex;flex-wrap:wrap;gap:.25rem 1.25rem;margin:.5rem 0 0;padding:0;list-style:none;color:var(--soft);font-size:.85rem}
+.key{display:inline-block;width:16px;height:2px;margin-right:.4rem;vertical-align:middle;background:var(--c)}
+#tip{position:fixed;z-index:9;pointer-events:none;max-width:22rem;padding:.5rem .7rem;border-radius:6px;font-size:.82rem;
+background:var(--ground);color:var(--ink);box-shadow:0 0 0 1px var(--ring),0 6px 20px rgba(0,0,0,.18)}
+#tip b{font-weight:600}#tip p{margin:.15rem 0 0;color:var(--soft)}
+</style>
+<rect width="760" height="350" rx="8" fill="var(--ground)"/>
+<text x="16" y="26" font-size="14" font-weight="600">Processors (854231) in USD a month, in the made-up world</text>
+<line class="s0 line" x1="52" x2="70" y1="48" y2="48"/><text class="soft" x="76" y="52">Tokelau to the United States</text>
+<line class="s1 line" x1="298" x2="316" y1="48" y2="48"/><text class="soft" x="322" y="52">Tokelau to Niue</text>
+<line class="s2 line" x1="453" x2="471" y1="48" y2="48"/><text class="soft" x="477" y="52">Niue to the United States</text>
+<g transform="translate(0 62)"><line class="base" x1="52" x2="744" y1="254.0" y2="254.0"/><text class="tick" x="44.0" y="258.0" text-anchor="end">0</text><line class="grid" x1="52" x2="744" y1="177.3" y2="177.3"/><text class="tick" x="44.0" y="181.3" text-anchor="end">10M</text><line class="grid" x1="52" x2="744" y1="100.7" y2="100.7"/><text class="tick" x="44.0" y="104.7" text-anchor="end">20M</text><line class="grid" x1="52" x2="744" y1="24.0" y2="24.0"/><text class="tick" x="44.0" y="28.0" text-anchor="end">30M</text><text class="tick" x="52.0" y="274.0" text-anchor="middle">2024-07</text><text class="tick" x="142.3" y="274.0" text-anchor="middle">2024-10</text><text class="tick" x="232.5" y="274.0" text-anchor="middle">2025-01</text><text class="tick" x="322.8" y="274.0" text-anchor="middle">2025-04</text><text class="tick" x="413.0" y="274.0" text-anchor="middle">2025-07</text><text class="tick" x="503.3" y="274.0" text-anchor="middle">2025-10</text><text class="tick" x="593.6" y="274.0" text-anchor="middle">2026-01</text><text class="tick" x="683.8" y="274.0" text-anchor="middle">2026-04</text><line class="event" x1="413.0" x2="413.0" y1="14.0" y2="254"/><text class="name" x="419.0" y="14.0" text-anchor="start">the measure</text><path class="s0 line" d="M52.0 47.0L82.1 70.0L112.2 39.3L142.3 85.3L172.3 54.7L202.4 77.7L232.5 39.3L262.6 70.0L292.7 47.0L322.8 85.3L352.9 54.7L383.0 77.7L413.0 162.0L443.1 185.0L473.2 154.3L503.3 200.3L533.4 169.7L563.5 192.7L593.6 154.3L623.7 185.0L653.7 162.0L683.8 200.3L713.9 169.7L744.0 192.7"/><circle class="s0 dot" cx="744.0" cy="192.7" r="4"/><path class="s1 line" d="M52.0 241.0L82.1 237.5L112.2 242.1L142.3 235.2L172.3 239.8L202.4 236.4L232.5 242.1L262.6 237.5L292.7 241.0L322.8 235.2L352.9 239.8L383.0 236.4L413.0 195.0L443.1 191.5L473.2 196.1L503.3 189.2L533.4 193.8L563.5 190.4L593.6 196.1L623.7 191.5L653.7 195.0L683.8 189.2L713.9 193.8L744.0 190.4"/><circle class="s1 dot" cx="744.0" cy="190.4" r="4"/><path class="s2 line" d="M52.0 247.6L82.1 245.7L112.2 248.2L142.3 245.1L172.3 246.9L202.4 244.5L232.5 247.6L262.6 245.7L292.7 248.2L322.8 244.5L352.9 246.9L383.0 245.1L413.0 247.6L443.1 199.7L473.2 202.2L503.3 199.1L533.4 200.9L563.5 198.5L593.6 201.6L623.7 199.7L653.7 202.2L683.8 198.5L713.9 200.9L744.0 199.1"/><circle class="s2 dot" cx="744.0" cy="199.1" r="4"/></g>
+</svg>

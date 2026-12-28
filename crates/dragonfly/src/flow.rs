@@ -217,7 +217,7 @@ impl Chain<'_, '_> {
                     self.step(name, "update_elasticity_feedback", q, "taking off what went around")?;
                 }
                 Maybe::Unknown(why) => {
-                    let why = format!("it is not known how much went around: {}", why.unknown);
+                    let why = format!("it needs the share that went around, and that is not known: {}", why.unknown);
                     self.cannot(name, "update_elasticity_feedback", &why)?;
                 }
             }

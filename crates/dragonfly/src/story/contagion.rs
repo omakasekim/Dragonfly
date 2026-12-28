@@ -3,7 +3,7 @@
 use dragonfly_core::{ContagionReport, Impact, Maybe, Mode, Range, Reading};
 use dragonfly_model::report::Feedback;
 
-use super::{ROWS, ends, fact, head, text};
+use super::{ROWS, can_be_anything, ends, fact, head, text};
 use crate::chart::Bar;
 use crate::doc::{Bars, Block, Table, t};
 use crate::facts::{Facts, Show};
@@ -180,7 +180,10 @@ pub fn feedback_facts(facts: &mut Facts, step: &str, f: &Feedback, at: (&str, &s
 pub fn dampened(r: &ContagionReport) -> Vec<Block> {
     let (Some(ratio), Some(left)) = (r.absorption_ratio.known(), r.total_dampened.known()) else { return vec![] };
     let (way, unit) = (Way::of(r), &r.table.unit);
-    let left = way.amount(&left.output_delta);
+    let (before, left) = (way.amount(&r.total.output_delta), way.amount(&left.output_delta));
+    if left.low <= 0.05 * before.low && left.high >= 0.95 * before.high {
+        return vec![Block::Note(t(NOTHING_OFF))];
+    }
     vec![Block::Note(t(format!(
         "{} of the lost trade was seen to come back through third countries. Without that part it is {}.",
         percent(ratio * 100.0),
@@ -188,10 +191,25 @@ pub fn dampened(r: &ContagionReport) -> Vec<Block> {
     )))]
 }
 
+/// Where the range of the share goes from nothing to all, the rest does too, and its middle would look like a result.
+const NOTHING_OFF: &str = "Nothing is taken off for ways around, because it cannot be told how much of the lost trade came back \
+                           through third countries: it can be nothing, and it can be all of it.";
+
+/// What the part on what is left is called. Without a strength of the measure there is no loss.
+pub fn left_title(r: Option<&ContagionReport>) -> &'static str {
+    match r.map(|r| r.reading) {
+        Some(Reading::Exposure) => "What still hangs on it",
+        Some(Reading::Loss) | None => "What is left of the loss",
+    }
+}
+
 /// The part on what is left of the loss.
 pub fn feedback(demand: Option<&Feedback>, supply: Option<&Feedback>, facts: &Facts) -> Vec<Block> {
     let Some(first) = demand.or(supply) else { return vec![] };
-    let unit = &first.report.table.unit;
+    let title = Block::Heading(left_title(Some(&first.report)).into());
+    if can_be_anything(&first.absorption_ratio) {
+        return vec![title, Block::Paragraph(t(NOTHING_OFF))];
+    }
     let cell = |id: &str| facts.get(id).map_or("not known".to_string(), |f| f.text.clone());
     let row = |what: &str, id: &str| vec![what.to_string(), cell(id), cell(&format!("left.{id}"))];
     let mut rows = Vec::new();
@@ -204,7 +222,7 @@ pub fn feedback(demand: Option<&Feedback>, supply: Option<&Feedback>, facts: &Fa
         rows.push(row("Output that hangs on the missing goods", "supply.total"));
     }
     vec![
-        Block::Heading("What is left of the loss".into()),
+        title,
         Block::Paragraph(vec![
             text("The trade that came back through third countries, "),
             fact(facts, "trace.absorption"),
@@ -213,11 +231,7 @@ pub fn feedback(demand: Option<&Feedback>, supply: Option<&Feedback>, facts: &Fa
                  say whom it has reached.",
             ),
         ]),
-        Block::Table(Table {
-            head: vec![format!("In {}", self::unit(unit)), "As if nothing went around".into(), "What is left".into()],
-            rows,
-            left: 1,
-        }),
+        Block::Table(Table { head: head(&["A year", "As if nothing went around", "What is left"]), rows, left: 1 }),
     ]
 }
 
@@ -279,8 +293,9 @@ pub fn demand(r: &ContagionReport, facts: &Facts, goods: &Goods) -> Vec<Block> {
     let sentence = if way.exposed {
         vec![
             text(
-                "The notice does not say how strong the measure is, so nobody can say what will be lost. What hangs on the \
-                  trade that it could stop is output of ",
+                "There is no single strength of this measure to compute with: a notice can name none, or more than one, such as \
+                 a rate for each producer. So nothing here says what will be lost, but what hangs on the trade that is touched: \
+                 output of ",
             ),
             fact(facts, "demand.total"),
             text(", with "),
