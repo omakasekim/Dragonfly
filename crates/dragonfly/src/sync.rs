@@ -5,7 +5,7 @@
 
 use dragonfly_core::jiff::ToSpan;
 use dragonfly_core::{Date, Failure, Fetch, Maybe, Planned, Registry, Request, Store, now};
-use dragonfly_model::{baci, figaro, protee};
+use dragonfly_model::sources::{self, Choice, Kind};
 use dragonfly_sense::gdelt::{self, Listing, Stream};
 use dragonfly_sense::registry;
 
@@ -21,7 +21,7 @@ pub struct Source {
     pub usual: bool,
 }
 
-pub const SOURCES: [Source; 9] = [
+pub const SOURCES: [Source; 10] = [
     Source { name: "gdelt", about: "events in news articles in English, for tension between countries", usual: true },
     Source { name: "gdelt_translated", about: "the same from articles in 65 other languages", usual: false },
     Source { name: "ofac_sdn", about: "the sanctions list of the US Treasury", usual: true },
@@ -31,6 +31,7 @@ pub const SOURCES: [Source; 9] = [
     Source { name: "figaro", about: "Eurostat's input-output tables, for the spread of a loss", usual: true },
     Source { name: "baci", about: "who sold which goods to whom in a year, from CEPII", usual: true },
     Source { name: "protee", about: "how strongly trade reacts to duties, from CEPII", usual: true },
+    Source { name: "ecb", about: "exchange rates of the euro, from the European Central Bank", usual: true },
 ];
 
 /// What somebody wants.
@@ -42,8 +43,8 @@ pub struct Wish {
     pub days: u16,
     /// The last day of events. `None`: yesterday.
     pub until: Option<Date>,
-    /// The year of the input-output table.
-    pub year: i16,
+    /// The year of the input-output table. `None`: the last one that there is.
+    pub year: Option<i16>,
 }
 
 /// How the size of a document is found out before it is fetched.
@@ -53,8 +54,8 @@ enum Work {
     Events(Box<Listing>),
     /// With the most that it can have.
     List(Registry, u64),
-    /// They are only kept: whoever needs them reads them from the store.
-    Documents(Vec<Request>),
+    /// What stage 2 reads. It knows itself how to fetch it.
+    Model(Choice),
 }
 
 /// One source, ready to be fetched.
@@ -89,38 +90,18 @@ pub fn offers(store: &Store, fetch: &dyn Fetch, size_of: &SizeOf, wish: &Wish) -
 }
 
 fn offer(store: &Store, fetch: &dyn Fetch, size_of: &SizeOf, wish: &Wish, s: &Source) -> Result<Offer, Failure> {
-    if let Some(r) = Registry::ALL.into_iter().find(|r| registry::source(*r) == s.name) {
-        let request = registry::request(fetch, r)?;
-        let what = "the edition of today".to_string();
-        let licence = request.licence.clone();
-        let most = request.max_bytes;
-        let o = documents(store, size_of, s.name, &what, &licence, vec![request])?;
-        return Ok(Offer { work: Work::List(r, most), ..o });
-    }
     match s.name {
-        "gdelt" => events(store, fetch, Stream::English, wish),
-        "gdelt_translated" => events(store, fetch, Stream::Translated, wish),
-        "figaro" => {
-            let years = format!("input-output tables between 50 economies with 64 industries each, with {}", wish.year);
-            documents(store, size_of, s.name, &years, figaro::LICENCE, figaro::requests(wish.year, figaro::Way::Whole)?)
-        }
-        "baci" => documents(
-            store,
-            size_of,
-            s.name,
-            "yearly trade between all countries in 5,000 goods, the years from 2022 on",
-            baci::LICENCE,
-            vec![baci::request()],
-        ),
-        _ => documents(
-            store,
-            size_of,
-            s.name,
-            "trade elasticities of 5,000 goods",
-            protee::LICENCE,
-            vec![protee::request()],
-        ),
+        "gdelt" => return events(store, fetch, Stream::English, wish),
+        "gdelt_translated" => return events(store, fetch, Stream::Translated, wish),
+        _ => {}
     }
+    if let Some(r) = Registry::ALL.into_iter().find(|r| registry::source(*r) == s.name) {
+        return list(store, size_of, r, &registry::request(fetch, r)?);
+    }
+    let choice = Choice { table: Kind::Figaro, year: wish.year };
+    let planned = sources::plan(store, &choice)?.into_iter().find(|p| p.source == s.name);
+    let planned = planned.ok_or_else(|| Failure(format!("stage 2 does not know the source {}", s.name)))?;
+    Ok(Offer { planned, work: Work::Model(choice) })
 }
 
 fn events(store: &Store, fetch: &dyn Fetch, stream: Stream, wish: &Wish) -> Result<Offer, Failure> {
@@ -132,32 +113,20 @@ fn events(store: &Store, fetch: &dyn Fetch, stream: Stream, wish: &Wish) -> Resu
     Ok(Offer { planned, work: Work::Events(Box::new(listing)) })
 }
 
-fn documents(
-    store: &Store,
-    size_of: &SizeOf,
-    source: &str,
-    what: &str,
-    licence: &str,
-    requests: Vec<Request>,
-) -> Result<Offer, Failure> {
-    let (mut bytes, mut questions, mut stored) = (Maybe::Known(0), 0, None);
-    for r in &requests {
-        let there = store.latest(&r.name())?;
-        stored = stored.max(there.as_ref().map(|s| s.checked_at));
-        let age = there.map(|s| u64::try_from(now().as_second() - s.checked_at.as_second()).unwrap_or(0));
-        if age.is_some_and(|a| a < r.fresh_for.as_secs()) {
-            continue;
-        }
-        questions += 1;
-        bytes = match (bytes, size_of(r)) {
-            (Maybe::Known(a), Maybe::Known(b)) => Maybe::Known(a + b),
-            (Maybe::Unknown(why), _) | (_, Maybe::Unknown(why)) => Maybe::Unknown(why),
-        };
-    }
-    let host = requests.first().and_then(|r| r.url.split('/').nth(2)).unwrap_or_default().to_string();
-    let planned =
-        Planned { source: source.into(), what: what.into(), host, licence: licence.into(), bytes, questions, stored };
-    Ok(Offer { planned, work: Work::Documents(requests) })
+fn list(store: &Store, size_of: &SizeOf, registry: Registry, request: &Request) -> Result<Offer, Failure> {
+    let stored = store.latest(&request.name())?.map(|s| s.checked_at);
+    let age = stored.map(|at| u64::try_from(now().as_second() - at.as_second()).unwrap_or(0));
+    let here = age.is_some_and(|a| a < request.fresh_for.as_secs());
+    let planned = Planned {
+        source: registry::source(registry).into(),
+        what: "the edition of today".into(),
+        host: request.url.split('/').nth(2).unwrap_or_default().into(),
+        licence: request.licence.clone(),
+        bytes: if here { Maybe::Known(0) } else { size_of(request) },
+        questions: u64::from(!here),
+        stored,
+    };
+    Ok(Offer { planned, work: Work::List(registry, request.max_bytes) })
 }
 
 impl Offer {
@@ -171,7 +140,7 @@ impl Offer {
         match &self.work {
             Work::Events(l) => l.files.iter().map(|f| f.bytes).sum(),
             Work::List(_, most) => *most,
-            Work::Documents(r) => r.iter().map(|r| r.max_bytes).sum(),
+            Work::Model(_) => self.planned.bytes.known().copied().unwrap_or(0),
         }
     }
 
@@ -184,15 +153,17 @@ impl Offer {
                     e.published.known().map_or("without a date".into(), |d| format!("of {}", crate::words::day(*d)));
                 Ok(format!("the edition {day} with {} entries", number(e.entries as f64, 12)))
             }
-            Work::Documents(requests) => {
-                let mut bytes = 0;
-                for (i, r) in requests.iter().enumerate() {
-                    if requests.len() > 1 {
-                        told(format!("{} of {} documents", i + 1, requests.len()));
+            Work::Model(choice) => {
+                let name = self.planned.source.as_str();
+                let all = sources::sync(store, fetch, choice, &[name])?;
+                let one = all.into_iter().next().ok_or_else(|| Failure(format!("nothing came of {name}")))?;
+                match one.failed {
+                    Some(why) => Err(Failure(why)),
+                    None => {
+                        let bytes = one.documents.iter().map(|d| d.bytes).sum();
+                        Ok(format!("{}, {}", count(one.documents.len(), "document"), size(bytes)))
                     }
-                    bytes += fetch.fetch(r)?.provenance.bytes;
                 }
-                Ok(format!("{}, {}", count(requests.len(), "document"), size(bytes)))
             }
             Work::Events(listing) => {
                 let mut tell = |done, all| told(format!("{} of {} of events", size(done), size(all)));
@@ -228,7 +199,7 @@ mod tests {
             sources: sources.iter().map(|s| s.to_string()).collect(),
             days: 40,
             until: Some(made_up::LAST_DAY),
-            year: 2023,
+            year: None,
         }
     }
 
@@ -272,8 +243,7 @@ mod tests {
         let world = World::new(&store);
         let some = offers(&store, &world, &|_| Maybe::unknown("nobody knows"), &wish(&["gdelt", "protee"])).unwrap();
         assert!(some[0].1.is_err());
-        let protee = some[1].1.as_ref().unwrap();
-        assert!(protee.planned.bytes.known().is_none() && protee.at_most() > 126_000, "what is not known is said");
+        assert!(some[1].1.as_ref().unwrap().at_most() > 100_000);
     }
 
     #[test]
@@ -284,7 +254,8 @@ mod tests {
         let no = |w: &Wish| offers(&store, &world, &|_| Maybe::Known(1), w).err().unwrap().0;
         assert!(no(&wish(&["gdelt", "bloomberg"])).contains("there is no source \"bloomberg\". There are gdelt"));
         assert!(no(&Wish { days: 10, ..wish(&["gdelt"]) }).contains("22 to 97"));
-        let figaro = offers(&store, &world, &|_| Maybe::Known(1), &Wish { year: 2005, ..wish(&["figaro"]) }).unwrap();
+        let figaro =
+            offers(&store, &world, &|_| Maybe::Known(1), &Wish { year: Some(2005), ..wish(&["figaro"]) }).unwrap();
         assert!(figaro[0].1.as_ref().err().unwrap().0.contains("2010"));
     }
 }

@@ -1,17 +1,24 @@
 //! What each tool is called, takes, gives and does. [`crate::engine`] runs them.
 
-use dragonfly_core::{Country, Evidence, Fetch, Hs6, Period, Registry, Store};
-use dragonfly_sense::registry::{self, Edition, Entry, FoundBy, Near};
+use dragonfly_core::{Country, Fetch, Hs6, Period, PolicyShock, Registry, ShockId, Store};
 use dragonfly_sense::tension::{self, TensionQuery};
 use dragonfly_trace::trace::Trace;
+use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::engine::Answer;
 use crate::mcp::Job;
 use crate::schema::{self, object, result};
-use crate::text::line;
+use crate::text::{and, line};
+
+mod look_up;
+mod loss;
+mod ways;
+
+pub use look_up::{ASKED, LookUp, Match, look_up};
+pub use loss::{Table, feedback, simulate};
+pub use ways::{MEASURED, Measured, trace_flows};
 
 /// What a tool works with.
 pub struct Call<'c> {
@@ -36,7 +43,7 @@ pub struct Tool {
 }
 
 /// Those of the specification, in the order of the stages.
-pub const TOOLS: [Tool; 4] = [
+pub const TOOLS: [Tool; 6] = [
     Tool {
         name: "query_bilateral_tension",
         title: "Tension between two countries in the news",
@@ -125,6 +132,44 @@ pub const TOOLS: [Tool; 4] = [
             let a: Ask = parse(arguments)?;
             look_up(c.store, &a.entity_or_hs_code, a.registry).map(|v| Answer::of(&v))
         },
+    },
+    Tool {
+        name: "run_icio_contagion",
+        title: "Who is hit by a shock, and how hard",
+        about: "Computes how the loss of trade by a shock spreads over the world's input-output table. In the mode demand \
+                (Leontief) it says who sells less because the buyers buy less, in the mode supply (Ghosh) who hangs on \
+                goods that are missing, which is an exposure and no forecast. `ranking` has the industries with the largest \
+                loss, each with the first step and all further steps in percent of its output, `watchlist` the goods and \
+                ways that are worth a look in the real trade. Every number is a range from the lowest to the highest that \
+                the sources allow. It is computed from a table that is some years old, not measured.",
+        input: || {
+            object(
+                &["shock_id", "mode"],
+                json!({
+                    "shock_id": schema::shock_id(),
+                    "mode": schema::one_of("Which way the loss spreads", &["demand", "supply"]),
+                    "together_with": {"type": "array", "items": schema::shock_id(), "maxItems": loss::TOGETHER,
+                        "uniqueItems": true, "description": "Other shocks to compute together with this one"},
+                    "table": loss::table_schema(),
+                    "year": loss::year_schema(),
+                    "top": {"type": "integer", "minimum": 1, "maximum": loss::TOP,
+                        "description": "How long each list is. 20 if it is missing"},
+                    "by": schema::one_of(
+                        "What the ranking goes by: the loss in money, or in percent of the output of the industry, which \
+                         shows small ones too. Money if it is missing",
+                        &["money", "percent"],
+                    ),
+                    "watch": {"type": "integer", "minimum": 0, "maximum": loss::WATCH,
+                        "description": "How long the watchlist is. 10 if it is missing"},
+                    "dampened": {"type": "boolean", "description": "Whether trade that was seen to go around is taken off, \
+                        beside the full loss. True if it is missing"},
+                }),
+            )
+        },
+        output: || report(&["shock_id"], json!({})),
+        writes: false,
+        asks: false,
+        run: loss::simulate,
     },
     Tool {
         name: "fetch_comtrade_corridor",
@@ -225,10 +270,107 @@ pub const TOOLS: [Tool; 4] = [
             found.map(|v| Answer::of(&v)).map_err(|e| e.0)
         },
     },
+    Tool {
+        name: "update_elasticity_feedback",
+        title: "What is left of the loss when goods go around",
+        about: "Takes the share of the lost trade that came back through third countries off the losses, and keeps it for \
+                every later report on this shock. Only a share that Dragonfly has measured in the real trade is taken: \
+                `dragonfly trace` does that, and takes minutes. With any other share the answer is an error that names the \
+                measured one. Everything in the answer is a range from the lowest to the highest value.",
+        input: || {
+            object(
+                &["shock_id", "absorption_ratio"],
+                json!({
+                    "shock_id": schema::shock_id(),
+                    "absorption_ratio": {"type": "number", "minimum": 0, "maximum": 1,
+                        "description": "The measured share, from 0 to 1. Three digits are enough"},
+                    "mode": schema::one_of("Which way the loss spreads. demand if it is missing", &["demand", "supply"]),
+                    "table": loss::table_schema(),
+                    "year": loss::year_schema(),
+                }),
+            )
+        },
+        output: || {
+            result(
+                &["shock_id", "absorption_ratio", "before", "after", "report"],
+                json!({
+                    "before": {"type": "object", "description": "The losses of all industries together, as if nothing went \
+                        around"},
+                    "after": {"type": "object", "description": "The same without what went around"},
+                    "report": report(&[], json!({})),
+                }),
+            )
+        },
+        writes: true,
+        asks: false,
+        run: loss::feedback,
+    },
 ];
 
-/// The longest question for a name.
-const ASKED: usize = 300;
+/// What a run does beside those seven. It can put hundreds of questions to UN Comtrade, so no agent gets it.
+pub const INNER: [Tool; 1] = [Tool {
+    name: "trace_flows",
+    title: "Where the goods went",
+    about: "Searches the real trade in the goods of a watchlist for ways around a shock.",
+    input: || {
+        object(
+            &["shock_id", "watchlist"],
+            json!({"shock_id": schema::shock_id(), "watchlist": {"type": "array"}, "period": schema::period()}),
+        )
+    },
+    output: || {
+        result(&["shock_id", "searches", "not_searched", "absorption_ratio", "notes"], json!({"notes": notes()}))
+    },
+    writes: true,
+    asks: true,
+    run: ways::trace_flows,
+}];
+
+/// A tool by its name, those of a run included.
+pub fn find(name: &str) -> Option<&'static Tool> {
+    static ALL: ([Tool; 6], [Tool; 1]) = (TOOLS, INNER);
+    ALL.0.iter().chain(&ALL.1).find(|t| t.name == name)
+}
+
+/// The kind under which stage 1 keeps the shocks that it has accepted.
+pub const SHOCKS: &str = "shock";
+
+/// The accepted shock with this id. Whoever names another one hears which there are.
+pub fn shock(store: &Store, id: &ShockId) -> Result<PolicyShock, String> {
+    if let Some(s) = store.get::<PolicyShock>(SHOCKS, id.as_str()).map_err(|e| e.0)? {
+        return Ok(s);
+    }
+    let all = store.ids(SHOCKS).map_err(|e| e.0)?;
+    let last: Vec<String> = all.iter().rev().take(5).cloned().collect();
+    Err(match last.len() {
+        0 => format!(
+            "there is no shock {id}: none has been accepted yet. emit_policy_shock checks one and keeps it, on the command \
+             line dragonfly shock FILE"
+        ),
+        _ => format!("there is no shock {id}. The last ones that were accepted are {}", and(&last)),
+    })
+}
+
+/// The schema of a contagion report, whole or inside of another answer.
+fn report(required: &[&str], more: Value) -> Value {
+    let mut all = required.to_vec();
+    all.extend(["mode", "table", "reading", "total", "ranking", "watchlist", "absorption_ratio", "notes", "sources"]);
+    let mut properties = json!({
+        "reading": {"enum": ["loss", "exposure"], "description": "exposure: it is not known how much of the trade will stop, \
+            and the numbers are all that hangs on it"},
+        "ranking": {"type": "array", "items": result(
+            &["economy", "sector", "direct_impact_pct", "indirect_impact_pct", "total_output_delta"], json!({}),
+        )},
+        "watchlist": {"type": "array", "items": result(
+            &["hs_code", "origin", "destination", "likely_intermediaries"], json!({}),
+        )},
+        "notes": notes(),
+    });
+    if let (Some(p), Value::Object(more)) = (properties.as_object_mut(), more) {
+        p.extend(more);
+    }
+    result(&all, properties)
+}
 
 fn notes() -> Value {
     json!({"type": "array", "items": {"type": "string"}, "description": "What has to be known about the result"})
@@ -244,88 +386,4 @@ fn stage<'c>(c: &'c Call<'c>) -> Result<Trace<'c>, String> {
         Some(k) => t.with_key(k).map_err(|e| e.0),
         None => Ok(t),
     }
-}
-
-/// An entry that has exactly what was asked for.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Match {
-    pub found_by: FoundBy,
-    pub entry: Entry,
-    /// To be given to `emit_policy_shock` as it is.
-    pub evidence: Evidence,
-}
-
-/// The answer of `verify_policy_registry`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LookUp {
-    pub registry: Registry,
-    pub asked: String,
-    pub r#match: Option<Match>,
-    pub also: Vec<Match>,
-    pub near: Vec<Near>,
-    pub near_in_all: usize,
-    pub edition: Edition,
-    pub notes: Vec<String>,
-}
-
-/// Where somebody with an account can look.
-const TRADE_ALERT: &str = "https://www.globaltradealert.org/data-center";
-
-fn look_up(store: &Store, asked: &str, registry: Registry) -> Result<LookUp, String> {
-    let asked = asked.trim();
-    if asked.is_empty() || asked.chars().count() > ASKED {
-        return Err(format!("entity_or_hs_code: it has to have 1 to {ASKED} characters"));
-    }
-    match registry {
-        Registry::GlobalTradeAlert => {
-            return Err(format!(
-                "Dragonfly has no data of the Global Trade Alert: they need an account, and their licence forbids commercial \
-                 use. So it is not known whether there is a match. Whoever has an account can look at {TRADE_ALERT}"
-            ));
-        }
-        Registry::FederalRegister | Registry::EurLex => {
-            return Err(format!("{} is a journal and no list of names", registry.as_str()));
-        }
-        _ => {}
-    }
-    let Some((list, edition)) = registry::newest(store, registry).map_err(|e| e.0)? else {
-        let name = registry.as_str();
-        return Err(format!("no edition of {name} is here, so nothing is known: run dragonfly sync {name}"));
-    };
-    let mut found = list
-        .exactly(asked)
-        .into_iter()
-        .map(|(entry, found_by)| Match {
-            found_by,
-            entry: entry.clone(),
-            evidence: Evidence::RegistryEntry {
-                registry,
-                entry_id: entry.id.clone(),
-                url: edition.url.clone(),
-                sha256: edition.sha256,
-            },
-        })
-        .collect::<Vec<_>>()
-        .into_iter();
-    let first = found.next();
-    let (near, near_in_all) = list.near(asked);
-    let mut notes = Vec::new();
-    if first.is_none() {
-        notes.push(
-            "Nothing in this edition of this list is exactly this. That says nothing about other lists, about other ways to \
-             write the name, or about firms that belong to somebody on the list."
-                .into(),
-        );
-    }
-    notes.extend(registry::mistyped(asked));
-    if !near.is_empty() {
-        notes.push(
-            "What is near is no match: people and firms who have nothing to do with each other share names. Only another \
-             source, such as a birth date, an address or a number, can tell."
-                .into(),
-        );
-    }
-    let also = found.collect();
-    Ok(LookUp { registry, asked: asked.into(), r#match: first, also, near, near_in_all, edition, notes })
 }

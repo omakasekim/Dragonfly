@@ -1,6 +1,7 @@
 //! The parts on what the model computes: who sells less, who lacks the goods, and what gets dearer.
 
 use dragonfly_core::{ContagionReport, Impact, Maybe, Mode, Range, Reading};
+use dragonfly_model::report::Feedback;
 
 use super::{ROWS, ends, fact, head, text};
 use crate::chart::Bar;
@@ -140,6 +141,69 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
         "/hidden/share_pct",
         &Show::Percent,
     );
+}
+
+/// The numbers on what is left of a loss after the trade that went around. `step` is `demand` or `supply`.
+pub fn feedback_facts(facts: &mut Facts, step: &str, f: &Feedback, at: (&str, &serde_json::Value)) {
+    let way = Way::of(&f.report);
+    let (noun, money) = (way.noun().to_lowercase(), way.show(&f.report.table.unit));
+    let mut add = |id: &str, what: String, pointer: &str| {
+        facts.add(&format!("left.{step}.{id}"), &format!("{what}, without what went around"), at, pointer, &money);
+    };
+    let whom = if f.report.mode == Mode::Demand { "of the suppliers" } else { "of those who use the goods" };
+    add("total", format!("{noun} of all industries {whom} together"), "/after/output_delta");
+    add("total_once", "the same, so that nothing counts twice".into(), "/after/without_double_counting");
+    add("value_added", "value added in it".into(), "/after/value_added_delta");
+    for (i, x) in f.report.ranking.iter().take(ROWS).enumerate() {
+        let id = format!("{}_{}.output", x.economy, x.sector.code().replace('-', "_"));
+        let what = format!("{noun}, {}", words::who(&x.economy, &x.sector));
+        add(&id, what, &format!("/report/ranking/{i}/dampened/total_output_delta"));
+    }
+}
+
+/// The same for a report that stands alone, if ways around have been measured before it was made.
+pub fn dampened(r: &ContagionReport) -> Vec<Block> {
+    let (Some(ratio), Some(left)) = (r.absorption_ratio.known(), r.total_dampened.known()) else { return vec![] };
+    let (way, unit) = (Way::of(r), &r.table.unit);
+    let left = way.amount(&left.output_delta);
+    vec![Block::Note(t(format!(
+        "{} of the lost trade was seen to come back through third countries. Without that part it is {}.",
+        percent(ratio * 100.0),
+        format::range(&left, |v| format::in_millions(v, unit)),
+    )))]
+}
+
+/// The part on what is left of the loss.
+pub fn feedback(demand: Option<&Feedback>, supply: Option<&Feedback>, facts: &Facts) -> Vec<Block> {
+    let Some(first) = demand.or(supply) else { return vec![] };
+    let unit = &first.report.table.unit;
+    let cell = |id: &str| facts.get(id).map_or("not known".to_string(), |f| f.text.clone());
+    let row = |what: &str, id: &str| vec![what.to_string(), cell(id), cell(&format!("left.{id}"))];
+    let mut rows = Vec::new();
+    if demand.is_some() {
+        rows.push(row("Output of the suppliers", "demand.total"));
+        rows.push(row("The same, so that nothing counts twice", "demand.total_once"));
+        rows.push(row("Value added in it", "demand.value_added"));
+    }
+    if supply.is_some() {
+        rows.push(row("Output that hangs on the missing goods", "supply.total"));
+    }
+    vec![
+        Block::Heading("What is left of the loss".into()),
+        Block::Paragraph(vec![
+            text("The trade that came back through third countries, "),
+            fact(facts, "trace.absorption"),
+            text(
+                " of what was lost, is taken off here. It is taken off evenly from all goods, because the statistics do not \
+                 say whom it has reached.",
+            ),
+        ]),
+        Block::Table(Table {
+            head: vec![format!("In {}", self::unit(unit)), "As if nothing went around".into(), "What is left".into()],
+            rows,
+            left: 1,
+        }),
+    ]
 }
 
 fn ranking(r: &ContagionReport, way: &Way) -> Block {
@@ -315,14 +379,12 @@ pub fn supply(r: &ContagionReport, facts: &Facts) -> Vec<Block> {
     let mut out = vec![
         Block::Heading("Who lacks the goods".into()),
         Block::Paragraph(vec![
-            text(
-                "Along the forward links, from those who buy the goods to those who buy what is made of them, hangs output \
-                  of ",
-            ),
+            text("Output of "),
             fact(facts, "supply.total"),
             text(
-                ". Read this as an exposure and not as a forecast: it takes for granted that nobody finds a replacement, and \
-                  this way of computing (Ghosh) is disputed.",
+                " hangs on these goods along the forward links: from those who buy them to those who buy what is made of them. \
+                 Read this as an exposure and not as a forecast: it takes for granted that nobody finds a replacement, and \
+                 this way of computing (Ghosh) is disputed.",
             ),
         ]),
     ];

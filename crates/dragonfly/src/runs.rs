@@ -42,6 +42,8 @@ pub struct Manifest {
     pub made_up: bool,
     /// [`Store::id`] of the store in which it was computed.
     pub store: String,
+    /// What was asked for: the proposed shock, and how to compute it.
+    pub asked: Value,
     pub begun: Timestamp,
     /// Missing as long as it goes on, or if it was killed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,8 +62,20 @@ pub struct Run {
 }
 
 impl Run {
+    /// The run in `runs/<shock_id>` that was broken off, if it was asked for in the same way and can go on.
+    pub fn broken_off(runs: &Path, store: &Store, shock_id: &ShockId, asked: &Value) -> Result<Option<Run>, Failure> {
+        let Ok(run) = Run::open(runs, shock_id.as_str()) else { return Ok(None) };
+        let m = &run.manifest;
+        let same = m.ended.is_none()
+            && m.dragonfly == env!("CARGO_PKG_VERSION")
+            && m.store == store.id()?
+            && m.shock_id == *shock_id
+            && m.asked == *asked;
+        Ok(same.then_some(run))
+    }
+
     /// Begins a run in `runs/<shock_id>`. One that is there already is kept under the name `<shock_id>.<time of its begin>`.
-    pub fn begin(runs: &Path, store: &Store, shock_id: &ShockId, made_up: bool) -> Result<Run, Failure> {
+    pub fn begin(runs: &Path, store: &Store, shock_id: &ShockId, made_up: bool, asked: Value) -> Result<Run, Failure> {
         let path = runs.join(shock_id.as_str());
         let say = |e: std::io::Error| Failure(format!("{}: {e}", path.display()));
         if path.exists() && fs::read_dir(&path).map_err(say)?.next().is_some() {
@@ -83,6 +97,7 @@ impl Run {
             shock_id: shock_id.clone(),
             made_up,
             store: store.id()?,
+            asked,
             begun: now(),
             ended: None,
             steps: vec![],
@@ -154,9 +169,24 @@ impl Run {
         self.save()
     }
 
+    /// Forgets a step and all that came after it, because they are to be done anew.
+    pub fn forget_from(&mut self, name: &str) -> Result<(), Failure> {
+        let Some(at) = self.manifest.steps.iter().position(|s| s.name == name) else { return Ok(()) };
+        let gone = self.manifest.steps.split_off(at);
+        self.save()?;
+        // Nobody names them any more. If one cannot be removed, it only lies there.
+        gone.iter().for_each(|s| drop(fs::remove_file(self.path.join(&s.file))));
+        Ok(())
+    }
+
     /// The bytes of the result of a step.
     pub fn result(&self, step: &Step) -> Result<Vec<u8>, Failure> {
         self.bytes(&step.file, &step.sha256)
+    }
+
+    /// A file that was made from the steps, if it is there and still what the run wrote.
+    pub fn file(&self, file: &str) -> Result<Option<Vec<u8>>, Failure> {
+        self.manifest.files.get(file).map(|hash| self.bytes(file, hash)).transpose()
     }
 
     /// The result of a step. `None` if the run has no such step.
@@ -234,7 +264,7 @@ mod tests {
     fn a_run_comes_back_and_changes_are_noticed() {
         let (d, store, id) = place();
         let runs = d.path().join("runs");
-        let mut r = Run::begin(&runs, &store, &id, true).unwrap();
+        let mut r = Run::begin(&runs, &store, &id, true, json!({})).unwrap();
         let at = store.moment().unwrap();
         r.add("demand", "run_icio_contagion", json!({"shock_id": "shk_1"}), at, &pretty(&json!({"loss": -1.5})))
             .unwrap();
@@ -261,20 +291,45 @@ mod tests {
         let (d, store, id) = place();
         let runs = d.path().join("runs");
         for _ in 0..3 {
-            Run::begin(&runs, &store, &id, false).unwrap();
+            Run::begin(&runs, &store, &id, false, json!({})).unwrap();
         }
         assert_eq!(Run::all(&runs).len(), 3);
         assert!(Run::all(&runs).iter().any(|r| r.0 == "shk_1"));
         let other: ShockId = "shk_2".parse().unwrap();
         text::write(&runs.join("shk_2/letters.txt"), b"mine").unwrap();
-        assert!(Run::begin(&runs, &store, &other, false).unwrap_err().0.contains("no run of Dragonfly"));
+        assert!(Run::begin(&runs, &store, &other, false, json!({})).unwrap_err().0.contains("no run of Dragonfly"));
         assert_eq!(fs::read(runs.join("shk_2/letters.txt")).unwrap(), b"mine");
+    }
+
+    #[test]
+    fn what_was_broken_off_goes_on_if_it_is_the_same() {
+        let (d, store, id) = place();
+        let asked = json!({"watch": 3});
+        let there = |asked: &Value| Run::broken_off(d.path(), &store, &id, asked).unwrap();
+        assert!(there(&asked).is_none(), "there is none");
+        let mut r = Run::begin(d.path(), &store, &id, false, asked.clone()).unwrap();
+        for name in ["a", "b", "c"] {
+            r.add(name, "t", json!({}), Moment::default(), b"{}").unwrap();
+        }
+        let mut again = there(&asked).unwrap();
+        assert_eq!(again.manifest.steps.len(), 3);
+        again.forget_from("b").unwrap();
+        again.add("b", "t", json!({"x": 1}), Moment::default(), b"{}").unwrap();
+        assert_eq!(
+            there(&asked).unwrap().manifest.steps.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["a", "b"]
+        );
+        assert!(there(&json!({"watch": 4})).is_none(), "somebody wants another");
+        let other = Store::open(&d.path().join("other")).unwrap();
+        assert!(Run::broken_off(d.path(), &other, &id, &asked).unwrap().is_none(), "with other data");
+        again.end(vec![]).unwrap();
+        assert!(there(&asked).is_none(), "it is done");
     }
 
     #[test]
     fn a_manifest_cannot_name_files_elsewhere() {
         let (d, store, id) = place();
-        let mut r = Run::begin(d.path(), &store, &id, false).unwrap();
+        let mut r = Run::begin(d.path(), &store, &id, false, json!({})).unwrap();
         r.add("a", "t", json!({}), Moment::default(), b"{}").unwrap();
         for bad in ["../data/state.sqlite", "/etc/hosts", "steps/../../x", "", "a//b", ".hidden"] {
             r.manifest.steps[0].file = bad.into();

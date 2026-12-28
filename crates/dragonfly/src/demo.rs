@@ -12,9 +12,6 @@ use crate::engine::{Engine, Origin};
 use crate::mcp::Job;
 use crate::sync::{self, Wish};
 
-/// The year of the made-up input-output table.
-const YEAR: i16 = 2024;
-
 /// Where the made-up world of a version has its store, inside the folder of the real data. Another version may have made up
 /// another world, and the runs of this one shall still be computed again.
 pub fn folder(data: &Path, version: &str) -> PathBuf {
@@ -32,7 +29,7 @@ pub fn open(folder: &Path, actor: &str, job: &Job) -> Result<Engine, Failure> {
         sources: vec![],
         days: u16::try_from(days).map_err(|e| Failure(e.to_string()))?,
         until: Some(made_up::LAST_DAY),
-        year: YEAR,
+        year: None,
     };
     engine.with(job, |c| {
         let size_of = |_: &Request| Maybe::unknown("it does not come over a network");

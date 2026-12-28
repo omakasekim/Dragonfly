@@ -6,10 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dragonfly_core::{Date, Evidence, Maybe, PolicyShock, Provenance, Range};
-use dragonfly_sense::tension::{Tension, Verdict};
+use dragonfly_sense::tension::{Party, Tension, Verdict};
 
 use crate::doc::{Block, Span, Table, Text, Tile, t};
-use crate::facts::Facts;
+use crate::facts::{Facts, Show};
 use crate::format::{maybe, number};
 use crate::goods::Goods;
 use crate::text::{count, line, size};
@@ -18,7 +18,7 @@ use crate::words;
 mod contagion;
 mod ways;
 
-pub use contagion::{demand, markets, prices, report_facts, supply};
+pub use contagion::{dampened, demand, feedback, feedback_facts, markets, prices, report_facts, supply};
 pub use ways::{alert, corridor, discrepancy, sources_of, trace_facts, traced};
 
 /// How many rows of a long table stand in a brief. The files of the run have all of them.
@@ -87,8 +87,8 @@ pub fn news(days: &[Maybe<Tension>]) -> Vec<Block> {
             "How many articles GDELT's machine files as a conflict between {} and {}, beside the {} days before. A z-score says \
              how many standard deviations a day lies above them; above {} in both columns, with at least {} articles, is a \
              spike. It says that more was written, and proves no measure.",
-            first.country_a.name(),
-            first.country_b.name(),
+            party(first.country_a),
+            party(first.country_b),
             first.window_days,
             dragonfly_sense::tension::THRESHOLD,
             dragonfly_sense::tension::FEW,
@@ -139,6 +139,13 @@ pub fn news(days: &[Maybe<Tension>]) -> Vec<Block> {
     out
 }
 
+fn party(p: Party) -> String {
+    match p {
+        Party::Country(c) => words::the(c),
+        other => format!("the {}", other.name()),
+    }
+}
+
 fn ends(r: &Range) -> String {
     if r.low == r.high { "exact".into() } else { format!("{} to {}", number(r.low, 4), number(r.high, 4)) }
 }
@@ -148,14 +155,51 @@ fn host(url: &str) -> String {
     line(rest.split(['/', '?', '#']).next().unwrap_or(rest), 80)
 }
 
-/// Everything that the results say they do not know, each sentence once.
-pub fn unknowns<'a>(notes: impl IntoIterator<Item = &'a str>) -> Vec<Block> {
-    let mut seen = BTreeSet::new();
-    let items: Vec<Text> = notes.into_iter().filter(|n| seen.insert(*n)).map(|n| t(line(n, 800))).collect();
-    if items.is_empty() {
-        return vec![];
+/// The conditions under which a shock was accepted. Everything that is computed from it hangs on them, so they stand
+/// before the first number.
+pub fn conditions(s: &PolicyShock) -> Vec<Block> {
+    let one = |c: &String| Block::Note(t(line(c, 2000)));
+    s.conditions.iter().map(one).collect()
+}
+
+/// The numbers of the shock itself, from the answer of `emit_policy_shock`.
+pub fn shock_facts(facts: &mut Facts, at: (&str, &serde_json::Value)) {
+    facts.add("shock.strength", "how strong the measure is", at, "/shock/magnitude/value", &Show::Percent);
+    facts.add("shock.since", "the day from which the measure holds", at, "/shock/timestamp_utc", &Show::Day);
+    facts.add("shock.published", "the day on which it was published", at, "/published", &Show::Day);
+}
+
+/// The numbers of a day of news.
+pub fn news_facts(facts: &mut Facts, day: &Tension, at: (&str, &serde_json::Value)) {
+    let id = day.day.to_string().replace('-', "_");
+    for (i, c) in day.channels.iter().enumerate() {
+        let of = format!("{} on {}", words::channel(c.channel).to_lowercase(), words::day(day.day));
+        let mut add = |name: &str, what: &str| {
+            let (id, what) = (format!("news.{id}.{}.{name}", c.channel.as_str()), format!("{of}: {what}"));
+            facts.add(&id, &what, at, &format!("/channels/{i}/{name}"), &Show::Number);
+        };
+        add("articles", "articles that speak of a conflict between the two");
+        add("usual_articles", "articles on a usual day");
+        add("z_count", "z-score by number");
+        add("z_share", "z-score by share of all articles");
     }
-    vec![Block::Heading("What this does not know".into()), Block::List(items)]
+}
+
+/// Everything that the results say they do not know or take for granted, by the part that says it, each sentence once.
+pub fn unknowns(parts: &[(&str, Vec<&str>)]) -> Vec<Block> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for (name, notes) in parts {
+        let items: Vec<Text> = notes.iter().filter(|n| seen.insert(**n)).map(|n| t(line(n, 800))).collect();
+        if !items.is_empty() {
+            out.extend((!name.is_empty()).then(|| Block::Smaller((*name).into())));
+            out.push(Block::List(items));
+        }
+    }
+    if !out.is_empty() {
+        out.insert(0, Block::Heading("What this does not know".into()));
+    }
+    out
 }
 
 /// The part that names every source with its licence.
@@ -348,7 +392,7 @@ pub mod tests {
         b.push(Block::Heading("Ways around".into()));
         b.extend(alert(&surge(), true));
         b.extend(markets(&d));
-        b.extend(unknowns(d.notes.iter().map(String::as_str)));
+        b.extend(unknowns(&[("", d.notes.iter().map(String::as_str).collect())]));
         b.extend(sources(&d.sources));
         (facts, b)
     }

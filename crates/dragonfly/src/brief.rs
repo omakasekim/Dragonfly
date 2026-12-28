@@ -1,0 +1,292 @@
+//! The brief of a run: BRIEF.md and report.html, and numbers.json with the place of every number in them.
+//!
+//! They are made from the files of the run and from nothing else, so they can be made again at any time.
+
+use std::path::PathBuf;
+
+use dragonfly_core::{ContagionReport, Date, Failure, Maybe, PolicyShock, Reading, Store};
+use dragonfly_model::report::Feedback;
+use dragonfly_sense::tension::Tension;
+use dragonfly_trace::trace::{NO_PROOF, Traced};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::doc::{self, Block, Span, Text, t};
+use crate::facts::Facts;
+use crate::goods::Goods;
+use crate::runs::{Run, pretty};
+use crate::text::{and, line};
+use crate::words::{self, the};
+use crate::{flow, story};
+
+pub const BRIEF: &str = "BRIEF.md";
+pub const REPORT: &str = "report.html";
+pub const NUMBERS: &str = "numbers.json";
+const GOODS: &str = "goods.json";
+
+/// What the steps of a run have found.
+pub struct Findings {
+    pub shock: PolicyShock,
+    pub published: Option<Date>,
+    /// What the check of the evidence has to say.
+    pub gate: Vec<String>,
+    pub news: Vec<Maybe<Tension>>,
+    pub demand: Maybe<ContagionReport>,
+    pub supply: Maybe<ContagionReport>,
+    pub traced: Maybe<Traced>,
+    pub left: Maybe<Feedback>,
+    pub left_supply: Maybe<Feedback>,
+    pub goods: Goods,
+    pub facts: Facts,
+}
+
+/// The result of a step with the name of its file. A step that has not been done is unknown.
+fn step<T: DeserializeOwned>(run: &Run, name: &str) -> Result<(Maybe<T>, String, Value), Failure> {
+    let Some(s) = run.step(name) else {
+        return Ok((Maybe::unknown("this run has not come so far"), String::new(), Value::Null));
+    };
+    let v: Value = run.read(name)?.unwrap_or_default();
+    // Read by hand: the error of an untagged enum does not say what is wrong.
+    let result = match v.get("unknown").and_then(Value::as_str) {
+        Some(why) => Maybe::unknown(why),
+        None => {
+            let read = serde_json::from_value(v.clone());
+            Maybe::Known(read.map_err(|e| Failure(format!("{}: {e}", run.path.join(&s.file).display())))?)
+        }
+    };
+    Ok((result, s.file.clone(), v))
+}
+
+impl Findings {
+    pub fn of(run: &Run) -> Result<Findings, Failure> {
+        let mut facts = Facts::default();
+        let (gate, file, v) = step::<Value>(run, flow::SHOCK)?;
+        let gate = gate.into_known().ok_or("this run has no shock")?;
+        let shock: PolicyShock = serde_json::from_value(gate["shock"].clone())
+            .map_err(|e| Failure(format!("{}: {e}", run.path.join(&file).display())))?;
+        let published = gate["published"].as_str().and_then(|d| d.parse().ok());
+        let texts =
+            |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        story::shock_facts(&mut facts, (&file, &v));
+        let mut news = vec![];
+        for name in flow::NEWS {
+            let (day, file, v) = step::<Tension>(run, name)?;
+            if let Maybe::Known(day) = &day {
+                story::news_facts(&mut facts, day, (&file, &v));
+            }
+            news.push(day);
+        }
+        let mut report = |name: &str| {
+            let (r, file, v) = step::<ContagionReport>(run, name)?;
+            if let Maybe::Known(r) = &r {
+                story::report_facts(&mut facts, name, r, (&file, &v));
+            }
+            Ok::<_, Failure>(r)
+        };
+        let (demand, supply) = (report(flow::DEMAND)?, report(flow::SUPPLY)?);
+        let (traced, file, v) = step::<Traced>(run, flow::TRACE)?;
+        if let Maybe::Known(r) = &traced {
+            story::trace_facts(&mut facts, r, (&file, &v));
+        }
+        let mut left = |name: &str, step_name: &str| {
+            let (f, file, v) = step::<Feedback>(run, name)?;
+            if let Maybe::Known(f) = &f {
+                story::feedback_facts(&mut facts, step_name, f, (&file, &v));
+            }
+            Ok::<_, Failure>(f)
+        };
+        let (left, left_supply) = (left(flow::FEEDBACK, flow::DEMAND)?, left(flow::FEEDBACK_SUPPLY, flow::SUPPLY)?);
+        let goods = match run.file(GOODS)? {
+            Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| Failure(format!("{GOODS}: {e}")))?,
+            None => Goods::default(),
+        };
+        let gate = texts(&gate["notes"]);
+        Ok(Findings { shock, published, gate, news, demand, supply, traced, left, left_supply, goods, facts })
+    }
+
+    fn fact(&self, id: &str) -> Span {
+        self.facts.get(id).map_or_else(|| Span::Strong("not known".into()), |f| f.span())
+    }
+
+    /// For somebody who reads nothing else.
+    pub fn in_short(&self) -> Vec<Text> {
+        let text = |s: &str| Span::Text(s.into());
+        let mut out: Vec<Text> = Vec::new();
+        match &self.demand {
+            Maybe::Known(r) => {
+                let less = r.total.output_delta.central <= 0.0;
+                out.push(match (r.reading, less) {
+                    (Reading::Exposure, _) => vec![
+                        text("How strong the measure is, nobody has said. Output of "),
+                        self.fact("demand.total"),
+                        text(" hangs on the trade that it could stop."),
+                    ],
+                    (Reading::Loss, _) => vec![
+                        text("By the model, the suppliers of these goods and all who supply them "),
+                        text(if less { "lose " } else { "gain " }),
+                        self.fact("demand.total"),
+                        text(" of output a year, with "),
+                        self.fact("demand.value_added"),
+                        text(" of value added in it."),
+                    ],
+                });
+                if let Some(first) = r.ranking.first() {
+                    let id = format!("demand.{}_{}.output", first.economy, first.sector.code().replace('-', "_"));
+                    out.push(vec![
+                        text(&format!("Hit hardest is {}: ", words::who(&first.economy, &first.sector))),
+                        self.fact(&id),
+                        text("."),
+                    ]);
+                }
+            }
+            Maybe::Unknown(why) => out.push(t(format!("What the measure costs is not known: {}", why.unknown))),
+        }
+        match &self.traced {
+            Maybe::Known(r) => {
+                out.push(match &r.absorption_range {
+                    Maybe::Known(_) => vec![
+                        text("In the trade statistics, "),
+                        self.fact("trace.absorption"),
+                        text(" of the lost direct trade came back through third countries."),
+                    ],
+                    Maybe::Unknown(why) => t(format!(
+                        "How much of the lost trade came back through third countries is not known: {}",
+                        why.unknown
+                    )),
+                });
+                let strong: Vec<String> =
+                    r.through.iter().filter(|c| !c.strong.is_empty()).map(|c| the(c.country)).collect();
+                if !strong.is_empty() {
+                    let what = if strong.len() == 1 { "The sign is" } else { "The signs are" };
+                    out.push(t(format!("{what} strong for {}.", and(&strong))));
+                }
+            }
+            Maybe::Unknown(why) => {
+                out.push(t(format!("Where the goods went was not found out: {}", why.unknown)));
+            }
+        }
+        if self.left.known().is_some() {
+            out.push(vec![text("Without what came back, the loss is "), self.fact("left.demand.total"), text(".")]);
+        }
+        out
+    }
+
+    /// The whole text. `run` says when and with what it was computed.
+    pub fn blocks(&self, run: &Run) -> Vec<Block> {
+        let mut out = Vec::new();
+        if run.manifest.made_up {
+            out.push(Block::Note(t(
+                "All of this is made up. The countries exist, but this measure, these tables and this trade do not: it shows \
+                 what Dragonfly does.",
+            )));
+        }
+        out.extend(story::conditions(&self.shock));
+        let less = self.demand.known().is_none_or(|r| r.reading == Reading::Loss);
+        out.push(story::tiles(
+            &self.facts,
+            &[
+                ("demand.total", if less { "Lost output" } else { "Exposed output" }),
+                ("demand.value_added", "Value added in it"),
+                ("trace.absorption", "Came back another way"),
+                ("left.demand.total", "Left of the loss"),
+            ],
+        ));
+        out.push(Block::Heading("In short".into()));
+        out.push(Block::List(self.in_short()));
+        out.push(Block::Note(t(format!("{NO_PROOF} Nothing here is investment advice."))));
+        out.extend(story::what_happened(&self.shock, self.published, &self.goods));
+        out.extend(story::news(&self.news));
+        let missing = |title: &str, why: Option<&str>| {
+            why.into_iter()
+                .flat_map(|w| {
+                    [Block::Heading(title.into()), Block::Paragraph(t(format!("Not known: {}", line(w, 800))))]
+                })
+                .collect::<Vec<_>>()
+        };
+        out.extend(match &self.demand {
+            Maybe::Known(r) => story::demand(r, &self.facts, &self.goods),
+            Maybe::Unknown(_) => missing("Who sells less", self.demand.why()),
+        });
+        out.extend(match &self.supply {
+            Maybe::Known(r) => story::supply(r, &self.facts),
+            Maybe::Unknown(_) => missing("Who lacks the goods", self.supply.why()),
+        });
+        out.extend(self.demand.known().map(story::prices).unwrap_or_default());
+        out.extend(match &self.traced {
+            Maybe::Known(r) => story::traced(r, &self.facts, &self.goods),
+            Maybe::Unknown(_) => missing("Where the goods went", self.traced.why()),
+        });
+        out.extend(match (&self.left, &self.left_supply) {
+            (Maybe::Unknown(_), Maybe::Unknown(_)) => missing("What is left of the loss", self.left.why()),
+            (a, b) => story::feedback(a.known(), b.known(), &self.facts),
+        });
+        out.extend(self.demand.known().map(story::markets).unwrap_or_default());
+        out.extend(self.unknowns());
+        out.extend(story::sources(&run.manifest.inputs));
+        out.extend(checked(run));
+        out
+    }
+
+    fn unknowns(&self) -> Vec<Block> {
+        fn of<'a>(notes: impl Iterator<Item = &'a String>) -> Vec<&'a str> {
+            notes.map(String::as_str).filter(|n| *n != NO_PROOF).collect()
+        }
+        let news = of(self.news.iter().filter_map(Maybe::known).flat_map(|d| &d.notes));
+        let model = of([&self.demand, &self.supply].into_iter().filter_map(Maybe::known).flat_map(|r| &r.notes));
+        let trade = of(self
+            .traced
+            .known()
+            .into_iter()
+            .flat_map(|r| r.notes.iter().chain(r.searches.iter().flat_map(|s| &s.notes))));
+        story::unknowns(&[
+            ("On the evidence", of(self.gate.iter())),
+            ("On the news", news),
+            ("On the model", model),
+            ("On the trade statistics", trade),
+        ])
+    }
+}
+
+/// The part that says how to compute all of it again.
+fn checked(run: &Run) -> Vec<Block> {
+    let m = &run.manifest;
+    let day = words::day(dragonfly_core::day(m.begun));
+    vec![
+        Block::Heading("How to check this".into()),
+        Block::Paragraph(t(format!(
+            "Version {} of Dragonfly computed this on {day}. No number was written by a person or by a language model: each \
+             stands in the files of the run, and {NUMBERS} says where. The command dragonfly replay {} computes every step again \
+             from the stored documents and compares every byte.",
+            m.dragonfly, m.shock_id
+        ))),
+    ]
+}
+
+/// Writes the texts of a run into its folder, and gives back what is in them. `store` has the names of the goods.
+pub fn write(run: &mut Run, store: &Store) -> Result<Findings, Failure> {
+    let mut found = Findings::of(run)?;
+    if run.file(GOODS)?.is_none() {
+        found.goods = Goods::of(store, &codes(&found))?;
+        run.write(GOODS, &pretty(&found.goods))?;
+    }
+    run.write(NUMBERS, &pretty(&found.facts.all()))?;
+    let (title, blocks) = (words::headline(&found.shock), found.blocks(run));
+    run.write(BRIEF, doc::markdown(&title, &blocks).as_bytes())?;
+    run.write(REPORT, doc::html(&title, &blocks).as_bytes())?;
+    Ok(found)
+}
+
+/// Where the texts of a run are.
+pub fn paths(run: &Run) -> [PathBuf; 2] {
+    [BRIEF, REPORT].map(|f| run.path.join(f))
+}
+
+/// Every good that is named anywhere in a run, with the edition of its code.
+fn codes(f: &Findings) -> Vec<(dragonfly_core::Hs6, dragonfly_core::HsRevision)> {
+    let mut all: std::collections::BTreeSet<_> = f.shock.hs_codes.iter().map(|c| (*c, f.shock.revision())).collect();
+    for r in [&f.demand, &f.supply].into_iter().filter_map(Maybe::known) {
+        all.extend(r.trade.iter().map(|t| (t.hs_code, t.hs_revision)));
+        all.extend(r.watchlist.iter().map(|w| (w.hs_code, w.hs_revision)));
+    }
+    all.into_iter().collect()
+}

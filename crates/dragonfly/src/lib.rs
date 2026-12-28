@@ -1,5 +1,6 @@
 //! The command line, the MCP server, the loop of an agent over the three stages, and the reports.
 
+pub mod brief;
 pub mod chart;
 pub mod cli;
 pub mod demo;
@@ -7,6 +8,7 @@ pub mod doc;
 pub mod doctor;
 pub mod engine;
 pub mod facts;
+pub mod flow;
 pub mod format;
 pub mod goods;
 pub mod home;

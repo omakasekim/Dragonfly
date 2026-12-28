@@ -1,27 +1,31 @@
 //! The commands.
 
-use std::io::{BufReader, IsTerminal, Write};
+use std::io::BufReader;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::atomic::AtomicBool;
 
-use clap::{CommandFactory, Parser, Subcommand};
-use dragonfly_core::{Date, Failure, Maybe, Store, Web};
+use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
+use dragonfly_core::{Country, Date, Failure, Hs6, Maybe, Mode, Period, ShockId, Store};
+use dragonfly_model::report::By;
+use dragonfly_model::sources::Kind;
 use dragonfly_sense::gdelt::Stream;
 use dragonfly_sense::tension::{self, Party, Tension, TensionQuery};
-use serde::Serialize;
 use serde_json::{Value, json};
 
 use crate::doc::{Block, Table, t};
 use crate::doctor::{self, State};
 use crate::engine::{Engine, Origin, definitions};
-use crate::format::{maybe, number};
-use crate::mcp::Job;
 use crate::runs::Run;
-use crate::sync::{self, Offer, SOURCES, Wish};
-use crate::terminal::Terminal;
-use crate::text::{line, size};
-use crate::{home, mcp, replay, story, words};
+use crate::sync::{self, SOURCES, Wish};
+use crate::text::line;
+use crate::{demo, flow, home, mcp, replay, story, tools};
+
+mod chain;
+mod get;
+mod out;
+mod views;
+
+use out::{print, print_json, say, show, with_ticker};
 
 /// What was asked for is done.
 const YES: u8 = 0;
@@ -49,6 +53,9 @@ struct Cli {
     /// Never ask a server: only what is stored counts
     #[arg(long, global = true)]
     offline: bool,
+    /// Work in the made-up world of `dragonfly demo` instead of the real one
+    #[arg(long, global = true)]
+    made_up: bool,
     /// Print JSON
     #[arg(long, global = true)]
     json: bool,
@@ -71,12 +78,15 @@ enum Command {
         /// The last day of events [default: yesterday]
         #[arg(long, value_name = "DAY")]
         until: Option<Date>,
-        /// The year of the input-output table
-        #[arg(long, default_value_t = 2023)]
-        year: i16,
+        /// The year of the input-output table [default: the last one]
+        #[arg(long)]
+        year: Option<i16>,
         /// Do not ask before fetching
         #[arg(long, short)]
         yes: bool,
+        /// Take a table of the OECD from this file, which you have downloaded yourself, and fetch nothing
+        #[arg(long, value_name = "FILE", conflicts_with_all = ["sources", "days", "until", "year", "yes"])]
+        table: Option<PathBuf>,
     },
     /// Show the tension between two countries, or all spikes of a day
     Sense {
@@ -93,6 +103,77 @@ enum Command {
         /// Use the articles in other languages, translated by a machine
         #[arg(long)]
         translated: bool,
+    },
+    /// Check the evidence of a proposed shock and keep it if it holds, or list those that were kept
+    Shock {
+        /// A file with the shock as JSON, or - for standard input [default: list the accepted ones]
+        file: Option<PathBuf>,
+    },
+    /// Compute how the loss by a shock spreads over the world's industries
+    Simulate {
+        /// Its id, such as shk_2026_001
+        shock: ShockId,
+        /// Who sells less, or who lacks the goods
+        #[arg(long, value_enum, default_value = "demand")]
+        mode: Way,
+        /// Other shocks to compute together with this one
+        #[arg(long = "with", value_name = "SHOCK")]
+        together_with: Vec<ShockId>,
+        /// How long each list is
+        #[arg(long, default_value_t = 20, value_name = "N")]
+        top: usize,
+        /// Rank the industries by the share that they lose, and not by the amount
+        #[arg(long)]
+        percent: bool,
+        /// Leave out what was seen to go around
+        #[arg(long)]
+        undamped: bool,
+        #[command(flatten)]
+        table: Whose,
+    },
+    /// Search the real trade for ways around a shock, and take what went around off its loss
+    Trace {
+        /// The id of the shock
+        shock: ShockId,
+        #[command(flatten)]
+        search: Search,
+        #[command(flatten)]
+        table: Whose,
+    },
+    /// Show the monthly trade in one good between two countries, as both report it
+    Corridor {
+        /// Six digits of the Harmonized System
+        good: Hs6,
+        /// Three letters of ISO 3166
+        reporter: Country,
+        partner: Country,
+        /// Such as 2025, 2025-07 or 2025-01..2025-06
+        period: Period,
+    },
+    /// Compare what one country says it has sent to another with what that one says has arrived
+    Mirror {
+        /// Six digits of the Harmonized System
+        good: Hs6,
+        /// The country that sends
+        from: Country,
+        /// The country that receives
+        to: Country,
+        /// Such as 2025, or 2025-01..2025-06
+        period: Period,
+    },
+    /// Do all of it for one shock, from the evidence to the brief
+    Run {
+        /// The id of an accepted shock, a file with a new one as JSON, or - for standard input
+        shock: String,
+        #[command(flatten)]
+        search: Search,
+        #[command(flatten)]
+        table: Whose,
+    },
+    /// Write the brief of a run anew from its files and print it, or list the runs
+    Report {
+        /// Its name, such as shk_2026_001, or its folder [default: list them]
+        run: Option<String>,
     },
     /// Compute a run again from the stored documents and compare every byte
     Replay {
@@ -119,6 +200,49 @@ enum Command {
     Completions { shell: clap_complete::Shell },
 }
 
+/// Whose input-output table.
+#[derive(Args, Clone, Copy)]
+struct Whose {
+    /// Whose input-output table: Eurostat's, or the OECD's from a file that you have downloaded
+    #[arg(long, value_enum, default_value = "figaro")]
+    table: Publisher,
+    /// The year of the table [default: the last one that is stored]
+    #[arg(long)]
+    year: Option<i16>,
+}
+
+impl Whose {
+    fn table(self) -> tools::Table {
+        let table = match self.table {
+            Publisher::Figaro => Kind::Figaro,
+            Publisher::Icio => Kind::Icio,
+        };
+        tools::Table { table, year: self.year }
+    }
+}
+
+#[derive(Args, Clone, Copy)]
+struct Search {
+    /// The months to judge, such as 2025-07..2025-12 [default: the last ones that are reported]
+    #[arg(long)]
+    period: Option<Period>,
+    /// How many of the goods to look for, those with the most trade first
+    #[arg(long, default_value_t = flow::WATCH, value_name = "N")]
+    watch: usize,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Publisher {
+    Figaro,
+    Icio,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Way {
+    Demand,
+    Supply,
+}
+
 fn sources_help() -> String {
     let widest = SOURCES.iter().map(|s| s.name.len()).max().unwrap_or(0);
     let one = |s: &sync::Source| {
@@ -128,81 +252,46 @@ fn sources_help() -> String {
 }
 
 pub fn main() -> ExitCode {
-    let cli = Cli::parse();
-    match run(cli) {
+    let Cli { data, runs, offline, made_up, json, command } = Cli::parse();
+    let done = home::data(data).and_then(|data| run(&Here { data, runs, offline, made_up, json }, command));
+    match done {
         Ok(code) => ExitCode::from(code),
         Err(e) => {
-            let _ = writeln!(std::io::stderr(), "dragonfly: {}", line(&e.0, 4000));
+            say(&format!("dragonfly: {}", line(&e.0, 4000)));
             ExitCode::from(CANNOT)
         }
     }
 }
 
-/// Prints to standard output. Whoever reads it may have seen enough and gone, as `head` does: then there is no more to do.
-fn print(s: &str) {
-    if std::io::stdout().write_all(s.as_bytes()).and_then(|()| std::io::stdout().flush()).is_err() {
-        std::process::exit(i32::from(YES));
-    }
+/// Where a command works, and how it answers.
+struct Here {
+    data: PathBuf,
+    runs: PathBuf,
+    offline: bool,
+    made_up: bool,
+    json: bool,
 }
 
-fn print_json<T: Serialize>(v: &T) {
-    print(&String::from_utf8_lossy(&crate::runs::pretty(v)));
-}
-
-fn show(blocks: &[Block]) {
-    print(&Terminal::of_stdout().show(blocks));
-}
-
-/// One line on standard error that is written over and over, if somebody looks at it.
-struct Ticker(std::cell::Cell<Option<std::time::Instant>>);
-
-impl Ticker {
-    fn new() -> Ticker {
-        Ticker(std::cell::Cell::new(None))
-    }
-
-    fn tell(&self, what: &str) {
-        let soon = self.0.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(100));
-        if std::io::stderr().is_terminal() && !soon {
-            self.0.set(Some(std::time::Instant::now()));
-            let _ = write!(std::io::stderr(), "\r\x1b[K{}", line(what, 100));
+impl Here {
+    fn engine(&self, actor: &str) -> Result<Engine, Failure> {
+        if self.made_up {
+            let at = demo::folder(&self.data, env!("CARGO_PKG_VERSION"));
+            return with_ticker(|job| demo::open(&at, actor, job));
         }
+        let origin = if self.offline { Origin::Stored } else { Origin::Net };
+        Store::open(&self.data).map(|s| Engine::new(s, origin, actor))
     }
 
-    fn clear(&self) {
-        if self.0.take().is_some() {
-            let _ = write!(std::io::stderr(), "\r\x1b[K");
-        }
+    fn store(&self) -> Result<Store, Failure> {
+        if self.made_up { self.engine("user").map(|e| e.store) } else { Store::open(&self.data) }
     }
 }
 
-/// Runs something with a line that tells what is going on.
-fn with_ticker<T>(f: impl FnOnce(&Job) -> T) -> T {
-    let (ticker, never) = (Ticker::new(), AtomicBool::new(false));
-    let done = f(&Job::new(&never, &|what| ticker.tell(what)));
-    ticker.clear();
-    done
-}
-
-fn ask(question: &str) -> bool {
-    if !std::io::stdin().is_terminal() {
-        return false;
-    }
-    let _ = write!(std::io::stderr(), "{question} [y/N] ");
-    let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok() && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
-}
-
-fn run(cli: Cli) -> Result<u8, Failure> {
-    let Cli { data, runs, offline, json, command } = cli;
-    let open = || Store::open(&home::data(data.clone())?);
-    let engine = |actor: &str| {
-        let origin = if offline { Origin::Stored } else { Origin::Net };
-        open().map(|s| Engine::new(s, origin, actor))
-    };
+fn run(here: &Here, command: Command) -> Result<u8, Failure> {
+    let json = here.json;
     match command {
         Command::Doctor => {
-            let found = doctor::look(&open().map_err(|e| e.0), Run::all(&runs).len());
+            let found = doctor::look(&here.store().map_err(|e| e.0), Run::all(&here.runs).len());
             if json {
                 print_json(&found);
             } else {
@@ -212,22 +301,23 @@ fn run(cli: Cli) -> Result<u8, Failure> {
             }
             Ok(if found.iter().any(|f| f.state == State::Wrong) { NO } else { YES })
         }
-        Command::Sync { sources, days, until, year, yes } => {
-            if offline {
-                return Err("sync asks servers, and --offline forbids it".into());
+        Command::Sync { table: Some(file), .. } => get::import(&here.store()?, &file, json),
+        Command::Sync { sources, days, until, year, yes, table: None } => {
+            if here.offline || here.made_up {
+                let why = if here.offline { "--offline forbids it" } else { "the made-up world has none" };
+                return Err(Failure(format!("sync asks servers, and {why}")));
             }
-            let store = open()?;
-            fetch(&store, &Wish { sources, days, until, year }, yes, json)
+            get::fetch(&here.store()?, &Wish { sources, days, until, year }, yes, json)
         }
         Command::Sense { country_a, country_b, window, day, translated } => {
-            let mut e = engine("user")?;
+            let mut e = here.engine("user")?;
             let stream = if translated { Stream::Translated } else { Stream::English };
             let (Some(a), Some(b)) = (country_a, country_b) else {
                 let all = tension::alarms(&e.store, stream, day, window)?;
                 if json {
                     print_json(&all)
                 } else {
-                    show(&spikes(&all))
+                    show(&views::spikes(&all))
                 }
                 return Ok(YES);
             };
@@ -239,14 +329,56 @@ fn run(cli: Cli) -> Result<u8, Failure> {
             } else {
                 let t: Tension = answer.read()?;
                 let mut blocks = story::news(&[Maybe::Known(t.clone())]);
-                blocks.extend(story::unknowns(t.notes.iter().map(String::as_str)));
+                blocks.extend(story::unknowns(&[("", t.notes.iter().map(String::as_str).collect())]));
                 show(&blocks);
             }
             Ok(YES)
         }
+        Command::Shock { file: Some(file) } => chain::shock(here, &file),
+        Command::Shock { file: None } => chain::shocks(here),
+        Command::Simulate { shock, mode, together_with, top, percent, undamped, table } => {
+            let mode = match mode {
+                Way::Demand => Mode::Demand,
+                Way::Supply => Mode::Supply,
+            };
+            let by = if percent { By::Percent } else { By::Money };
+            let mut q = json!({"shock_id": shock, "mode": mode, "top": top, "by": by, "dampened": !undamped});
+            if !together_with.is_empty() {
+                q["together_with"] = json!(together_with);
+            }
+            chain::simulate(here, q, table.table())
+        }
+        Command::Trace { shock, search, table } => {
+            let wish = flow::Wish { table: table.table(), period: search.period, watch: search.watch };
+            chain::trace(here, &shock, &wish)
+        }
+        Command::Corridor { good, reporter, partner, period } => {
+            let q = json!({"hs_code": good, "reporter": reporter, "partner": partner, "period": period});
+            chain::corridor(here, q)
+        }
+        Command::Mirror { good, from, to, period } => {
+            let q = json!({"hs_code": good, "country_a": from, "country_b": to, "period": period});
+            chain::mirror(here, q)
+        }
+        Command::Run { shock, search, table } => {
+            let wish = flow::Wish { table: table.table(), period: search.period, watch: search.watch };
+            chain::run(here, &shock, &wish)
+        }
+        Command::Report { run: Some(run) } => chain::report(here, &run),
+        Command::Report { run: None } => {
+            let all = Run::all(&here.runs);
+            if json {
+                print_json(&all.iter().map(|(name, m)| json!({"name": name, "run": m})).collect::<Vec<_>>());
+            } else {
+                show(&views::runs(&all));
+            }
+            Ok(YES)
+        }
         Command::Replay { run } => {
-            let run = Run::open(&runs, &run)?;
-            let store = open()?;
+            let run = Run::open(&here.runs, &run)?;
+            // A run in the made-up world has its own store, that of the version which made it.
+            let made_up = demo::folder(&here.data, &run.manifest.dragonfly).join("data");
+            let store = if run.manifest.made_up { Store::open_scratch(&made_up)? } else { here.store()? };
             let r = with_ticker(|job| {
                 replay::replay(&run, &store, &mut |s, step| {
                     job.tell(&format!("computing {} again", step.name));
@@ -256,60 +388,42 @@ fn run(cli: Cli) -> Result<u8, Failure> {
             if json {
                 print_json(&r);
             } else {
-                show(&replayed(&run, &r));
+                show(&views::replayed(&run, &r));
             }
             Ok(if r.same() { YES } else { NO })
         }
-        Command::Tool { name, arguments } => {
-            let Some(name) = name else {
-                let all = definitions();
-                if json {
-                    print_json(&all);
-                } else {
-                    let row =
-                        |t: &Value| ["name", "title"].map(|k| t[k].as_str().unwrap_or_default().to_string()).to_vec();
-                    let rows = all.iter().map(row).collect();
-                    show(&[
-                        Block::Table(Table { head: vec![], rows, left: 2 }),
-                        Block::Paragraph(t("dragonfly tool --json prints what each takes and gives.")),
-                    ]);
-                }
-                return Ok(YES);
-            };
-            let text = if arguments == "-" {
-                String::from_utf8(crate::text::read_all(std::io::stdin().lock(), mcp::MAX_LINE as u64)?)
-                    .map_err(|_| "standard input is not UTF-8")?
+        Command::Tool { name: None, .. } => {
+            let all = definitions();
+            if json {
+                print_json(&all);
             } else {
-                arguments
-            };
-            let arguments =
-                serde_json::from_str(&text).map_err(|e| Failure(format!("the arguments are no JSON: {e}")))?;
-            let mut e = engine("user")?;
-            match with_ticker(|job| e.call(&name, arguments, job)) {
-                Ok(a) => {
-                    print(&String::from_utf8_lossy(&a.json));
-                    Ok(YES)
-                }
-                Err(why) => Err(Failure(why)),
+                let row = |t: &Value| ["name", "title"].map(|k| t[k].as_str().unwrap_or_default().to_string()).to_vec();
+                show(&[
+                    Block::Table(Table { head: vec![], rows: all.iter().map(row).collect(), left: 2 }),
+                    Block::Paragraph(t("dragonfly tool --json prints what each takes and gives.")),
+                ]);
             }
+            Ok(YES)
+        }
+        Command::Tool { name: Some(name), arguments } => {
+            let arguments = if arguments == "-" { out::stdin()? } else { out::parse("the arguments", &arguments)? };
+            let mut e = here.engine("user")?;
+            let a = with_ticker(|job| e.call(&name, arguments, job))?;
+            print(&String::from_utf8_lossy(&a.json));
+            Ok(YES)
         }
         Command::Mcp => {
-            mcp::serve(BufReader::new(std::io::stdin()), std::io::stdout(), engine("mcp")?)?;
+            mcp::serve(BufReader::new(std::io::stdin()), std::io::stdout(), here.engine("mcp")?)?;
             // A call that nobody waits for any more may still be at work.
             std::process::exit(i32::from(YES))
         }
         Command::Log { last } => {
-            let store = open()?;
-            let all = store.audit_log(1, usize::MAX)?;
+            let all = here.store()?.audit_log(1, usize::MAX)?;
             let some = &all[all.len().saturating_sub(last)..];
             if json {
                 print_json(&some);
             } else {
-                let row = |a: &dragonfly_core::Audit| {
-                    vec![a.n.to_string(), a.at.to_string(), a.actor.clone(), a.action.clone(), a.detail.to_string()]
-                };
-                let head = ["", "Time", "Who", "What", "Detail"].map(String::from).to_vec();
-                show(&[Block::Table(Table { head, rows: some.iter().map(row).collect(), left: 5 })]);
+                show(&views::log(some));
             }
             Ok(YES)
         }
@@ -320,154 +434,6 @@ fn run(cli: Cli) -> Result<u8, Failure> {
             Ok(YES)
         }
     }
-}
-
-fn spikes(all: &[tension::Alarm]) -> Vec<Block> {
-    let Some(first) = all.first() else {
-        return vec![Block::Paragraph(t(
-            "No pair of countries was in the news as opponents much more than usual on that day. That does not mean that \
-             nothing happened.",
-        ))];
-    };
-    let score = |v: &Maybe<f64>| maybe(v, |v| number(*v, 3));
-    let row = |a: &tension::Alarm| {
-        vec![
-            format!("{}, {}", a.country_a.name(), a.country_b.name()),
-            words::channel(a.channel).into(),
-            a.score.articles.to_string(),
-            score(&a.score.usual_articles),
-            score(&a.score.z_count),
-            score(&a.score.z_share),
-        ]
-    };
-    vec![
-        Block::Heading(format!("Spikes on {}", words::day(first.day))),
-        Block::Table(Table {
-            head: ["Between", "Channel", "Articles", "On a usual day", "z by number", "z by share"]
-                .map(String::from)
-                .to_vec(),
-            rows: all.iter().map(row).collect(),
-            left: 2,
-        }),
-        Block::Paragraph(t(
-            "A spike says that more was written than usual, and proves no measure. Look at two of them with dragonfly sense A B.",
-        )),
-    ]
-}
-
-fn replayed(run: &Run, r: &replay::Replay) -> Vec<Block> {
-    let row = |c: &replay::Compared| {
-        let (mark, detail) = match &c.outcome {
-            replay::Outcome::Same => ("same", String::new()),
-            replay::Outcome::HadNone(why) => ("had none", why.clone()),
-            replay::Outcome::Different(what) => ("DIFFERENT", what.clone()),
-        };
-        vec![c.step.clone(), c.tool.clone(), mark.into(), detail]
-    };
-    let mut out = vec![
-        Block::Heading(format!("Replay of {}", run.manifest.shock_id)),
-        Block::Table(Table { head: vec![], rows: r.steps.iter().map(row).collect(), left: 4 }),
-    ];
-    out.push(Block::Paragraph(t(if r.same() {
-        "Every step gives the same bytes again."
-    } else {
-        "Not every step gives the same bytes again. Do not rely on this run before you know why."
-    })));
-    if let Some(v) = &r.other_version {
-        out.push(Block::Note(t(format!("The run was made by version {v} of Dragonfly, and this is another."))));
-    }
-    out
-}
-
-/// Says what would come, asks, and fetches it.
-fn fetch(store: &Store, wish: &Wish, yes: bool, json: bool) -> Result<u8, Failure> {
-    let ticker = Ticker::new();
-    let web = Web::new(store).watch(|p| {
-        if let dragonfly_core::Progress::Waiting { url, time, why } = p {
-            ticker.tell(&format!("waiting {} s for {url}: {why}", time.as_secs().max(1)));
-        }
-    });
-    ticker.tell("asking what there is and how large it is");
-    let all = sync::offers(store, &web, &|r| web.size_of(r), wish)?;
-    ticker.clear();
-    let mut code = if all.iter().any(|(_, o)| o.is_err()) { CANNOT } else { YES };
-    if json {
-        let one = |(s, o): &sync::Offered| match o {
-            Ok(o) => serde_json::to_value(&o.planned).unwrap_or_default(),
-            Err(e) => json!({"source": s.name, "error": e.0}),
-        };
-        print_json(&all.iter().map(one).collect::<Vec<_>>());
-    } else {
-        show(&offered(&all));
-    }
-    let new: Vec<&Offer> = all.iter().filter_map(|(_, o)| o.as_ref().ok()).filter(|o| !o.is_here()).collect();
-    if new.is_empty() {
-        return Ok(code);
-    }
-    if !yes && !ask("Fetch this?") {
-        if !std::io::stdin().is_terminal() {
-            return Err("nothing was fetched: nobody is here to say yes. With --yes it does not ask".into());
-        }
-        return Ok(NO);
-    }
-    for o in new {
-        let name = &o.planned.source;
-        let from = |url: &str| line(url.split('/').nth(2).unwrap_or(url), 60);
-        let web = Web::new(store).watch(|p| match p {
-            dragonfly_core::Progress::Received { url, bytes, of } => {
-                let of = of.map_or(String::new(), |n| format!(" of {}", size(n)));
-                ticker.tell(&format!("{name}: {}{of} from {}", size(bytes), from(url)));
-            }
-            dragonfly_core::Progress::Waiting { url, time, why } => {
-                ticker.tell(&format!("{name}: waiting {} s for {}: {why}", time.as_secs().max(1), from(url)));
-            }
-        });
-        let came = o.take(store, &web, &|what| ticker.tell(&format!("{name}: {what}")));
-        ticker.clear();
-        let said = match came {
-            Ok(said) => {
-                store.audit("user", "sync", json!({"source": name, "came": said}))?;
-                format!("{name}: {said}")
-            }
-            // The others can still be had.
-            Err(e) => {
-                store.audit("user", "sync", json!({"source": name, "error": e.0}))?;
-                code = CANNOT;
-                format!("{name}: {}", e.0)
-            }
-        };
-        let _ = writeln!(std::io::stderr(), "{}", line(&said, 2000));
-    }
-    Ok(code)
-}
-
-fn offered(all: &[sync::Offered]) -> Vec<Block> {
-    let much = |o: &Offer| match (&o.planned.bytes, o.is_here()) {
-        (_, true) => "nothing new".into(),
-        (Maybe::Known(b), _) => size(*b),
-        (Maybe::Unknown(_), _) => format!("not said, at most {}", size(o.at_most())),
-    };
-    let row = |(s, o): &sync::Offered| match o {
-        Ok(o) => vec![s.name.into(), much(o), o.planned.host.clone(), o.planned.what.clone()],
-        Err(e) => vec![s.name.into(), "no answer".into(), String::new(), e.0.clone()],
-    };
-    let there = || all.iter().filter_map(|(_, o)| o.as_ref().ok());
-    let known: u64 = there().filter(|o| !o.is_here()).filter_map(|o| o.planned.bytes.known()).sum();
-    let mut out = vec![Block::Table(Table {
-        head: ["Source", "Size", "From", "What"].map(String::from).to_vec(),
-        rows: all.iter().map(row).collect(),
-        left: 4,
-    })];
-    if known > 0 {
-        let and = if there().any(|o| !o.is_here() && o.planned.bytes.known().is_none()) {
-            ", and what is not said"
-        } else {
-            ""
-        };
-        out.push(Block::Paragraph(t(format!("Together {}{and}.", size(known)))));
-    }
-    out.push(Block::List(there().map(|o| t(format!("{}: {}", o.planned.source, o.planned.licence))).collect()));
-    out
 }
 
 #[cfg(test)]
