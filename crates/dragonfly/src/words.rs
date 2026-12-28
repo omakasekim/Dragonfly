@@ -106,9 +106,11 @@ pub fn channel(c: Channel) -> &'static str {
 pub fn registry(r: Registry) -> &'static str {
     match r {
         Registry::OfacSdn => "the sanctions list of the US Treasury (OFAC SDN)",
+        Registry::OfacConsolidated => "the other sanctions lists of the US Treasury (OFAC, not SDN)",
         Registry::EuSanctions => "the consolidated list of EU financial sanctions",
         Registry::UkSanctions => "the UK sanctions list",
         Registry::FederalRegister => "the US Federal Register",
+        Registry::EurLex => "the Official Journal of the EU (EUR-Lex)",
         Registry::GlobalTradeAlert => "the Global Trade Alert",
     }
 }

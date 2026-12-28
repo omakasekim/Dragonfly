@@ -9,5 +9,6 @@ pub mod mcp;
 pub mod replay;
 pub mod runs;
 pub mod story;
+pub mod terminal;
 pub mod text;
 pub mod words;
