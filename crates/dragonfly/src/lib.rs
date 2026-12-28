@@ -8,6 +8,7 @@ pub mod home;
 pub mod mcp;
 pub mod replay;
 pub mod runs;
+pub mod schema;
 pub mod story;
 pub mod terminal;
 pub mod text;

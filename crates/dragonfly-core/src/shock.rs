@@ -115,7 +115,7 @@ pub struct Flow {
 
 /// How strong the measure is.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case", try_from = "RawMagnitude")]
 pub enum Magnitude {
     /// A duty in percent of the value, on top of what was there before. Negative if a duty is taken away.
     AdValoremPct { value: f64 },
@@ -125,6 +125,32 @@ pub enum Magnitude {
     Ban,
     /// The evidence does not say. Stage 2 can then say who is exposed, and not how much is lost.
     NotStated,
+}
+
+/// Read by hand, because serde drops the `value` of a ban without a word, and somebody has meant something by it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawMagnitude {
+    r#type: String,
+    value: Option<f64>,
+}
+
+impl TryFrom<RawMagnitude> for Magnitude {
+    type Error = String;
+    fn try_from(raw: RawMagnitude) -> Result<Magnitude, String> {
+        match (raw.r#type.as_str(), raw.value) {
+            ("ad_valorem_pct", Some(value)) => Ok(Magnitude::AdValoremPct { value }),
+            ("volume_change_pct", Some(value)) => Ok(Magnitude::VolumeChangePct { value }),
+            ("ban", None) => Ok(Magnitude::Ban),
+            ("not_stated", None) => Ok(Magnitude::NotStated),
+            ("ad_valorem_pct" | "volume_change_pct", None) => Err(format!("magnitude: {} needs a value", raw.r#type)),
+            ("ban" | "not_stated", Some(_)) => Err(format!("magnitude: {} has no value", raw.r#type)),
+            (other, _) => Err(format!(
+                "magnitude: {:?} is none of ad_valorem_pct, volume_change_pct, ban, not_stated",
+                crate::number::short(other)
+            )),
+        }
+    }
 }
 
 impl Magnitude {
