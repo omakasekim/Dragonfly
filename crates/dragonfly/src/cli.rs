@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Args, CommandFactory, Parser, Subcommand, ValueEnum};
-use dragonfly_core::{Country, Date, Failure, Hs6, Maybe, Mode, Period, ShockId, Store};
+use dragonfly_core::{Country, Date, Failure, Hs6, Maybe, Mode, Period, Registry, ShockId, Store};
 use dragonfly_model::report::By;
 use dragonfly_model::sources::Kind;
 use dragonfly_sense::gdelt::Stream;
@@ -24,6 +24,7 @@ use crate::{agents, demo, flow, home, mcp, replay, story, tools};
 mod agent;
 mod chain;
 mod example;
+mod find;
 mod get;
 mod out;
 mod views;
@@ -110,10 +111,28 @@ enum Command {
         #[arg(long)]
         translated: bool,
     },
+    /// Look for a notice, a code of goods or a name in the official journals and lists, and show the measures that it proves
+    Find {
+        /// A number such as 2024-21217 or 32024R2754, a code of goods such as 854231, or the name of a firm or a ship
+        what: String,
+        /// Only measures on this country: three letters of ISO 3166, or EU
+        #[arg(long, value_name = "COUNTRY")]
+        country: Option<dragonfly_core::Party>,
+        /// Only notices of this day or later
+        #[arg(long, value_name = "DAY")]
+        since: Option<Date>,
+        /// Only notices of this day or earlier
+        #[arg(long, value_name = "DAY")]
+        until: Option<Date>,
+        /// Look only here, such as federal_register or eu_sanctions [default: wherever it can be]
+        #[arg(long = "in", value_name = "REGISTRY", value_parser = registry)]
+        within: Vec<Registry>,
+    },
     /// Check the evidence of a proposed shock and keep it if it holds, or list those that were kept
     Shock {
-        /// A file with the shock as JSON, or - for standard input [default: list the accepted ones]
-        file: Option<PathBuf>,
+        /// The id of a measure that `find` has shown, a file with a shock as JSON, or - for standard input [default: list the
+        /// accepted ones]
+        shock: Option<String>,
     },
     /// Compute how the loss by a shock spreads over the world's industries
     Simulate {
@@ -169,7 +188,8 @@ enum Command {
     },
     /// Do all of it for one shock, from the evidence to the brief
     Run {
-        /// The id of an accepted shock, a file with a new one as JSON, or - for standard input
+        /// The id of an accepted shock or of a measure that `find` has shown, a file with a new one as JSON, or - for standard
+        /// input
         shock: String,
         /// Ask an agent of agents.toml where else to look, and what the numbers mean [without NAME: the first one]
         #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
@@ -290,6 +310,12 @@ enum Way {
     Supply,
 }
 
+fn registry(s: &str) -> Result<Registry, String> {
+    let known = Registry::ALL.into_iter().filter(|r| *r != Registry::GlobalTradeAlert);
+    let names: Vec<&str> = known.clone().map(Registry::as_str).collect();
+    known.into_iter().find(|r| r.as_str() == s).ok_or_else(|| format!("it is one of {}", names.join(", ")))
+}
+
 /// What a user tells an agent.
 fn words(s: &str) -> Result<String, String> {
     let s = line(s, usize::MAX);
@@ -391,8 +417,11 @@ fn run(here: &Here, command: Command) -> Result<u8, Failure> {
             }
             Ok(YES)
         }
-        Command::Shock { file: Some(file) } => chain::shock(here, &file),
-        Command::Shock { file: None } => chain::shocks(here),
+        Command::Find { what, country, since, until, within } => {
+            find::find(here, &find::Wanted { what, within, country, since, until })
+        }
+        Command::Shock { shock: Some(shock) } => chain::shock(here, &shock),
+        Command::Shock { shock: None } => chain::shocks(here),
         Command::Simulate { shock, mode, together_with, top, percent, undamped, table } => {
             let mode = match mode {
                 Way::Demand => Mode::Demand,

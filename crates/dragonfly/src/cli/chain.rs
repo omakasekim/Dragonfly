@@ -9,7 +9,7 @@ use dragonfly_trace::trace::{Corridor, Discrepancy, Traced};
 use serde_json::{Value, json};
 
 use super::out::{self, Ticker, print, print_json, say, show, with_ticker};
-use super::{Here, NO, YES, agent, views};
+use super::{Here, NO, YES, agent, find, views};
 use crate::brief::{self, Findings};
 use crate::doc::{Block, t};
 use crate::engine::{Answer, Engine};
@@ -31,13 +31,28 @@ fn proposal(s: &PolicyShock) -> Value {
     v
 }
 
-fn from(file: &Path) -> Result<Value, Failure> {
-    if file == Path::new("-") { out::stdin() } else { out::file(file) }
+/// What the user names: a measure that `dragonfly find` has shown, a file, or `-`. An id can be no path, because it has neither
+/// a point nor a slash; if there is a file of that name, the id wins.
+fn from(store: &Store, what: &str) -> Result<Value, Failure> {
+    if what == "-" {
+        return out::stdin();
+    }
+    let id = what.parse::<ShockId>().ok();
+    if let Some(s) = id.as_ref().map(|id| find::offer(store, id)).transpose()?.flatten() {
+        return Ok(proposal(&s));
+    }
+    match id {
+        Some(id) if !Path::new(what).is_file() => Err(Failure(match tools::shock(store, &id) {
+            Ok(_) => format!("{id} was accepted before: dragonfly run {id} goes on from there"),
+            Err(why) => why,
+        })),
+        _ => out::file(Path::new(what)),
+    }
 }
 
-pub fn shock(here: &Here, file: &Path) -> Result<u8, Failure> {
-    let proposed = from(file)?;
+pub fn shock(here: &Here, what: &str) -> Result<u8, Failure> {
     let mut e = here.engine("user")?;
+    let proposed = from(&e.store, what)?;
     let answer = with_ticker(|job| e.call("emit_policy_shock", proposed, job))?;
     let v = answer.value();
     if here.json {
@@ -168,12 +183,10 @@ pub fn run(here: &Here, what: &str, wish: &Wish, agent: Option<&str>) -> Result<
     let never = AtomicBool::new(false);
     let program = agent.map(|name| agent::program(here, Some(name).filter(|n| !n.is_empty()), &never)).transpose()?;
     let mut e = agent::engine(here, program.as_ref())?;
-    // An id can be no path: it has neither a point nor a slash. If there is a file of that name, the shock wins.
-    let known = what.parse::<ShockId>().ok().map(|id| tools::shock(&e.store, &id));
+    let known = what.parse::<ShockId>().ok().and_then(|id| tools::shock(&e.store, &id).ok());
     let proposed = match known {
-        Some(Ok(s)) => proposal(&s),
-        Some(Err(why)) if !Path::new(what).is_file() => return Err(Failure(why)),
-        _ => from(Path::new(what))?,
+        Some(s) => proposal(&s),
+        None => from(&e.store, what)?,
     };
     all_of_it(here, &mut e, &proposed, wish, program.as_ref().map(|p| p as &dyn Answers))
 }
