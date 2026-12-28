@@ -8,9 +8,10 @@ use dragonfly_core::{
     Country, Hs6, HsRevision, InEdition, Maybe, Month, Period, Provenance, Side, TradeMonth, TradeSeries, Valuation,
 };
 
-use crate::comext::{self, Comext, is_member};
+use crate::comext::{self, Comext, Missing, is_member};
 use crate::comtrade::{self, Answer, Releases, When};
 use crate::rates::Rates;
+use crate::say;
 
 /// Which country a number of UN Comtrade means. `None` for the world, groups, and areas that are not named.
 pub(crate) fn country(number: u16) -> Option<Country> {
@@ -41,6 +42,8 @@ pub struct Table {
     asked: BTreeMap<Month, Vec<Rc<Answer>>>,
     /// Reporters whose partners do not add up to their own total.
     broken: BTreeSet<(Month, Side, Country)>,
+    /// Reporters that were asked about all partners and show no trade in the good with anybody.
+    silent: BTreeSet<(Month, Side, Country)>,
     /// Imports from the whole world, with and without freight.
     world: BTreeMap<(Month, Country), (f64, f64)>,
     /// Dollars under areas that are not named.
@@ -62,6 +65,7 @@ impl Table {
             cells: BTreeMap::new(),
             asked: BTreeMap::new(),
             broken: BTreeSet::new(),
+            silent: BTreeSet::new(),
             world: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
             releases: None,
@@ -146,6 +150,7 @@ impl Table {
         self.cells.retain(|&(m, side, r, p), _| m != month || !asks(side, r, Some(p)));
         self.elsewhere.retain(|&(m, side, r), _| m != month || !asks(side, r, None));
         self.broken.retain(|&(m, side, r)| m != month || !asks(side, r, None));
+        self.silent.retain(|&(m, side, r)| m != month || !asks(side, r, None));
         let mut sums: BTreeMap<(Side, Country), (f64, Option<f64>)> = BTreeMap::new();
         for row in &a.rows {
             let Some(reporter) = country(row.reporter) else { continue };
@@ -183,6 +188,10 @@ impl Table {
                 .or_insert(new);
         }
         if a.question.partners.is_empty() {
+            for reporter in a.question.reporters.iter().filter_map(|r| country(*r)) {
+                let sides = [Side::Importer, Side::Exporter].into_iter().filter(|s| asks(*s, reporter, None));
+                self.silent.extend(sides.filter(|s| !sums.contains_key(&(*s, reporter))).map(|s| (month, s, reporter)));
+            }
             for ((side, reporter), (sum, world)) in sums {
                 if world.is_none_or(|w| (sum - w).abs() > 1.0 + w * 1e-6) {
                     self.broken.insert((month, side, reporter));
@@ -198,16 +207,19 @@ impl Table {
             self.sources.push(rates.provenance.clone());
             self.rates = Some(rates.clone());
             self.comext.retain(|c| c.question != comext.question);
-            self.comext.push(comext);
+            // An answer about all partners is looked at first: it also tells what may be a secret.
+            let place = if comext.question.partners.is_empty() { 0 } else { self.comext.len() };
+            self.comext.insert(place, comext);
         }
     }
 
     /// The last month that a country had published on its trade with `partner` when the documents were fetched.
     pub fn latest(&self, reporter: Country, side: Side, partner: Country) -> Option<Month> {
-        match self.comext(reporter, side, partner) {
-            Some((c, _)) => c.latest(reporter, partner),
-            None => self.releases.as_ref()?.latest(number(reporter)?),
-        }
+        let months = match self.comext(reporter, side, partner) {
+            Some((c, _)) => c.months(reporter, partner),
+            None => self.releases.as_ref()?.months(number(reporter)?),
+        };
+        months.last().copied()
     }
 
     fn comext(&self, reporter: Country, side: Side, partner: Country) -> Option<(&Comext, &Rates)> {
@@ -240,13 +252,19 @@ impl Table {
             if let Some(why) = self.other_goods(reporter, month, HsRevision::in_force(month.first_day())) {
                 return unknown(why);
             }
-            let Some(a) = c.amount(reporter, partner, month) else {
-                let with = if is_member(partner) { "inside" } else { "outside" };
-                return unknown(format!("Eurostat has not published what {reporter} traded {with} the EU in {month}"));
-            };
-            return match rates.dollars(month) {
-                None => unknown(format!("the ECB has no exchange rate for {month} yet")),
-                Some(rate) => {
+            return match (c.amount(reporter, partner, month), rates.dollars(month)) {
+                (Err(Missing::NotDelivered), _) => {
+                    let with = if is_member(partner) { "inside" } else { "outside" };
+                    unknown(format!("Eurostat has not published what {reporter} traded {with} the EU in {month}"))
+                }
+                (_, None) => unknown(format!("the ECB has no exchange rate for {month} yet")),
+                (Err(Missing::Hidden(euros)), Some(rate)) => unknown(format!(
+                    "{reporter} shows no trade in {} with anybody in {month}, and {} with {partner} in this chapter without \
+                     saying what it was, so the good may be kept secret",
+                    self.good,
+                    say::usd(euros * rate)
+                )),
+                (Ok(a), Some(rate)) => {
                     let valuation = if side == Side::Importer { Valuation::Cif } else { Valuation::Fob };
                     known(a.euros * rate, a.kg, false, (a.euros > 0.0).then_some(valuation))
                 }
@@ -276,6 +294,12 @@ impl Table {
         }
         if self.broken.contains(&(month, side, reporter)) {
             return unknown(format!("the partners that {reporter} names for {month} do not add up to its total"));
+        }
+        if self.silent.contains(&(month, side, reporter)) {
+            return unknown(format!(
+                "{reporter} shows no trade in {} with anybody in {month}: none, or it is kept secret",
+                self.good
+            ));
         }
         known(0.0, Some(0.0), false, None)
     }
@@ -340,7 +364,8 @@ impl Table {
                 unnamed += c.elsewhere(reporter, month);
             }
             for (_, partner) in c.pairs(period) {
-                named += period.months().filter_map(|m| c.amount(reporter, partner, m)).map(|a| a.euros).sum::<f64>();
+                named +=
+                    period.months().filter_map(|m| c.amount(reporter, partner, m).ok()).map(|a| a.euros).sum::<f64>();
             }
         } else {
             let mine = |m: Month, s: Side, r: Country| s == side && r == reporter && period.contains(m);
@@ -348,6 +373,25 @@ impl Table {
             unnamed += self.elsewhere.iter().filter(|((m, s, r), _)| mine(*m, *s, *r)).map(|(_, usd)| usd).sum::<f64>();
         }
         (named + unnamed > 0.0).then_some(unnamed / (named + unnamed))
+    }
+
+    /// What a member of the EU has traded with a partner in the heading and the chapter of the good without saying what it was.
+    /// `None` if that is not asked: nobody else tells it.
+    pub fn rest(&self, reporter: Country, side: Side, partner: Country, period: Period) -> Option<TradeSeries> {
+        let (c, rates) = self.comext(reporter, side, partner)?;
+        let month = |month: Month| {
+            let euros = c.rest(reporter, partner, month).zip(rates.dollars(month));
+            TradeMonth {
+                month,
+                usd: euros.map_or_else(|| Maybe::unknown("not published"), |(v, rate)| Maybe::Known(v * rate)),
+                kg: Maybe::unknown("only the value was asked"),
+                kg_estimated: false,
+            }
+        };
+        Some(TradeSeries {
+            months: period.months().map(month).collect(),
+            ..self.series(reporter, side, partner, period)
+        })
     }
 
     /// Freight and insurance on this good as a share of its value, for every importer that reports both values.
@@ -376,7 +420,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::comext::tests::{stat, totals};
+    use crate::comext::tests::{rest, stat, totals};
     use crate::comtrade::{Question, Row};
     use crate::rates;
     use crate::tests::{day, provenance};
@@ -511,7 +555,9 @@ mod tests {
         ];
         let rates = "KEY,TIME_PERIOD,OBS_VALUE\nEXR.M.USD.EUR.SP00.A,2022-06,1.05\n";
         let rates = Rates::read(rates.as_bytes(), provenance(rates::URL, b"")).unwrap();
-        t.add_comext(Comext::read(q, &stat("870324", X, &cells), &totals(X)).unwrap(), &rates);
+        let hidden = [("87XXXX", "RU", "2022-06", 4e6), ("87XXXX", "RU", "2022-05", 1e6)];
+        let bytes = [stat("870324", X, &cells), totals(X), rest(X, &hidden)];
+        t.add_comext(Comext::read(q.clone(), &bytes[0], &bytes[1], Some(&bytes[2])).unwrap(), &rates);
         let s = t.series(c("DEU"), X, c("KGZ"), "2022-05..2022-07".parse().unwrap());
         assert_eq!((s.publisher.as_str(), s.valuation), (comext::PUBLISHER, Valuation::Fob));
         assert_eq!((&s.months[1].usd, &s.months[1].kg), (&Maybe::Known(525.0), &Maybe::Known(200.0)));
@@ -520,6 +566,59 @@ mod tests {
         assert_eq!(usd(&t, "DEU", X, "RUS", "2022-06"), Maybe::Known(0.0));
         assert_eq!(t.receivers(c("DEU"), X, m("2022-06").into()), BTreeSet::from([c("KGZ")]));
         assert_eq!(t.unnamed_share(c("DEU"), X, m("2022-06").into()), Some(0.5));
+        // What Germany does not break down is there too. Nobody else tells it.
+        let left = t.rest(c("DEU"), X, c("RUS"), "2022-06..2022-07".parse().unwrap()).unwrap();
+        assert_eq!(left.months[0].usd, Maybe::Known(4.2e6));
+        assert!(left.months[1].usd.known().is_none() && t.rest(c("ARM"), X, c("RUS"), m("2022-06").into()).is_none());
+
+        // If Germany shows no such cars at all in June, they can be among the goods for Russia of which it does not say what
+        // they were. For Kyrgyzstan there are none of these.
+        let nothing = stat("870324", X, &[("DE", "RU", "VALUE_IN_EUROS", "2022-05", 5.0)]);
+        t.add_comext(Comext::read(q.clone(), &nothing, &bytes[1], Some(&bytes[2])).unwrap(), &rates);
+        let why = usd(&t, "DEU", X, "RUS", "2022-06");
+        assert_eq!(
+            why.why().unwrap(),
+            "DEU shows no trade in 870324 with anybody in 2022-06, and 4.2 million USD with RUS in this chapter without \
+             saying what it was, so the good may be kept secret"
+        );
+        assert_eq!(usd(&t, "DEU", X, "KGZ", "2022-06"), Maybe::Known(0.0));
+        assert_eq!(t.latest(c("DEU"), X, c("RUS")), Some(m("2022-05")));
+        assert_eq!(t.latest(c("DEU"), X, c("KGZ")), Some(m("2022-06")));
+        // An answer about Russia alone knows nothing of that, whether it comes later or earlier.
+        let short = comext::Question { partners: vec![c("RUS")], ..q.clone() };
+        let short = Comext::read(short, &nothing, &bytes[1], None).unwrap();
+        let mut other = Table::new(t.good(), HsRevision::Hs2022);
+        other.add_comext(short.clone(), &rates);
+        assert_eq!(usd(&other, "DEU", X, "RUS", "2022-06"), Maybe::Known(0.0));
+        other.add_comext(Comext::read(q, &nothing, &bytes[1], Some(&bytes[2])).unwrap(), &rates);
+        t.add_comext(short, &rates);
+        for t in [&t, &other] {
+            assert!(usd(t, "DEU", X, "RUS", "2022-06").known().is_none());
+            assert!(t.rest(c("DEU"), X, c("RUS"), m("2022-06").into()).is_some());
+        }
+    }
+
+    #[test]
+    fn who_shows_a_good_with_nobody_may_keep_it_secret() {
+        let all = |on: &str, rows: &[Row]| answer(on, &["ARM"], &[], rows);
+        let some = |on: &str| answer(on, &[], &["RUS", "DEU"], &[]);
+        let sold = [row("ARM", X, 643, 5.0), row("ARM", X, comtrade::WORLD, 5.0)];
+        let t = table(&[all("2022-10-01", &sold), some("2022-11-01")]);
+        assert_eq!(usd(&t, "ARM", X, "DEU", "2022-06"), Maybe::Known(0.0), "it sells to others");
+        let why = usd(&t, "ARM", M, "DEU", "2022-06");
+        assert_eq!(
+            why.why().unwrap(),
+            "ARM shows no trade in 870324 with anybody in 2022-06: none, or it is kept secret"
+        );
+        // Whoever was asked about some partners only may trade with others.
+        assert_eq!(usd(&table(&[some("2022-10-01")]), "ARM", X, "DEU", "2022-06"), Maybe::Known(0.0));
+        let twice = table(&[all("2022-10-01", &[]), some("2022-11-01")]);
+        assert!(
+            usd(&twice, "ARM", X, "DEU", "2022-06").known().is_none(),
+            "the first answer knows more than the second"
+        );
+        let later = table(&[all("2022-10-01", &[]), all("2022-11-01", &sold)]);
+        assert_eq!(usd(&later, "ARM", X, "DEU", "2022-06"), Maybe::Known(0.0), "it is shown now");
     }
 
     #[test]

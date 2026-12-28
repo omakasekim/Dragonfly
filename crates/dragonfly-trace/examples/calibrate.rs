@@ -10,7 +10,7 @@
 //! cargo run --release -p dragonfly-trace --example calibrate -- FOLDER
 //! ```
 //!
-//! FOLDER keeps the answers of Eurostat: about 640 questions and an hour and a half the first time, none after that. Five
+//! FOLDER keeps the answers of Eurostat: about 1,100 questions and two hours the first time, none after that. Five
 //! tables are written there. The program is built with four of them, src/chance.csv and those beside it; the fifth one is in
 //! docs/calibration.md.
 
@@ -55,6 +55,8 @@ struct Tally {
     new: [f64; 4],
     /// Ratios of absorption, summed over the dates: of all that is flagged, of what passed, of what passed both.
     ratios: [f64; 3],
+    /// Dates at which the direct trade may not have been lost: a part of the good may only have become a secret.
+    secret: f64,
 }
 
 impl Tally {
@@ -63,6 +65,7 @@ impl Tally {
         self.traded.iter_mut().zip(o.traded).for_each(|(a, b)| *a += b);
         self.new.iter_mut().zip(o.new).for_each(|(a, b)| *a += b);
         self.ratios.iter_mut().zip(o.ratios).for_each(|(a, b)| *a += b);
+        self.secret += o.secret;
     }
 
     /// One date for one destination. Nothing if the direct trade is not there, or did not fall.
@@ -78,6 +81,7 @@ impl Tally {
         self.dates += 1.0;
         self.traded[0] += j.tested as f64;
         self.new[0] += j.without_trade as f64;
+        self.secret += f64::from(u8::from(j.secret.is_some()));
         let mut ratios = [0.0; 3];
         for f in &j.findings {
             let row = if f.legs.first.highest > 0.0 { &mut self.traded } else { &mut self.new };
@@ -444,7 +448,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     writeln!(
         out,
         "gap,months,dates,tested,flagged,passed,new_tested,new_flagged,new_passed,ratio_flagged,ratio_passed,\
-         both_dates,both_tested,both_passed,both_new_tested,both_new_passed,both_ratio"
+         both_dates,both_tested,both_passed,both_new_tested,both_new_passed,both_ratio,secret"
     )?;
     for (((gap, months), a), b) in rows().iter().zip(&found.first_leg).zip(&found.both_legs) {
         let mean = |sum: f64, dates: f64| format!("{:.5}", sum / dates.max(1.0));
@@ -466,6 +470,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             b.new[0].to_string(),
             b.new[3].to_string(),
             mean(b.ratios[2], b.dates),
+            a.secret.to_string(),
         ];
         writeln!(out, "{}", row.join(","))?;
     }

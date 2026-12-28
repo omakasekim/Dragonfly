@@ -82,13 +82,15 @@ fn field(d: &mut Dice) -> Field {
         destination: "USA".parse().unwrap(),
         seen_by: Side::Exporter,
         direct_mirrored: flow("NRU", "USA", Side::Importer, 1e7, 5e6, 1.0),
+        rest: Some(flow("NRU", "USA", Side::Exporter, 1e6, 1.5e6, 1.0)),
         direct,
         ways,
     }
 }
 
 fn each(f: &mut Field, change: &mut dyn FnMut(&mut TradeMonth)) {
-    let all = [&mut f.direct, &mut f.direct_mirrored].into_iter().chain(f.ways.iter_mut().flat_map(|w| {
+    let direct = [&mut f.direct, &mut f.direct_mirrored].into_iter().chain(&mut f.rest);
+    let all = direct.chain(f.ways.iter_mut().flat_map(|w| {
         let [a, b] = &mut w.second;
         [&mut w.first, a, b, &mut w.first_mirrored]
     }));
@@ -102,15 +104,17 @@ fn close(a: f64, b: f64) -> bool {
 #[test]
 fn the_unit_of_money_changes_nothing() {
     let (baseline, judged) = period();
-    let (mut d, mut found) = (Dice(1), 0);
+    let (mut d, mut found, mut secrets) = (Dice(1), 0, 0);
     for _ in 0..500 {
         let f = field(&mut d);
         let one = f.judge(baseline, judged).unwrap();
+        secrets += usize::from(one.secret.is_some());
         for by in [2.0, 1000.0, 0.125] {
             let mut g = f.clone();
             each(&mut g, &mut |m| m.usd = m.usd.clone().map(|v| v * by));
             let other = g.judge(baseline, judged).unwrap();
             assert_eq!(one.findings.len(), other.findings.len());
+            assert_eq!(one.secret.is_some(), other.secret.is_some());
             for (a, b) in one.findings.iter().zip(&other.findings) {
                 assert_eq!((a.country, a.checks), (b.country, b.checks));
                 match (a.legs.first.z(), b.legs.first.z()) {
@@ -129,6 +133,39 @@ fn the_unit_of_money_changes_nothing() {
         }
     }
     assert!(found > 500, "{found}");
+    assert!((50..450).contains(&secrets), "{secrets}");
+}
+
+#[test]
+fn goods_that_only_get_another_name_are_noticed() {
+    let (baseline, judged) = period();
+    let mut d = Dice(7);
+    let mut fell = 0;
+    for _ in 0..1000 {
+        // The same is sold as before, but from the measure on two thirds of it under the rest of the chapter.
+        let sold: Vec<f64> = (0..18).map(|_| d.lumpy(1e7, 1.0)).collect();
+        let left: Vec<f64> = (0..18).map(|_| d.lumpy(1e6, 1.0)).collect();
+        let hidden = |i: usize| if i < 12 { 0.0 } else { sold[i] * 2.0 / 3.0 };
+        let make = |v: &dyn Fn(usize) -> f64| {
+            series("NRU", Side::Exporter, "USA", (0..18).map(|i| Maybe::Known(v(i))).collect())
+        };
+        let shown = make(&|i| sold[i] - hidden(i));
+        let f = Field { direct: shown.clone(), rest: Some(make(&|i| left[i] + hidden(i))), ..field(&mut d) };
+        let j = f.judge(baseline, judged).unwrap();
+        if -j.direct.rise() > j.direct.usual() {
+            fell += 1;
+            assert!(j.secret.is_some(), "{:?}", j.direct);
+        }
+        // Where the rest stays as it was, or falls as well, or nobody tells of it, the good was not given another name.
+        let as_before = |i: usize| left[i % 12];
+        for rest in [Some(make(&|_| 1e6)), Some(make(&|i| if i < 12 { as_before(i) } else { 0.0 })), None] {
+            assert!(Field { rest, ..f.clone() }.judge(baseline, judged).unwrap().secret.is_none());
+        }
+        // Nor if the direct trade has not fallen.
+        let more = Field { direct: make(&|i| sold[i] + if i < 12 { 0.0 } else { 1e8 }), ..f };
+        assert!(more.judge(baseline, judged).unwrap().secret.is_none());
+    }
+    assert!(fell > 900, "{fell}");
 }
 
 #[test]

@@ -35,14 +35,14 @@ impl<'a> Sources<'a> {
         Ok(Sources { fetch, comtrade: Comtrade::new(store, fetch)? })
     }
 
-    /// The last month that a country has published on its trade with `partner`. `None`: nothing at all.
-    pub fn latest(&self, reporter: Country, side: Side, partner: Country, good: Hs6) -> Result<Option<Month>, Stop> {
+    /// The months of which a country has published its trade with `partner`.
+    pub fn months(&self, reporter: Country, side: Side, partner: Country, good: Hs6) -> Result<BTreeSet<Month>, Stop> {
         if is_member(reporter) {
             let c = Comext::fetch(self.fetch, &comext::Question::of(reporter, side, good))?;
-            return Ok(c.latest(reporter, partner));
+            return Ok(c.months(reporter, partner));
         }
         let releases = self.comtrade.releases()?;
-        Ok(number(reporter).and_then(|r| releases.latest(r)))
+        Ok(number(reporter).map(|r| releases.months(r)).unwrap_or_default())
     }
 
     /// The questions to UN Comtrade. Nobody is asked for a month that he has not published.
@@ -110,7 +110,8 @@ pub fn table_from(good: Hs6, revision: HsRevision, documents: &[Document]) -> Re
                 let totals = by_url
                     .get(comext::totals_request(q.side).url.as_str())
                     .ok_or(Failure::from("the totals of Comext are not among the documents"))?;
-                table.add_comext(Comext::of(d, totals)?, &rates);
+                let rest = q.rest_request().and_then(|r| by_url.get(r.url.as_str()).copied());
+                table.add_comext(Comext::of(d, totals, rest)?, &rates);
             }
         }
     }

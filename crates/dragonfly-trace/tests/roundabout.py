@@ -71,6 +71,7 @@ class Trade:
         self.iso2 = {r["iso2"]: r["iso3"] for r in rows} | {"XS": "SRB", "XM": "MNE", "XP": "PSE", "TP": "TLS"}
         self.number = {int(n): r["iso3"] for r in rows for n in (r["m49"], r["comtrade"]) if n not in ("", "0")}
         self.eurostat, self.un, self.asked, self.yearly, self.margins = {}, {}, defaultdict(list), {}, {}
+        self.asked_for_all, self.shown, self.left = set(), set(), defaultdict(float)
         self.delivered, self.published, self.rate = set(), set(), {}
         answers = [(kind, sha, url, self.bytes(url)) for sha, kind, _, url in listed]
         for kind, sha, url, data in answers:
@@ -121,7 +122,11 @@ class Trade:
     def comext(self, url, data):
         if "DS-045409" not in url:
             return
-        good = dict(parse_qsl(urlsplit(url).query))["product"]
+        query = parse_qsl(urlsplit(url).query)
+        goods = [value for name, value in query if name == "product"]
+        good, asked = goods[0], dict(query)
+        if "reporter" in asked and "partner" not in asked:
+            self.asked_for_all.add((good, self.iso2[asked["reporter"]]))
         d, amounts = json.loads(data), defaultdict(dict)
         codes = []
         for dimension in d["id"]:
@@ -135,8 +140,14 @@ class Trade:
             reporter, partner = self.iso2.get(here["reporter"]), here["partner"]
             if good == "TOTAL":
                 self.delivered.add((reporter, partner[:3], here["time"]))
-            elif reporter and partner in self.iso2:
-                amounts[good, here["time"], "X", reporter, self.iso2[partner]][here["indicators"]] = value
+            elif len(goods) == 2:
+                # What is left of a heading and of its chapter: goods that the member does not name.
+                if len(partner) == 2:
+                    self.left[good[:4], reporter, self.iso2.get(partner), here["time"]] += value
+            else:
+                self.shown.add((good, reporter, here["time"]))
+                if reporter and partner in self.iso2:
+                    amounts[good, here["time"], "X", reporter, self.iso2[partner]][here["indicators"]] = value
         for key, of in amounts.items():
             if key[1] in self.rate:
                 weight = of.get("QUANTITY_IN_100KG")
@@ -147,6 +158,9 @@ class Trade:
         cells = self.eurostat if reporter in EU and publisher == "Eurostat" else self.un
         if cells is self.eurostat:
             there = (reporter, "INT" if partner in EU else "EXT", month) in self.delivered
+            if (good, reporter) in self.asked_for_all and (good, reporter, month) not in self.shown:
+                # Shown with nobody: it may be a secret, if anything went to this partner of which nobody says what it was.
+                there = there and sum(self.left[good[:4], reporter, p, month] for p in (partner, None)) < 1000
         else:
             codes = lambda iso3: {n for n, c in self.number.items() if c == iso3}
             there = (reporter, month) in self.published and any(

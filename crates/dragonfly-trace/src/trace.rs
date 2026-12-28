@@ -558,8 +558,10 @@ pub fn plan(
         }
         for (country, side) in [(item.origin, Side::Exporter), (item.destination, Side::Importer)] {
             if is_member(country) {
-                members.insert(comext::Question::of(country, side, item.hs_code).request().url);
-                members.insert(comext::totals_request(side).url);
+                let q = comext::Question::of(country, side, item.hs_code);
+                members.extend(
+                    [q.request(), comext::totals_request(side)].into_iter().chain(q.rest_request()).map(|r| r.url),
+                );
                 members.insert(rates::URL.into());
             }
         }

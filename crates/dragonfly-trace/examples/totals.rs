@@ -65,7 +65,8 @@ fn eurostat(store: &Store) -> Result<Found, Failure> {
         let Some(q) = comext::Question::read(&d.provenance.url) else { continue };
         let Some(reporter) = q.reporter.filter(|_| q.partners.is_empty()) else { continue };
         let totals = store.latest(&totals_request(q.side).url)?.ok_or("the totals of the members are not stored")?;
-        let read = Comext::of(&d, &totals.document).map_err(Failure::from)?;
+        let rest = q.rest_request().map(|r| store.latest(&r.url)).transpose()?.flatten();
+        let read = Comext::of(&d, &totals.document, rest.as_ref().map(|r| &r.document)).map_err(Failure::from)?;
         let world = world(&d)?;
         let (Some(first), Some(last)) = (world.keys().next(), world.keys().next_back()) else { continue };
         let all: Vec<Country> = read

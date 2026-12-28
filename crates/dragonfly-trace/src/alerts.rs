@@ -200,7 +200,7 @@ pub fn surge(context: Context, basis: Basis) -> Result<EvasionAlert, String> {
         .collect();
     if f.second == Some(Side::Importer) {
         notes.push(format!(
-            "{country} has not published these months, so its sales to {destination} are what {destination} says it bought. \
+            "What {country} sold to {destination} is not known from its own report, so it is what {destination} says it bought. \
              Importers go by the country of origin: what {country} only passed on may stand under {origin} there."
         ));
     }

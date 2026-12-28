@@ -197,6 +197,7 @@ mod tests {
                 assert!(v(more) >= v(less) && v(more) > 0.0, "{at:?}: {less} of {more}");
             }
             assert!(v("dates") > 1000.0 && v("both_dates") > 1000.0, "{at:?}: too few to say anything");
+            assert!(v("secret") > 0.0 && v("secret") < v("dates"), "{at:?}");
             assert!(v("ratio_flagged") >= v("ratio_passed") && v("ratio_flagged") <= 1.0, "{at:?}");
             assert!(v("both_ratio") >= 0.0 && v("both_ratio") <= v("ratio_flagged"), "{at:?}");
         }
@@ -295,6 +296,14 @@ mod tests {
             let line = format!("| {} |", cells.join(" | "));
             assert!(PAGE.lines().any(|l| l == line), "the page has no line {line}");
         };
+        let text = PAGE.split_whitespace().collect::<Vec<_>>().join(" ");
+        let says = |sentence: String| assert!(text.contains(&sentence), "the page does not say: {sentence}");
+        let secret =
+            rows(SURGES).filter(|v| v("gap") == 0.0).map(|v| share(v("secret"), v("dates"))).collect::<Vec<_>>();
+        says(format!(
+            "in {:.1} of 100 searches with one judged month, in {:.1} with three, in {:.1} with six and in {:.1} with twelve.",
+            secret[0], secret[2], secret[5], secret[11]
+        ));
         for v in rows(SURGES) {
             let (gap, months) = (v("gap"), v("months"));
             if gap == 0.0 && [1.0, 3.0, 6.0, 12.0].contains(&months) {

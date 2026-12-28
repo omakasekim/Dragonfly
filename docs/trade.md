@@ -50,15 +50,31 @@ This is the easiest way to be wrong with trade data, so it comes first.
   second partner, and has rows for the world and for groups such as the EU. Only the totals are read. If the partners of a country
   do not add up to its own total, the month is unknown. This can only be seen where a country was asked about all its partners, and
   not where all importers were asked about one origin.
-- **Goods without a partner.** Secret trade and "areas, not elsewhere specified" stand under no country. If they are more than 1 %
-  of what the reporter shows, the result says how much.
+- **Goods without a partner.** Trade whose partner is a secret and "areas, not elsewhere specified" stand under no country. If they
+  are more than 1 % of what the reporter shows, the result says how much.
+- **Goods that are kept secret.** A member of the EU hides a good if its numbers would tell about a single firm. "Cells protected by
+  confidentiality are not flagged in the database" ([Eurostat's
+  manual](https://ec.europa.eu/eurostat/documents/3859598/23178546/KS-01-26-012-EN-N.pdf/a502437f-c3d2-b1c8-df8b-95ed12e992a0?version=1.0),
+  page 43). The row is simply missing. The value stands, with its partner, under a code for the rest of the heading or of the
+  chapter, such as `2930XX` or `29XXXX`, among other goods that were not broken down. So with every question about a member goes a
+  second one about these two codes. If the member shows the good with nobody in a month, and at least 1,000 euros with this partner
+  in that rest, the month is unknown. An example is methionine (293040) from Germany. Until December 2021 there is no row at all,
+  although the other members say that they bought it there for 1.4 billion euros in twelve years. From January 2022 on Germany shows
+  it, 42 million euros in the first year. Counted as nothing, the years before would make everybody look like a new customer of
+  2022.
+- **Goods that become a secret in part.** Then the direct trade falls and the rest of the chapter rises, and nobody knows how much
+  was lost. If the rest rose by more than its usual ups and downs, and by more than a tenth of the loss, the share that was routed
+  around is unknown, and a note says from what to what the rest went.
+- **UN Comtrade has no code for such a rest.** A country that was asked about all its partners and shows the good with nobody is
+  unknown there.
+- **Where only some partners were asked,** nobody can tell whether a country shows the good with others, and a missing row counts as
+  zero. If there is an answer about all of its partners too, that one counts.
 - **Weights** that UN Comtrade has estimated from the value are not used. They would only confirm the value.
 - **Dollars and euros.** Eurostat's euros become dollars by the monthly mean of the ECB. UN Comtrade does the same: for cars from
   Germany to Russia both agreed to six digits in 20 of 28 months. In the other eight Germany has corrected its data since.
 - **Two publishers of the same report.** What a member of the EU reports is taken from Eurostat. UN Comtrade gets the national
-  figures, and "the most frequent discrepancy is the different treatment applied to quasi-transit in national data" ([Eurostat's
-  manual](https://ec.europa.eu/eurostat/documents/3859598/23178546/KS-01-26-012-EN-N.pdf/a502437f-c3d2-b1c8-df8b-95ed12e992a0?version=1.0),
-  page 54): goods that only pass through a member on their way to another one. Imports can be far apart for such reasons. UN
+  figures, and "the most frequent discrepancy is the different treatment applied to quasi-transit in national data" (page 54 of the
+  same manual): goods that only pass through a member on their way to another one. Imports can be far apart for such reasons. UN
   Comtrade has 1.5 million dollars of the same cars (870324) as German imports from Türkiye in 2024, Eurostat 6.6 million. Türkiye
   says that it sold 5.6 million to Germany. The corridor tool says so where a whole year differs by more than a tenth.
 
@@ -103,10 +119,11 @@ It is given a good, an origin, a destination and the day of the measure.
 - **Baseline:** the twelve months before the month of the measure.
 - **Judged:** the last six published months, at most a year after the measure, or the months that you name. The month of the measure
   itself counts for neither side, unless the measure began on its first day.
-- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, the importers are. They are
-  asked too if the origin fell silent soon after the measure, so that they have at least three of the months and at least twice as
-  many as the origin. Then only half of the way is known for countries that have not published them either, see above. And chance
-  finds more in what the importers report, which the expected numbers take into account.
+- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, or fewer than nine of the
+  twelve before, the importers are. They are asked too if the origin fell silent soon after the measure, so that they have at least
+  three of the months and at least twice as many as the origin. Then only half of the way is known for countries that have not
+  published them either, see above. And chance finds more in what the importers report, which the expected numbers take into
+  account.
 
 The rule of the specification flags a third country if the direct trade fell and the mean of its judged months lies more than
 **three standard deviations** above the mean of its baseline. A country that got nothing in the baseline has no deviation. It is
@@ -157,10 +174,10 @@ middle if it is among them. If fewer do, it goes from 0 to 21 % with 6 % in the 
 that the [IMF uses](https://www.imf.org/en/publications/wp/issues/2018/01/24/new-estimates-for-direction-of-trade-statistics-45582).
 The rest was measured for this program: of 80 goods drawn by lot, nine tenths of the importers stayed under 21 % in the middle good.
 
-There is an alert only if the whole range lies on one side of zero for **three months in a row**, and over all judged months by at
-least 1,000 dollars a month. Less than that the statistics themselves may leave out: members of the EU need not count goods up to
-1,000 euros that were declared orally (Annex V of [Regulation (EU) 2020/1197](https://eur-lex.europa.eu/eli/reg_impl/2020/1197)).
-Then five checks follow:
+There is an alert only if the whole range lies on one side of zero for **three months in a row**, where a month that is not known
+ends the row, and over all judged months by at least 1,000 dollars a month. Less than that the statistics themselves may leave out:
+members of the EU need not count goods up to 1,000 euros that were declared orally (Annex V of [Regulation (EU)
+2020/1197](https://eur-lex.europa.eu/eli/reg_impl/2020/1197)). Then five checks follow:
 
 | Check | Passed if |
 | --- | --- |
@@ -179,8 +196,8 @@ keep some of it secret, or value them differently; the goods were still on their
 `rerouting_absorption_ratio = rise into the third country / fall of the direct trade`
 
 It lies between 0 and 1. It is unknown if the direct trade did not fall clearly, and if more than a tenth of the loss can have come
-back through countries of which only half of the way is known. A country cannot have passed on more than it sent on. So where the
-second leg is known, the smaller of the two rises counts.
+back through countries of which only half of the way is known, or can have become a secret. A country cannot have passed on more
+than it sent on. So where the second leg is known, the smaller of the two rises counts.
 
 It has a range. The low end takes only what both legs show beyond their usual ups and downs, set against the largest fall that the
 numbers allow. The high end takes all of the first leg against the smallest fall: a country may not report everything that it sends
@@ -195,6 +212,7 @@ than a tenth of that loss, it is not known for the shock.
 - Goods that cross a border under another code, or inside other goods.
 - Goods that the third country has worked on. They have another origin afterwards, and mostly another code.
 - Trade that nobody reports: smuggling, or what went from one silent country to another.
+- A part of a good that always was a secret. Only what is shown is judged.
 - A detour that begins at another seller. A search looks at one origin, but inside the EU the goods can go to another member first.
 - What passes through a country that always trades much of the good, up to the rise that the result names under `unseen`.
 - Yesterday. Most countries publish a month two to four months after its end, and some much later.
@@ -208,12 +226,12 @@ An example with real data and with published numbers beside it is in [roundabout
 Against things that the program did not make itself. Each of these can be run again:
 
 - **The publishers' own totals.** Eurostat and UN Comtrade print the trade with the whole world beside that with each partner. In
-  43,797 cases the partners were added up as the program had read them, and none differed
+  88,173 cases the partners were added up as the program had read them, and none differed
   ([totals.rs](../crates/dragonfly-trace/examples/totals.rs)).
 - **Two publishers of the same trade.** What Germany sold to Russia is the same at Eurostat and at UN Comtrade, as said above.
 - **The rules a second time.** [second.py](../crates/dragonfly-trace/tests/second.py) was written from this page, in Python and with
   exact fractions. It makes up 360 cases, and the tests of the program compare every number and every check.
-- **The false alarms a second time.** [calibration.md](calibration.md): 468 numbers, computed again from the stored answers.
+- **The false alarms a second time.** [calibration.md](calibration.md): 476 numbers, computed again from the stored answers.
 - **The example a second time.** Every number of [roundabout.md](roundabout.md) comes out of
   [roundabout.py](../crates/dragonfly-trace/tests/roundabout.py) too, which reads the same answers.
 - **What must hold for any trade.** A month that nobody knows is left out, never counted as nothing, and named in the alert; twice

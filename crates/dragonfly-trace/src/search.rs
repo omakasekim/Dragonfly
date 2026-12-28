@@ -16,7 +16,7 @@ use crate::field::{Field, Judgement, Sellers, Way};
 use crate::freight::Freight;
 use crate::gather::{Sources, Wanted};
 use crate::say::{count, deviations, expected, list, percent, usd};
-use crate::surge::{Change, LASTING_FROM, THRESHOLD};
+use crate::surge::{Change, LASTING_FROM, THRESHOLD, is_enough};
 use crate::table::Table;
 
 /// How many months are judged if nobody says something else. More of them give fewer false alarms, and hide what ends soon.
@@ -190,7 +190,7 @@ pub struct Search {
     pub unseen: Vec<Unseen>,
     pub by_chance: Maybe<ByChance>,
     /// How much of the direct drop came back through all alerts that are at least moderate. Unknown if nothing fell, and if more
-    /// than a tenth of it can have come back through countries that are only half seen.
+    /// than a tenth of it can have come back through countries that are only half seen, or be no loss but a new secret.
     pub rerouting_absorption_ratio: Maybe<f64>,
     /// From what both legs of the way show for certain to all that is above the threshold, with the sales of countries of which
     /// only the second half is known. Unknown whenever the ratio is.
@@ -220,37 +220,41 @@ fn span(case: &Case, sources: &Sources) -> Result<Span, Stop> {
         return Err(unknown(format!("{p} begins before {first}, the first whole month with the measure")));
     }
     let reach = first.plus(REACH - 1).ok_or_else(far)?;
-    let wished = case.period.map_or(JUDGED, |p| p.len() as i32);
+    let wished = case.period.map_or(JUDGED as usize, |p| p.len());
     let (mut said, mut few) = (Vec::new(), None);
     for (seen_by, reporter, partner) in
         [(Side::Exporter, case.origin, case.destination), (Side::Importer, case.destination, case.origin)]
     {
-        let last = sources.latest(reporter, seen_by, partner, case.good)?;
-        let (judged, known) = match (last, case.period) {
-            // Half of the asked months are enough to say something, and what is missing is said.
-            (Some(last), Some(p)) => (Some(p), last.min(p.last()).since(p.first()) + 1),
-            (Some(last), None) if last >= first => {
-                let last = last.min(reach);
-                let from = last.plus(1 - JUDGED).unwrap_or(first).max(first);
-                (Period::new(from, last), last.since(from) + 1)
+        let months = sources.months(reporter, seen_by, partner, case.good)?;
+        let known = |p: Period| months.iter().filter(|m| p.contains(**m)).count();
+        let last_six = || {
+            let last = *months.range(first..=reach).next_back()?;
+            Period::new(last.plus(1 - JUDGED).unwrap_or(first).max(first), last)
+        };
+        let before = known(baseline);
+        said.push(match (case.period.or_else(last_six), months.last()) {
+            (_, None) => format!("{reporter} publishes nothing about it by months"),
+            (_, Some(last)) if *last < first => format!("{reporter} has published nothing about it after {last}"),
+            (None, Some(_)) => format!("{reporter} publishes nothing about it until {reach}"),
+            (Some(_), _) if !is_enough(before, baseline.len()) => {
+                format!("{reporter} tells it for only {before} of the {} months before", baseline.len())
             }
-            _ => (None, 0),
-        };
-        let Some(judged) = judged.filter(|p| known > 0 && known * 2 >= p.len() as i32) else {
-            said.push(match last {
-                None => format!("{reporter} publishes no monthly trade"),
-                Some(last) => format!("{reporter} has published nothing after {last}"),
-            });
-            continue;
-        };
-        let span = Span { baseline, first, judged, seen_by };
-        match few {
-            // The buyer may know at least twice as much.
-            None if seen_by == Side::Exporter && known * 2 <= wished => few = Some((span, known)),
-            None => return Ok(span),
-            Some((_, less)) if known >= LASTING_FROM as i32 && known >= less * 2 => return Ok(span),
-            Some(_) => {}
-        }
+            // Half of the months are enough to say something, and what is missing is said.
+            (Some(judged), _) if known(judged) * 2 < judged.len() => {
+                format!("{reporter} tells it for only {} of the {} months", known(judged), judged.len())
+            }
+            (Some(judged), _) => {
+                let (span, known) = (Span { baseline, first, judged, seen_by }, known(judged));
+                match few {
+                    // The buyer may know at least twice as much.
+                    None if seen_by == Side::Exporter && known * 2 <= wished => few = Some((span, known)),
+                    None => return Ok(span),
+                    Some((_, less)) if known >= LASTING_FROM && known >= less * 2 => return Ok(span),
+                    Some(_) => {}
+                }
+                continue;
+            }
+        });
     }
     if let Some((span, _)) = few {
         return Ok(span);
@@ -336,6 +340,11 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
     let fell = drop > direct.usual();
     let absorbed = if !fell {
         Err(format!("the direct trade of {} did not fall by more than it goes up and down all the time", case.good))
+    } else if found.secret.is_some() {
+        Err(format!(
+            "{} may have become a secret in part, and nobody knows how much of the direct trade was lost",
+            case.good
+        ))
     } else if found.tested + found.without_trade == 0 && silent.half_seen.is_empty() {
         Err("the trade of no third country is known".into())
     } else {
@@ -557,17 +566,23 @@ impl Judge<'_> {
         let (o, t) = (self.case.origin, self.case.destination);
         let (judged, side) = (self.span.judged, self.span.seen_by);
         let (reporter, partner) = if side == Side::Exporter { (o, t) } else { (t, o) };
-        let known =
-            |s: &TradeSeries| judged.months().filter(|m| s.at(*m).is_some_and(|m| m.usd.known().is_some())).count();
+        let known = |s: &TradeSeries, p: Period| {
+            p.months().filter(|m| s.at(*m).is_some_and(|m| m.usd.known().is_some())).count()
+        };
         let mut out = Vec::new();
         if side == Side::Importer {
-            let told = match known(&self.field.direct_mirrored) {
-                0 => "has not published these months".to_string(),
-                n => format!("has published only {n} of these {} months", judged.len()),
+            let of = |p: Period| known(&self.field.direct_mirrored, p);
+            let told = match of(judged) {
+                0 => "does not say what it sold in these months".to_string(),
+                n if n < judged.len() => format!("says only for {n} of these {} months what it sold", judged.len()),
+                _ => {
+                    let baseline = self.span.baseline;
+                    format!("says only for {} of the {} months before what it sold", of(baseline), baseline.len())
+                }
             };
             out.push(format!(
-                "{o} {told}, so all of this is what the importers say. Of countries that have not published them either only the \
-                 second half of the way can be seen."
+                "{o} {told}, so all of this is what the importers say. Of countries that do not say what they bought either only \
+                 the second half of the way can be seen."
             ));
         }
         let too_few = if judged.len() < LASTING_FROM { ", too few to say whether anything lasts" } else { "" };
@@ -575,7 +590,7 @@ impl Judge<'_> {
         if judged.len() < JUDGED as usize && self.table.latest(reporter, side, partner) == Some(judged.last()) {
             let last = judged.last();
             out.push(format!(
-                "{reporter} has published nothing after {last}, so only {months} can be judged{too_few}."
+                "{reporter} has published nothing about the direct trade after {last}, so only {months} can be judged{too_few}."
             ));
         } else if !too_few.is_empty() {
             out.push(format!("Judged {} only {months}{too_few}.", if judged.len() == 1 { "is" } else { "are" }));
@@ -603,12 +618,23 @@ impl Judge<'_> {
                 expected(*n)
             ));
         }
-        let missing = judged.len() - known(&self.field.direct);
+        let missing = judged.len() - known(&self.field.direct, judged);
         if missing > 0 {
             out.push(format!(
                 "Of the direct trade {} of {} are not known.",
                 missing,
                 count(judged.len(), "judged month", "judged months")
+            ));
+        }
+        if let Some(rest) = self.found.secret {
+            let good = self.case.good;
+            let what = if side == Side::Exporter { "sold to" } else { "bought from" };
+            out.push(format!(
+                "What {reporter} {what} {partner} in chapter {} without saying which goods went from {} to {} a month. If a part \
+                 of {good} has become a secret, it is in there, and the direct trade has lost less than it seems.",
+                &good.as_str()[..2],
+                usd(rest.before),
+                usd(rest.after),
             ));
         }
         if let Some(share) = self.table.unnamed_share(reporter, side, self.span.all()).filter(|s| *s >= 0.01) {

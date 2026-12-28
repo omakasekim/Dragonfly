@@ -35,7 +35,7 @@ WATCHED = [1, 3, 6, 12]
 MONTHS = [f"{y}-{m:02}" for y in range(2010, 2022) for m in range(1, 13)]
 AT = {m: i for i, m in enumerate(MONTHS)}
 SURGES = ("dates tested flagged passed new_tested new_flagged new_passed ratio_flagged ratio_passed "
-          "both_dates both_tested both_passed both_new_tested both_new_passed both_ratio").split()
+          "both_dates both_tested both_passed both_new_tested both_new_passed both_ratio secret").split()
 HALVES = "dates tested flagged passed new_tested new_flagged new_passed hidden".split()
 SIDES = [*HALVES[:-1], "ratio_flagged", "ratio_passed"]
 
@@ -101,11 +101,26 @@ class Reports:
                 if r in iso3 and t in AT:
                     of.setdefault((iso3[r], p.startswith("INT")), np.zeros(len(MONTHS), dtype=bool))[AT[t]] = True
 
+    def left(self, good, flow, reporter):
+        """What a member did not break down in the heading and the chapter of a good: a function that gives the euros with a
+        partner by month, together with those of which it does not say with whom."""
+        url = (f"{DATA}{BEGIN}&reporter={reporter}&product={good[:4]}XX&product={good[:2]}XXXX&flow={flow}"
+               "&indicators=VALUE_IN_EUROS")
+        euros = {}
+        for _, p, _, t, v in cube(self.store[url]):
+            if len(p) == 2 and t in AT:
+                euros.setdefault(self.iso3.get(p), np.zeros(len(MONTHS)))[AT[t]] += v
+        nothing = np.zeros(len(MONTHS))
+        return lambda partner: euros.get(partner, nothing) + euros.get(None, nothing)
+
     def read(self, good, flow, reporter="", partners=()):
+        """The series by reporter and partner, and a function that gives the one of a partner without any trade."""
         url = (f"{DATA}{BEGIN}{f'&reporter={reporter}' if reporter else ''}&product={good}&flow={flow}{UNITS}"
                + "".join(f"&partner={p}" for p in partners))
-        amounts = {}
+        amounts, shown = {}, np.zeros(len(MONTHS), dtype=bool)
         for r, p, unit, t, v in cube(self.store[url]):
+            if t in AT:
+                shown[AT[t]] = True
             if r in self.iso3 and p in self.iso3 and t in AT:
                 amounts.setdefault((r, p, t), {})[unit] = v
         out = {}
@@ -114,10 +129,21 @@ class Reports:
                 both = out.setdefault((self.iso3[r], self.iso3[p]), np.zeros((2, len(MONTHS))))
                 both[0, AT[t]] += of["VALUE_IN_EUROS"] * self.rates[t]
                 both[1, AT[t]] += of.get("QUANTITY_IN_100KG", np.nan) * 100
-        never = np.zeros(len(MONTHS), dtype=bool)
+        never, other = np.zeros(len(MONTHS), dtype=bool), other_months(good)
+        left = self.left(good, flow, reporter) if reporter else None
+
+        def unknown(r, p):
+            """Not delivered, about other goods, or kept secret: the member shows the good with nobody, and does not say what
+            else it traded with this partner."""
+            secret = ~shown & (left(p) >= 1000) if left else never
+            return ~self.delivered[flow].get((r, p in EU), never) | other | secret
+
+        def quiet(r, p):
+            return np.where(unknown(r, p), np.nan, np.zeros((2, len(MONTHS))))
+
         for (r, p), both in out.items():
-            both[:, ~self.delivered[flow].get((r, p in EU), never) | other_months(good)] = np.nan
-        return out
+            both[:, unknown(r, p)] = np.nan
+        return out, quiet
 
 
 def spans(row):
@@ -201,6 +227,12 @@ def half(direct, sales, b, j):
     return traded, new, flagged, passed, most.clip(0, 1).sum() > 0.1
 
 
+def new_secret(direct, left, b, j):
+    """Whether a part of the good may only have become a secret, so that nobody knows how much was lost."""
+    d, rest = Change(direct[0][None], b, j), Change(left[None], b, j)
+    return rest.ok[0] and rest.rise[0] > rest.usual[0] and rest.rise[0] > -0.1 * d.rise[0]
+
+
 def sold(direct, b):
     return (np.nan_to_num(direct[0][b]) > 0).sum() >= 6
 
@@ -235,8 +267,9 @@ def gap(sent, arrived, b, j):
         return None
     side = 1 if all_sent - all_arrived / middle >= 0 else -1
     run = longest = 0
-    for s, a, _, _ in now:
-        run = run + 1 if outside(s, a) == side else 0
+    for s, a in zip(sent[0, j], arrived[0, j]):
+        # A month that is not known ends the run.
+        run = run + 1 if s == s and a == a and outside(s, a) == side else 0
         longest = max(longest, run)
     large = min(abs(all_sent - all_arrived / low), abs(all_sent - all_arrived / high)) >= 1000 * len(now)
     flagged = outside(all_sent, all_arrived) != 0 and longest >= 3 and large
@@ -270,22 +303,21 @@ def one(job):
     with_rates = csv.DictReader(store[RATES].decode().splitlines())
     rates = {r["TIME_PERIOD"]: float(r["OBS_VALUE"]) for r in with_rates}
     reports = Reports(store, names(), rates)
-    onward = reports.read(good, 2, partners=TARGETS.values())
-    arrivals = reports.read(good, 1, partners=["DE"])
+    exports = {c: reports.read(good, 2, reporter=code) for c, code in ORIGINS.items()}
+    imports = {c: reports.read(good, 1, reporter=code) for c, code in ORIGINS.items()}
+    onward, never_sold = reports.read(good, 2, partners=TARGETS.values())
+    arrivals, _ = reports.read(good, 1, partners=["DE"])
+    # Three of the members were asked about all partners too. These answers count, because they also tell what may be a secret.
+    for c, (said, quiet) in exports.items():
+        onward |= {(c, to): said[c, to] if (c, to) in said else quiet(c, to) for to in TARGETS}
+    arrivals |= {(c, "DEU"): said[c, "DEU"] for c, (said, _) in imports.items() if (c, "DEU") in said}
+    dollars = np.array([rates.get(m, np.nan) for m in MONTHS])
     surges = {row: dict.fromkeys(SURGES, 0.0) for row in ROWS}
     found = {(k, s): np.zeros(4) for k in WATCHED for s in SHARES}
     gaps = {k: np.zeros(5) for k in range(1, 13)}
     halves = {row: np.zeros(len(HALVES)) for row in ROWS}
     sides = {(row, side): np.zeros(len(SIDES)) for row in ROWS for side in (0, 1)}
     lot = int(good)
-    nothing = np.zeros((2, len(MONTHS)))
-
-    def quiet(reporter, to_member, flow):
-        """No trade in the months that were delivered."""
-        out = nothing.copy()
-        missing = ~reports.delivered[flow].get((reporter, to_member), np.zeros(len(MONTHS), dtype=bool))
-        out[:, missing | other_months(good)] = np.nan
-        return out
 
     def count(row, prefix, result):
         if result is None:
@@ -309,8 +341,8 @@ def one(job):
     def counted(traded, new, flagged, passed):
         return [1] + [(which & of).sum() for of in (traded, new) for which in (of, flagged, passed)]
 
-    for buyer, code in ORIGINS.items():
-        bought = {p: v for (_, p), v in reports.read(good, 1, reporter=code).items() if p != buyer}
+    for buyer in ORIGINS:
+        bought = {p: v for (_, p), v in imports[buyer][0].items() if p != buyer}
         for origin in sorted(sorted(bought), key=lambda c: -np.nansum(bought[c][0]))[:6]:
             sales = np.array([bought[c] for c in sorted(bought) if c != origin]).reshape(-1, 2, len(MONTHS))
             for row in ROWS:
@@ -319,7 +351,9 @@ def one(job):
                     if result:
                         halves[row] += [*counted(*result[:4]), result[4]]
     for origin, code in ORIGINS.items():
-        sent = {p: v for (_, p), v in reports.read(good, 2, reporter=code).items()}
+        sent, not_sent = exports[origin]
+        sent = {p: v for (_, p), v in sent.items()}
+        left = reports.left(good, 2, code)
         countries = sorted(c for c in sent if c != origin)
         largest = sorted(countries, key=lambda c: -np.nansum(sent[c][0]))[:6]
         for to in largest:
@@ -327,14 +361,18 @@ def one(job):
             for row in ROWS:
                 for b, j in spans(row):
                     if len(others) and sold(sent[to], b):
-                        count(row, "", judge(sent[to], others, None, b, j))
+                        result = judge(sent[to], others, None, b, j)
+                        count(row, "", result)
+                        delivered = reports.delivered[2][origin, to in EU]
+                        rest = np.where(delivered, left(to) * dollars, np.nan)
+                        surges[row]["secret"] += result is not None and new_secret(sent[to], rest, b, j)
         for to in TARGETS:
             direct = sent.get(to)
             if direct is None:
-                direct = quiet(origin, False, 2)
+                direct = not_sent(origin, to)
             members = [c for c in countries if c in EU]
             first = np.array([sent[c] for c in members]).reshape(-1, 2, len(MONTHS))
-            second = np.array([onward[c, to][0] if (c, to) in onward else quiet(c, False, 2)[0] for c in members])
+            second = np.array([onward[c, to][0] if (c, to) in onward else never_sold(c, to)[0] for c in members])
             for row in ROWS:
                 for b, j in spans(row):
                     if len(members) and sold(direct, b):
@@ -353,7 +391,7 @@ def one(job):
             got = {importer: v for (importer, _), v in arrivals.items()}
             for to in got:
                 for side, said in enumerate((sent, got)):
-                    direct = said[to] if to in said else quiet(origin, True, 2)
+                    direct = said[to] if to in said else not_sent(origin, to)
                     ways = [said[c] for c in sorted(said) if c in EU and c not in (to, origin)]
                     ways = np.array(ways).reshape(-1, 2, len(MONTHS))
                     for row in ROWS:
@@ -362,12 +400,12 @@ def one(job):
                             if result:
                                 sides[row, side] += [*counted(*result[:4]), *result[5][:2]]
             for (importer, _), arrived in sorted(arrivals.items()):
-                left = sent.get(importer)
-                if left is None:
-                    left = quiet(origin, importer in EU, 2)
+                shipped = sent.get(importer)
+                if shipped is None:
+                    shipped = not_sent(origin, importer)
                 for k, sums in gaps.items():
                     for b, j in spans((0, k)):
-                        result = gap(left, arrived, b, j)
+                        result = gap(shipped, arrived, b, j)
                         if result:
                             sums += [1, *result]
     return surges, found, gaps, halves, sides

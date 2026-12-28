@@ -245,7 +245,11 @@ fn if_the_origin_is_silent_the_importers_are_heard() {
     let t = watch(&store, &world);
     let s = &t.searches[0];
     assert_eq!(s.seen_by, Side::Importer);
-    assert!(s.notes[0].starts_with("TKL has not published these months, so all of this is"), "{:?}", s.notes);
+    assert!(
+        s.notes[0].starts_with("TKL does not say what it sold in these months, so all of this is"),
+        "{:?}",
+        s.notes
+    );
     assert_eq!((surges(s), &s.rerouting_absorption_ratio), (vec![], &Maybe::Known(0.0)));
     let niue = s.unseen.iter().find(|u| u.country == c("NIU")).unwrap();
     assert!(niue.up_to_usd > 1e6 && niue.share_of_drop > 1.0 / 15.0, "and it says how much can pass there: {niue:?}");
@@ -292,26 +296,45 @@ fn a_seller_who_falls_silent_after_the_measure_leaves_the_word_to_the_buyers() {
     let (seller, buyers) = (Side::Exporter, Side::Importer);
     for (ends, period, seen_by, judged, says) in [
         // Two or three of six months, and the buyers have all of them.
-        (&[("TKL", "202508")][..], None, buyers, "2026-01..2026-06", "TKL has not published these months, so"),
-        (&[("TKL", "202509")], None, buyers, "2026-01..2026-06", "TKL has not published these months, so"),
-        (&[("TKL", "202509"), ("USA", "202512")], None, buyers, "2025-07..2025-12", "only 3 of these 6 months, so"),
+        (
+            &[("TKL", "202508")][..],
+            None,
+            buyers,
+            "2026-01..2026-06",
+            "TKL does not say what it sold in these months, so",
+        ),
+        (&[("TKL", "202509")], None, buyers, "2026-01..2026-06", "TKL does not say what it sold in these months, so"),
+        (
+            &[("TKL", "202509"), ("USA", "202512")],
+            None,
+            buyers,
+            "2025-07..2025-12",
+            "TKL says only for 3 of these 6 months what it sold, so",
+        ),
         // Four of six, or two while the buyers have three: the seller knows where all of it went.
         (
             &[("TKL", "202510")],
             None,
             seller,
             "2025-07..2025-10",
-            "nothing after 2025-10, so only 4 months can be judged.",
+            "nothing about the direct trade after 2025-10, so only 4 months can be judged.",
         ),
         (
             &[("TKL", "202508"), ("USA", "202509")],
             None,
             seller,
             "2025-07..2025-08",
-            "TKL has published nothing after 2025-08, so only 2 months can be judged, too few to say whether anything lasts.",
+            "TKL has published nothing about the direct trade after 2025-08, so only 2 months can be judged, too few to say \
+             whether anything lasts.",
         ),
         // The same if somebody names the months. Only one or two are too few for every answer, whoever chose them.
-        (&[("TKL", "202509")], Some("2025-07..2025-12"), buyers, "2025-07..2025-12", "only 3 of these 6 months, so"),
+        (
+            &[("TKL", "202509")],
+            Some("2025-07..2025-12"),
+            buyers,
+            "2025-07..2025-12",
+            "TKL says only for 3 of these 6 months what it sold, so",
+        ),
         (
             &[("TKL", "202510")],
             Some("2025-07..2025-12"),
@@ -454,12 +477,43 @@ fn without_any_report_there_is_a_reason_and_no_result() {
     let t = watch(&store, &changed(&store, &silent));
     assert!(t.searches.is_empty() && t.absorption_ratio.known().is_none());
     assert_eq!(t.not_searched.len(), 2);
-    assert!(t.not_searched[0].why.contains("TKL publishes no monthly trade"), "{}", t.not_searched[0].why);
+    assert!(t.not_searched[0].why.contains("TKL publishes nothing about it by months"), "{}", t.not_searched[0].why);
     // And if the last month is older than the measure:
     let (_dir, store) = self::store();
     let late = |_: bool, r: &mut Value| r["period"].to_string().trim_matches('"') < "202507";
     let t = watch(&store, &changed(&store, &late));
-    assert!(t.not_searched[0].why.contains("has published nothing after 2025-06"), "{}", t.not_searched[0].why);
+    assert!(
+        t.not_searched[0].why.contains("has published nothing about it after 2025-06"),
+        "{}",
+        t.not_searched[0].why
+    );
+}
+
+/// A seller who began to publish only shortly before the measure cannot say what was usual, but the buyers can.
+#[test]
+fn a_seller_without_a_year_before_leaves_the_word_to_the_buyers() {
+    let run = |first: &[(&str, &str)]| {
+        let from = |_: bool, r: &mut Value| {
+            let month = r["period"].to_string().trim_matches('"').to_string();
+            !first.iter().any(|(who, first)| r["reporterCode"] == c(who).comtrade().unwrap() && month.as_str() < *first)
+        };
+        let (_dir, store) = store();
+        let world = changed(&store, &from);
+        Trace::new(&store, &world).unwrap().search(&case("854231", None))
+    };
+    // The year before the measure begins in July 2024, and nine of its months are enough.
+    let s = run(&[("TKL", "202410")]).unwrap();
+    assert_eq!((s.seen_by, s.judged), (Side::Exporter, p("2026-01..2026-06")));
+    let s = run(&[("TKL", "202411")]).unwrap();
+    assert_eq!((s.seen_by, s.judged), (Side::Importer, p("2026-01..2026-06")));
+    assert!(
+        s.notes[0].starts_with("TKL says only for 8 of the 12 months before what it sold, so all"),
+        "{:?}",
+        s.notes
+    );
+    let why = run(&[("TKL", "202411"), ("USA", "202501")]).unwrap_err().0;
+    let both = "TKL tells it for only 8 of the 12 months before and USA tells it for only 6 of the 12 months before";
+    assert!(why.contains(both), "{why}");
 }
 
 #[test]
@@ -671,7 +725,8 @@ fn a_plan_asks_nobody_and_counts_what_is_missing() {
     let mut german = item("854231");
     german.origin = c("DEU");
     let plan = trace::plan(&store, &shock(), &[german], None).unwrap();
-    assert_eq!((plan.len(), plan[1].questions), (2, 3), "{plan:?}");
+    // The good, what is left of its chapter, the totals, and the rates.
+    assert_eq!((plan.len(), plan[1].questions), (2, 4), "{plan:?}");
 }
 
 #[test]

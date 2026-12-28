@@ -60,6 +60,8 @@ pub struct Field {
     pub direct: TradeSeries,
     /// The same as the other side reports it.
     pub direct_mirrored: TradeSeries,
+    /// What whoever reports the direct trade says about the rest of its heading and chapter, if that can be asked.
+    pub rest: Option<TradeSeries>,
     pub ways: Vec<Way>,
 }
 
@@ -85,6 +87,13 @@ impl Finding {
 /// If more of what the direct trade has lost than this can have gone through countries that do not publish what they got, nobody
 /// knows how much came back. Less would change little: chance alone gives several percent.
 pub const HIDDEN: f64 = 0.1;
+
+/// Whether a part of the good may only have become a secret when the direct trade fell. What the reporter trades with the same
+/// partner in the same chapter without saying what it is has then grown: by more than it goes up and down all the time, and by
+/// so much that nobody knows how much of the trade is lost.
+fn became_secret(direct: &Change, rest: &Change) -> bool {
+    direct.rise() < 0.0 && rest.rise() > rest.usual() && rest.rise() > HIDDEN * -direct.rise()
+}
 
 /// Countries of which it is known what they sold to the destination, and not what they got from the origin.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -136,6 +145,9 @@ pub struct Judgement {
     pub baseline: Period,
     pub judged: Period,
     pub direct: Change,
+    /// How the trade of which nobody says what it is has grown between the same two countries, if so much that a part of the
+    /// good may have become a secret.
+    pub secret: Option<Change>,
     /// What all third countries together got in a month, before and after.
     pub all: (f64, f64),
     /// The strongest first.
@@ -154,7 +166,10 @@ impl Field {
     /// Everything that a table has about these goods on their way from `origin` to `destination`.
     pub fn of(table: &Table, origin: Country, destination: Country, seen_by: Side, period: Period) -> Field {
         let flow = |from, to, side| table.flow(from, to, side, period);
-        let other = if seen_by == Side::Exporter { Side::Importer } else { Side::Exporter };
+        let (other, reporter, partner) = match seen_by {
+            Side::Exporter => (Side::Importer, origin, destination),
+            Side::Importer => (Side::Exporter, destination, origin),
+        };
         let thirds = table.receivers(origin, seen_by, period).into_iter().filter(|c| *c != destination);
         Field {
             good: table.good(),
@@ -164,6 +179,7 @@ impl Field {
             seen_by,
             direct: flow(origin, destination, seen_by),
             direct_mirrored: flow(origin, destination, other),
+            rest: table.rest(reporter, seen_by, partner, period),
             ways: thirds
                 .map(|country| Way {
                     country,
@@ -178,10 +194,12 @@ impl Field {
     /// Compares the judged months with the baseline. An error if the direct trade is not known.
     pub fn judge(&self, baseline: Period, judged: Period) -> Result<Judgement, String> {
         let direct = Change::of_usd(&self.direct, baseline, judged).map_err(|e| format!("{}: {e}", self.direct))?;
+        let rest = self.rest.as_ref().and_then(|s| Change::of_usd(s, baseline, judged).ok());
         let mut out = Judgement {
             baseline,
             judged,
             direct,
+            secret: rest.filter(|rest| became_secret(&direct, rest)),
             all: (0.0, 0.0),
             findings: vec![],
             tested: 0,
@@ -309,6 +327,7 @@ mod tests {
             seen_by: Side::Exporter,
             direct: flow("DEU", "RUS", Side::Exporter, 2e7, 1e5),
             direct_mirrored: flow("DEU", "RUS", Side::Importer, 2e7, 1e5),
+            rest: None,
             ways: vec![way, other],
         };
         let j = field.judge("2021-03..2022-02".parse().unwrap(), "2022-03..2022-08".parse().unwrap()).unwrap();

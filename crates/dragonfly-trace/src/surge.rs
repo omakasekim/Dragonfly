@@ -47,6 +47,11 @@ pub struct Change {
     pub above: usize,
 }
 
+/// Whether a baseline of so many months can be used if so many of them are known.
+pub fn is_enough(known: usize, months: usize) -> bool {
+    known >= 3 && known * 12 >= KNOWN_BEFORE * months
+}
+
 fn mean(v: &[f64]) -> f64 {
     v.iter().sum::<f64>() / v.len() as f64
 }
@@ -77,7 +82,7 @@ impl Change {
             let why = months().find_map(|m| value(m).why()).unwrap_or("the series is too short");
             Err(format!("only {} of {} months of {what} are known: {why}", v.len(), p.len()))
         };
-        let b = known(baseline, "the baseline", &|n| n >= 3 && n * 12 >= KNOWN_BEFORE * baseline.len())?;
+        let b = known(baseline, "the baseline", &|n| is_enough(n, baseline.len()))?;
         let j = known(judged, "the judged time", &|n| n >= 1 && n * 2 >= judged.len())?;
         let same_months: Vec<f64> = j
             .iter()

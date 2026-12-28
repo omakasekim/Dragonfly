@@ -3,7 +3,8 @@
 //!
 //! One question brings what one member state reports about one good and one side of the trade, for all partners since 2010.
 //! A second one brings its totals, which tell the months that it has delivered: trade inside the EU is published some weeks
-//! after the trade with everybody else, and a month that is not there yet is not zero.
+//! after the trade with everybody else, and a month that is not there yet is not zero. A third one brings what the member
+//! state does not break down by goods. What it keeps secret is there and nowhere else, and that is not zero either.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -26,6 +27,9 @@ const WEIGHT: &str = "QUANTITY_IN_100KG";
 const DIMENSIONS: [&str; 4] = ["reporter", "partner", "indicators", "time"];
 const INSIDE: &str = "INT_EU27_2020";
 const OUTSIDE: &str = "EXT_EU27_2020";
+/// Fewer euros than this are no sign of a secret: of small deliveries below 1,000 euros a member state need not collect which
+/// goods they held (Eurostat's user manual on international trade in goods, page 49).
+const LEAST: f64 = 1000.0;
 /// An answer about one good has some hundred thousand cells at most.
 const MAX_CELLS: usize = 8_000_000;
 const MAX_BYTES: u64 = 64 << 20;
@@ -65,6 +69,13 @@ fn is_group(code: &str) -> bool {
     code.len() > 2
 }
 
+/// Where a good is counted that is kept secret. "Cells protected by confidentiality are not flagged in the database", says
+/// page 43 of the manual: they are not there at all. Their value stands, with its partner, in the rest of the heading or of the
+/// chapter, together with whatever else was not broken down.
+fn rest_of(good: Hs6) -> [String; 2] {
+    [format!("{}XX", good.heading()), format!("{:02}XXXX", good.chapter())]
+}
+
 fn flow(side: Side) -> char {
     match side {
         Side::Importer => '1',
@@ -100,6 +111,18 @@ impl Question {
 
     pub fn request(&self) -> Request {
         request(&self.query())
+    }
+
+    /// Asks for all that the member state has traded in the heading and the chapter of the good without saying what it was.
+    /// `None` for a question about some partners or all member states: from its answer nobody can tell whether a member state
+    /// shows any trade in the good at all.
+    pub fn rest_request(&self) -> Option<Request> {
+        let reporter = code(self.reporter.filter(|_| self.partners.is_empty())?);
+        let [heading, chapter] = rest_of(self.good);
+        Some(request(&format!(
+            "{COMMON}&reporter={reporter}&product={heading}&product={chapter}&flow={}&indicators={EUROS}",
+            flow(self.side)
+        )))
     }
 
     /// The question that an address asks. `None` if it is not one of ours.
@@ -247,13 +270,20 @@ impl Cube {
             .ok_or_else(|| Failure(format!("the answer of Eurostat has no dimension {name}")))
     }
 
-    /// Whether a dimension has only the code that was asked for.
-    fn is_about(&self, name: &str, code: &str) -> Result<(), Failure> {
-        match &self.codes[self.dimension(name)?][..] {
-            [one] if one == code => Ok(()),
-            [] => Err(Failure(format!("Eurostat has no {name} {code}"))),
-            _ => Err(Failure(format!("Eurostat answers about another {name} than {code}"))),
+    /// An answer about these goods and this side of the trade, and nothing else. A code that Eurostat does not have is left
+    /// out by it without a word.
+    fn about(bytes: &[u8], goods: &[&str], side: Side) -> Result<Cube, Failure> {
+        let cube = Cube::read(bytes)?;
+        for (name, asked) in [("freq", &["M"][..]), ("product", goods), ("flow", &[&flow(side).to_string()])] {
+            let codes = &cube.codes[cube.dimension(name)?];
+            if codes.is_empty() {
+                return Err(Failure(format!("Eurostat has no {name} {}", asked.join(" or "))));
+            }
+            if !codes.iter().all(|c| asked.contains(&c.as_str())) {
+                return Err(Failure(format!("Eurostat answers about another {name} than {}", asked.join(" or "))));
+            }
         }
+        Ok(cube)
     }
 
     /// Every value with the codes of these dimensions.
@@ -279,6 +309,18 @@ pub struct Amount {
     pub kg: Option<f64>,
 }
 
+const NOTHING: Amount = Amount { euros: 0.0, kg: Some(0.0) };
+
+/// Why there is no number.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Missing {
+    /// The month has not been delivered.
+    NotDelivered,
+    /// The member state shows no trade in the good with anybody, and so many euros with this partner in the rest of the
+    /// heading and of the chapter. The good may be among them.
+    Hidden(f64),
+}
+
 /// What was reported about one good and one side of the trade.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Comext {
@@ -287,6 +329,11 @@ pub struct Comext {
     cells: BTreeMap<(Country, Country, Month), Amount>,
     /// What stands under no country of today: goods whose partner is kept secret, ships' stores, the Canary Islands.
     elsewhere: BTreeMap<(Country, Month), f64>,
+    /// The months in which a reporter shows any trade in the good, with whomever.
+    shown: BTreeSet<(Country, Month)>,
+    /// Euros in the rest of the heading and of the chapter by partner, or by none if that is a secret too. Only for a
+    /// question about one member state and all partners.
+    rest: Option<BTreeMap<(Option<Country>, Month), f64>>,
     /// The months that a reporter has delivered, for partners outside and inside of the EU.
     outside: BTreeSet<(Country, Month)>,
     inside: BTreeSet<(Country, Month)>,
@@ -296,32 +343,34 @@ pub struct Comext {
 impl Comext {
     pub fn fetch(fetch: &dyn Fetch, question: &Question) -> Result<Comext, Stop> {
         let (good, totals) = (fetch.fetch(&question.request())?, fetch.fetch(&totals_request(question.side))?);
-        Comext::of(&good, &totals)
+        let rest = question.rest_request().map(|r| fetch.fetch(&r)).transpose()?;
+        Comext::of(&good, &totals, rest.as_ref())
     }
 
-    /// From the stored answers to a question and to `totals_request`.
-    pub fn of(good: &Document, totals: &Document) -> Result<Comext, Stop> {
+    /// From the stored answers to a question, to `totals_request`, and to the `rest_request` of the question if it has one.
+    pub fn of(good: &Document, totals: &Document, rest: Option<&Document>) -> Result<Comext, Stop> {
         let url = &good.provenance.url;
         let question = Question::read(url).ok_or_else(|| Failure(format!("{url} is no question to Comext")))?;
         if totals.provenance.url != totals_request(question.side).url {
             return Err(Failure::from("the totals of Comext are about something else").into());
         }
-        let mut c = Comext::read(question, &good.bytes(MAX_BYTES)?, &totals.bytes(MAX_BYTES)?)?;
-        c.sources = vec![good.provenance.clone(), totals.provenance.clone()];
+        if rest.map(|d| &d.provenance.url) != question.rest_request().map(|r| r.url).as_ref() {
+            return Err(Failure(format!(
+                "what may be kept secret about {} was not asked, or not found",
+                question.good
+            ))
+            .into());
+        }
+        let bytes = |d: &Document| d.bytes(MAX_BYTES);
+        let mut c = Comext::read(question, &bytes(good)?, &bytes(totals)?, rest.map(bytes).transpose()?.as_deref())?;
+        c.sources = [Some(good), Some(totals), rest].into_iter().flatten().map(|d| d.provenance.clone()).collect();
         Ok(c)
     }
 
-    /// From the answers to a question and to `totals_request`.
-    pub fn read(question: Question, good: &[u8], totals: &[u8]) -> Result<Comext, Failure> {
-        let open = |bytes: &[u8], product: &str| {
-            let cube = Cube::read(bytes)?;
-            cube.is_about("freq", "M")?;
-            cube.is_about("product", product)?;
-            cube.is_about("flow", &flow(question.side).to_string())?;
-            Ok::<_, Failure>(cube)
-        };
+    /// From the answers to a question, to `totals_request` and to its `rest_request`.
+    pub fn read(question: Question, good: &[u8], totals: &[u8], rest: Option<&[u8]>) -> Result<Comext, Failure> {
         let (mut outside, mut inside) = (BTreeSet::new(), BTreeSet::new());
-        for ([r, p, _, t], value) in open(totals, "TOTAL")?.cells(DIMENSIONS)? {
+        for ([r, p, _, t], value) in Cube::about(totals, &["TOTAL"], question.side)?.cells(DIMENSIONS)? {
             if let Some(reporter) = country(r).filter(|_| value > 0.0) {
                 match p {
                     INSIDE => inside.insert((reporter, t.parse()?)),
@@ -330,11 +379,14 @@ impl Comext {
                 };
             }
         }
-        let cube = open(good, question.good.as_str())?;
-        let (mut euros, mut weights) = (BTreeMap::new(), BTreeMap::new());
+        let cube = Cube::about(good, &[question.good.as_str()], question.side)?;
+        let (mut euros, mut weights, mut shown) = (BTreeMap::new(), BTreeMap::new(), BTreeSet::new());
         for ([r, p, indicator, t], value) in cube.cells(DIMENSIONS)? {
             if value < 0.0 {
                 return Err(Failure(format!("Eurostat has a value below zero for {r} and {p} in {t}")));
+            }
+            if let Some(reporter) = country(r).filter(|_| value > 0.0) {
+                shown.insert((reporter, t.parse()?));
             }
             if value > 0.0 && !is_group(p) {
                 match indicator {
@@ -361,7 +413,22 @@ impl Comext {
             a.euros += value;
             a.kg = a.kg.zip(weights.get(&(r, p, t))).map(|(sum, kg)| sum + kg);
         }
-        Ok(Comext { question, cells, elsewhere, outside, inside, sources: vec![] })
+        let rest = rest.map(|bytes| Comext::read_rest(&question, bytes)).transpose()?;
+        Ok(Comext { question, cells, elsewhere, shown, rest, outside, inside, sources: vec![] })
+    }
+
+    fn read_rest(question: &Question, bytes: &[u8]) -> Result<BTreeMap<(Option<Country>, Month), f64>, Failure> {
+        let [heading, chapter] = rest_of(question.good);
+        let mut rest = BTreeMap::new();
+        for ([r, p, unit, t], value) in Cube::about(bytes, &[&heading, &chapter], question.side)?.cells(DIMENSIONS)? {
+            if country(r) != question.reporter || unit != EUROS || value < 0.0 {
+                return Err(Failure(format!("Eurostat answers something else than what is left of {chapter}")));
+            }
+            if value > 0.0 && !is_group(p) {
+                *rest.entry((country(p), t.parse()?)).or_default() += value;
+            }
+        }
+        Ok(rest)
     }
 
     /// Whether the reporter has delivered the month, for trade with this partner.
@@ -370,17 +437,33 @@ impl Comext {
         delivered.contains(&(reporter, month))
     }
 
-    /// `None`: it was not delivered. Nothing in a month that was delivered is an amount of 0.
-    pub fn amount(&self, reporter: Country, partner: Country, month: Month) -> Option<Amount> {
-        let nothing = Amount { euros: 0.0, kg: Some(0.0) };
-        self.has(reporter, partner, month)
-            .then(|| self.cells.get(&(reporter, partner, month)).copied().unwrap_or(nothing))
+    /// Nothing in a month that was delivered is an amount of 0, unless there is reason to think that the good is kept secret.
+    pub fn amount(&self, reporter: Country, partner: Country, month: Month) -> Result<Amount, Missing> {
+        if !self.has(reporter, partner, month) {
+            return Err(Missing::NotDelivered);
+        }
+        if let Some(a) = self.cells.get(&(reporter, partner, month)) {
+            return Ok(*a);
+        }
+        match self.rest(reporter, partner, month) {
+            Some(euros) if euros >= LEAST && !self.shown.contains(&(reporter, month)) => Err(Missing::Hidden(euros)),
+            _ => Ok(NOTHING),
+        }
     }
 
-    /// The last month that a reporter has delivered, for trade with this partner.
-    pub fn latest(&self, reporter: Country, partner: Country) -> Option<Month> {
+    /// How many euros the reporter has traded with this partner in the heading and the chapter of the good without saying what
+    /// it was. What stands there without a partner may have been with this one. `None`: nobody knows.
+    pub fn rest(&self, reporter: Country, partner: Country, month: Month) -> Option<f64> {
+        let rest = self.rest.as_ref().filter(|_| self.has(reporter, partner, month))?;
+        let with = |partner| rest.get(&(partner, month)).copied().unwrap_or(0.0);
+        Some(with(Some(partner)) + with(None))
+    }
+
+    /// All months of which it is known what a reporter has traded with this partner.
+    pub fn months(&self, reporter: Country, partner: Country) -> BTreeSet<Month> {
         let delivered = if is_member(partner) { &self.inside } else { &self.outside };
-        delivered.iter().filter(|(r, _)| *r == reporter).map(|(_, m)| *m).max()
+        let known = |m: &Month| self.amount(reporter, partner, *m).is_ok();
+        delivered.iter().filter(|(r, _)| *r == reporter).map(|(_, m)| *m).filter(known).collect()
     }
 
     /// Reporter and partner of all trade in these months.
@@ -402,38 +485,39 @@ pub(crate) mod tests {
 
     /// Values by reporter, partner, indicator and month, in the form of JSON-stat 2.0 in which Eurostat answers.
     pub fn stat(product: &str, side: Side, cells: &[(&str, &str, &str, &str, f64)]) -> Vec<u8> {
-        let codes = |of: fn(&(&str, &str, &str, &str, f64)) -> String| -> Vec<String> {
+        let cells: Vec<_> = cells.iter().map(|&(r, p, unit, t, v)| (product, r, p, unit, t, v)).collect();
+        answer(&[product], side, &cells)
+    }
+
+    /// Euros of Germany in the rest of heading 8703 and of chapter 87.
+    pub fn rest(side: Side, cells: &[(&str, &str, &str, f64)]) -> Vec<u8> {
+        let cells: Vec<_> = cells.iter().map(|&(product, p, t, v)| (product, "DE", p, EUROS, t, v)).collect();
+        answer(&["8703XX", "87XXXX"], side, &cells)
+    }
+
+    /// Values by product, reporter, partner, indicator and month.
+    fn answer(products: &[&str], side: Side, cells: &[(&str, &str, &str, &str, &str, f64)]) -> Vec<u8> {
+        type Cell<'a> = (&'a str, &'a str, &'a str, &'a str, &'a str, f64);
+        let codes = |of: fn(&Cell) -> String| -> Vec<String> {
             cells.iter().map(of).collect::<BTreeSet<_>>().into_iter().collect()
         };
         let dimensions = [
             ("freq", vec!["M".into()]),
-            ("reporter", codes(|c| c.0.into())),
-            ("partner", codes(|c| c.1.into())),
-            ("product", vec![product.into()]),
+            ("reporter", codes(|c| c.1.into())),
+            ("partner", codes(|c| c.2.into())),
+            ("product", products.iter().map(|p| p.to_string()).collect()),
             ("flow", vec![flow(side).to_string()]),
-            ("indicators", codes(|c| c.2.into())),
-            ("time", codes(|c| c.3.into())),
+            ("indicators", codes(|c| c.3.into())),
+            ("time", codes(|c| c.4.into())),
         ];
-        let place = |name: &str, code: &str| {
-            let (_, codes) = dimensions.iter().find(|d| d.0 == name).unwrap();
-            (codes.iter().position(|c| c == code).unwrap(), codes.len())
-        };
         let mut value = BTreeMap::new();
-        for (r, p, i, t, v) in cells {
-            let mut n = 0;
-            for (name, code) in [
-                ("freq", "M"),
-                ("reporter", r),
-                ("partner", p),
-                ("product", product),
-                ("flow", &flow(side).to_string()),
-                ("indicators", i),
-                ("time", t),
-            ] {
-                let (at, size) = place(name, code);
-                n = n * size + at;
-            }
-            value.insert(n.to_string(), *v);
+        for (product, r, p, i, t, v) in cells {
+            let cell = ["M", r, p, product, &flow(side).to_string(), i, t];
+            let place = dimensions
+                .iter()
+                .zip(cell)
+                .fold(0, |n, ((_, codes), code)| n * codes.len() + codes.iter().position(|c| c == code).unwrap());
+            value.insert(place.to_string(), *v);
         }
         let index = |codes: &[String]| -> BTreeMap<String, usize> {
             codes.iter().enumerate().map(|(i, c)| (c.clone(), i)).collect()
@@ -467,7 +551,15 @@ pub(crate) mod tests {
     }
 
     fn read(cells: &[(&str, &str, &str, &str, f64)]) -> Result<Comext, Failure> {
-        Comext::read(germany(), &stat("870324", Side::Exporter, cells), &totals(Side::Exporter))
+        read_with(cells, &[])
+    }
+
+    fn read_with(
+        cells: &[(&str, &str, &str, &str, f64)],
+        hidden: &[(&str, &str, &str, f64)],
+    ) -> Result<Comext, Failure> {
+        let side = Side::Exporter;
+        Comext::read(germany(), &stat("870324", side, cells), &totals(side), Some(&rest(side, hidden)))
     }
 
     fn c(iso3: &str) -> Country {
@@ -492,22 +584,70 @@ pub(crate) mod tests {
         ])
         .unwrap();
         let amount = |p: &str, month: &str| k.amount(c("DEU"), c(p), m(month));
-        assert_eq!(amount("KGZ", "2022-05"), Some(Amount { euros: 500.0, kg: Some(250.0) }));
-        assert_eq!(amount("KAZ", "2022-06"), Some(Amount { euros: 700.0, kg: None }), "a value without a weight");
-        assert_eq!(
-            amount("KGZ", "2022-06"),
-            Some(Amount { euros: 0.0, kg: Some(0.0) }),
-            "delivered, and nothing in it"
-        );
-        assert_eq!(amount("KGZ", "2022-07"), None, "not delivered is not nothing");
-        assert_eq!(amount("AUT", "2022-06"), None, "trade inside of the EU comes later");
-        assert_eq!(k.amount(c("AUT"), c("KGZ"), m("2022-05")), None, "a total of nothing is no delivery");
+        let missing = Err(Missing::NotDelivered);
+        assert_eq!(amount("KGZ", "2022-05"), Ok(Amount { euros: 500.0, kg: Some(250.0) }));
+        assert_eq!(amount("KAZ", "2022-06"), Ok(Amount { euros: 700.0, kg: None }), "a value without a weight");
+        assert_eq!(amount("KGZ", "2022-06"), Ok(NOTHING), "delivered, and nothing in it");
+        assert_eq!(amount("KGZ", "2022-07"), missing, "not delivered is not nothing");
+        assert_eq!(amount("AUT", "2022-06"), missing, "trade inside of the EU comes later");
+        assert_eq!(k.amount(c("AUT"), c("KGZ"), m("2022-05")), missing, "a total of nothing is no delivery");
         assert_eq!(k.elsewhere(c("DEU"), m("2022-05")), 42.0, "secret, and not the sums of the others");
-        assert_eq!(
-            (k.latest(c("DEU"), c("KGZ")), k.latest(c("DEU"), c("AUT"))),
-            (Some(m("2022-06")), Some(m("2022-05")))
-        );
+        assert_eq!(k.months(c("DEU"), c("KGZ")), BTreeSet::from([m("2022-05"), m("2022-06")]));
+        assert_eq!(k.months(c("DEU"), c("AUT")), BTreeSet::from([m("2022-05")]));
         assert_eq!(k.pairs(m("2022-05").into()), BTreeSet::from([(c("DEU"), c("KGZ")), (c("DEU"), c("AUT"))]));
+    }
+
+    #[test]
+    fn a_good_that_nobody_shows_can_be_a_secret() {
+        let hidden = [
+            ("8703XX", "KG", "2022-05", 800.0),
+            ("87XXXX", "KG", "2022-05", 4200.0),
+            ("87XXXX", "KZ", "2022-05", 999.0),
+            ("87XXXX", "EXT_EU27_2020", "2022-05", 5999.0),
+            ("87XXXX", "QZ", "2022-06", 3000.0),
+        ];
+        let (de, may, june) = (c("DEU"), m("2022-05"), m("2022-06"));
+        let k = read_with(&[], &hidden).unwrap();
+        assert_eq!(k.amount(de, c("KGZ"), may), Err(Missing::Hidden(5000.0)), "the heading and the chapter together");
+        assert_eq!(k.amount(de, c("KAZ"), may), Ok(NOTHING), "of so little nobody has to say what it was");
+        assert_eq!(k.amount(de, c("RUS"), may), Ok(NOTHING), "everything that went there has a name");
+        assert_eq!(k.amount(de, c("RUS"), june), Err(Missing::Hidden(3000.0)), "nobody says where it went");
+        assert_eq!(k.amount(de, c("KGZ"), m("2022-07")), Err(Missing::NotDelivered));
+        assert_eq!((k.months(de, c("KGZ")), k.months(de, c("RUS"))), (BTreeSet::new(), BTreeSet::from([may])));
+        assert_eq!((k.rest(de, c("KGZ"), may), k.rest(de, c("KGZ"), m("2022-07"))), (Some(5000.0), None));
+        assert!(k.rest(de, c("RUS"), may).unwrap().is_sign_positive(), "nothing has no sign");
+        // Whoever shows the good in his trade with one partner does not hide it from the others, even if that one is not named.
+        for partner in ["UA", "QS", "AT"] {
+            let k = read_with(&[("DE", partner, EUROS, "2022-05", 1.0)], &hidden).unwrap();
+            assert_eq!(k.amount(de, c("KGZ"), may), Ok(NOTHING), "{partner}");
+            assert!(k.amount(de, c("KGZ"), june).is_err(), "{partner}: it says nothing about June");
+        }
+    }
+
+    #[test]
+    fn what_is_left_of_a_chapter_is_asked_for_one_member_and_all_partners() {
+        let url = germany().rest_request().unwrap().url;
+        assert!(url.contains("&reporter=DE&product=8703XX&product=87XXXX&flow=2&indicators=VALUE_IN_EUROS"), "{url}");
+        assert_eq!(Question::read(&url), None, "it is about no good");
+        let first = Question { good: "030492".parse().unwrap(), side: Side::Importer, ..germany() };
+        assert!(first.rest_request().unwrap().url.contains("&product=0304XX&product=03XXXX&flow=1&"));
+        assert!(Question { partners: vec![c("RUS")], ..germany() }.rest_request().is_none());
+        assert!(Question { reporter: None, partners: vec![c("RUS")], ..germany() }.rest_request().is_none());
+
+        let side = Side::Exporter;
+        let (good, totals) = (stat("870324", side, &[]), totals(side));
+        let with = |rest: &[u8]| Comext::read(germany(), &good, &totals, Some(rest));
+        let cell = [("87XXXX", "KG", "2022-05", 1.0)];
+        assert!(with(&rest(side, &cell)).is_ok());
+        assert!(with(&stat("87XXXX", side, &[("DE", "KG", EUROS, "2022-05", 1.0)])).is_ok(), "no such heading");
+        assert!(with(&rest(Side::Importer, &cell)).is_err());
+        assert!(with(&stat("84XXXX", side, &[("DE", "KG", EUROS, "2022-05", 1.0)])).is_err());
+        assert!(with(&stat("87XXXX", side, &[("FR", "KG", EUROS, "2022-05", 1.0)])).is_err());
+        assert!(with(&stat("87XXXX", side, &[("DE", "KG", WEIGHT, "2022-05", 1.0)])).is_err());
+        assert!(with(&stat("87XXXX", side, &[("DE", "KG", EUROS, "2022-05", -1.0)])).is_err());
+        for bytes in [&b""[..], b"{}", b"<html>", br#"{"error":[{"status":413,"label":"EXTRACTION_TOO_BIG"}]}"#] {
+            assert!(with(bytes).is_err());
+        }
     }
 
     #[test]
@@ -552,7 +692,7 @@ pub(crate) mod tests {
     fn answers_that_are_about_something_else_are_refused() {
         let cell = [("DE", "KG", EUROS, "2022-05", 500.0)];
         let good = stat("870324", Side::Exporter, &cell);
-        let with = |good: &[u8], totals: &[u8]| Comext::read(germany(), good, totals);
+        let with = |good: &[u8], totals: &[u8]| Comext::read(germany(), good, totals, None);
         assert!(with(&good, &totals(Side::Exporter)).is_ok());
         assert!(with(&stat("870323", Side::Exporter, &cell), &totals(Side::Exporter)).is_err());
         assert!(with(&stat("870324", Side::Importer, &cell), &totals(Side::Exporter)).is_err());
@@ -580,15 +720,15 @@ pub(crate) mod tests {
             codes.sort();
             v["dimension"][d]["category"]["index"] = codes.into_iter().map(|c| c.1).collect();
         }
-        let same = Comext::read(germany(), v.to_string().as_bytes(), &totals(Side::Exporter)).unwrap();
-        assert_eq!(same, read(&cells).unwrap());
+        let read = |good: &[u8]| Comext::read(germany(), good, &totals(Side::Exporter), None).unwrap();
+        assert_eq!(read(v.to_string().as_bytes()), read(&stat("870324", Side::Exporter, &cells)));
     }
 
     #[test]
     fn hostile_answers_are_errors() {
         let good = stat("870324", Side::Exporter, &[("DE", "KG", EUROS, "2022-05", 500.0)]);
         let whole: Value = serde_json::from_slice(&good).unwrap();
-        let read = |v: &Value| Comext::read(germany(), v.to_string().as_bytes(), &totals(Side::Exporter));
+        let read = |v: &Value| Comext::read(germany(), v.to_string().as_bytes(), &totals(Side::Exporter), None);
         assert!(read(&whole).is_ok());
         for (path, to) in [
             ("/size", json!([1, 1, 1, 1, 1, 1])),
@@ -612,7 +752,7 @@ pub(crate) mod tests {
             assert!(read(&v).is_err(), "{path} {to}");
         }
         for bytes in [&b""[..], b"{}", b"<html>", br#"{"error":[{"status":413,"label":"ASYNCHRONOUS_RESPONSE"}]}"#] {
-            assert!(Comext::read(germany(), bytes, &totals(Side::Exporter)).is_err());
+            assert!(Comext::read(germany(), bytes, &totals(Side::Exporter), None).is_err());
         }
         // A good that Eurostat does not know: a dimension without a code.
         let mut v = whole;

@@ -405,10 +405,9 @@ impl Releases {
         self.months.get(&(reporter, month))
     }
 
-    /// The last month that a country has published.
-    pub fn latest(&self, reporter: u16) -> Option<Month> {
-        let all = (reporter, Month::new(1900, 1)?)..=(reporter, Month::new(2199, 12)?);
-        self.months.range(all).next_back().map(|((_, month), _)| *month)
+    /// All months that a country has published.
+    pub fn months(&self, reporter: u16) -> BTreeSet<Month> {
+        self.months.keys().filter(|(r, _)| *r == reporter).map(|(_, month)| *month).collect()
     }
 
     /// Whether an answer from this time already has what the reporter has published for the month. If there is no row in such
@@ -1005,8 +1004,8 @@ mod tests {
                    "firstReleased": "2022-09-21T07:19:22.98", "lastReleased": "2026-01-02T00:00:00"})
         };
         let l = list(&[of(51, 202206), of(51, 202207), of(398, 202206)]).unwrap();
-        assert_eq!(l.latest(51), Some("2022-07".parse().unwrap()));
-        assert_eq!((l.latest(643), l.latest(52)), (None, None));
+        assert_eq!(l.months(51).last(), Some(&"2022-07".parse().unwrap()));
+        assert!(l.months(643).is_empty() && l.months(52).is_empty());
         let july: Month = "2022-07".parse().unwrap();
         assert!(l.of(398, july).is_none());
         // The list was fetched on 2026-12-28.

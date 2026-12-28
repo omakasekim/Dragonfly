@@ -1,12 +1,17 @@
-//! The documented case on made-up trade, in which every number of the page can be worked out by hand.
+//! The documented case on made-up trade, in which every number of the page can be worked out by hand; and the same trade when
+//! Germany keeps a part of it secret.
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-use dragonfly_core::{Country, Document, Fetch, FetchError, Maybe, Month, Period, Request, Store, Strength};
+use dragonfly_core::{
+    Country, Document, Fetch, FetchError, HsRevision, Maybe, Month, Period, Request, Side, Store, Strength,
+};
 use dragonfly_trace::comext::is_member;
 use dragonfly_trace::comtrade::records;
 use dragonfly_trace::roundabout::{Roundabout, roundabout};
+use dragonfly_trace::search::{Case, Search};
+use dragonfly_trace::trace::Trace;
 use serde_json::{Value, json};
 
 const CARS: &str = "870324";
@@ -91,11 +96,31 @@ struct Made<'a> {
     asked: Cell<usize>,
     /// A month that somebody has not published.
     missing: Option<(&'a str, Month)>,
+    /// Months in which Germany keeps this part of its cars secret.
+    secret: Option<(Period, f64)>,
 }
 
 impl Made<'_> {
     fn publishes(&self, x: Country, month: Month) -> bool {
         !SILENT.contains(&x.iso3()) && self.missing.is_none_or(|(who, when)| (c(who), when) != (x, month))
+    }
+
+    /// What a member of the EU says it has sold or bought under a code. What Germany keeps secret stands under the rest of the
+    /// chapter.
+    fn told(&self, code: &str, side: &str, reporter: Country, partner: Country, month: Month) -> f64 {
+        let trade = |good: &str| match side {
+            "2" => sent(good, reporter, partner, month),
+            _ => arrived(good, partner, reporter, month),
+        };
+        let part = self.secret.filter(|(p, _)| reporter == c("DEU") && p.contains(month)).map_or(0.0, |(_, part)| part);
+        match code {
+            "TOTAL" => 1e9,
+            "87XXXX" => part * trade(CARS),
+            CARS => (1.0 - part) * trade(CARS),
+            // Nobody has anything in the rest of a heading, or of another chapter.
+            code if code.contains('X') => 0.0,
+            code => trade(code),
+        }
     }
 
     fn releases(&self) -> Value {
@@ -158,7 +183,7 @@ impl Made<'_> {
         let all_of = |name: &str| -> Vec<&str> {
             url.split('&').filter_map(|p| p.strip_prefix(name)?.strip_prefix('=')).collect()
         };
-        let (good, flow) = (all_of("product")[0], all_of("flow")[0]);
+        let (goods, flow) = (all_of("product"), all_of("flow")[0]);
         // All of them deliver, although only two have such goods.
         let members: Vec<&str> = Country::all().filter(|x| is_member(*x)).map(Country::iso2).collect();
         let months: Vec<Month> = "2016-01..2022-12".parse::<Period>().unwrap().months().collect();
@@ -169,25 +194,23 @@ impl Made<'_> {
         } else {
             asked.iter().map(|p| p.to_string()).collect()
         };
-        let units: &[&str] =
-            if good == "TOTAL" { &["VALUE_IN_EUROS"] } else { &["VALUE_IN_EUROS", "QUANTITY_IN_100KG"] };
+        let units = all_of("indicators");
         let mut value = BTreeMap::new();
         let mut place = 0;
         for r in &reporters {
             for p in &partners {
-                for unit in units {
-                    for month in &months {
-                        let usd = if good == "TOTAL" {
-                            1e9
-                        } else {
-                            let (r, p) = (Country::from_iso2(r).unwrap(), Country::from_iso2(p).unwrap());
-                            if flow == "2" { sent(good, r, p, *month) } else { arrived(good, p, r, *month) }
-                        };
-                        if usd > 0.0 {
-                            let v = if *unit == "VALUE_IN_EUROS" { usd / RATE } else { usd / 25.0 / 100.0 };
-                            value.insert(place.to_string(), v);
+                for good in &goods {
+                    for unit in &units {
+                        for month in &months {
+                            // The totals are about groups of partners.
+                            let partner = Country::from_iso2(p).unwrap_or(c("USA"));
+                            let usd = self.told(good, flow, Country::from_iso2(r).unwrap(), partner, *month);
+                            if usd > 0.0 {
+                                let v = if *unit == "VALUE_IN_EUROS" { usd / RATE } else { usd / 25.0 / 100.0 };
+                                value.insert(place.to_string(), v);
+                            }
+                            place += 1;
                         }
-                        place += 1;
                     }
                 }
             }
@@ -196,10 +219,10 @@ impl Made<'_> {
         let strings = |of: &[&str]| of.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         json!({
             "id": ["freq", "reporter", "partner", "product", "flow", "indicators", "time"],
-            "size": [1, reporters.len(), partners.len(), 1, 1, units.len(), months.len()],
+            "size": [1, reporters.len(), partners.len(), goods.len(), 1, units.len(), months.len()],
             "dimension": {
                 "freq": index(strings(&["M"])), "reporter": index(strings(&reporters)), "partner": index(partners),
-                "product": index(strings(&[good])), "flow": index(strings(&[flow])), "indicators": index(strings(units)),
+                "product": index(strings(&goods)), "flow": index(strings(&[flow])), "indicators": index(strings(&units)),
                 "time": index(months.iter().map(Month::to_string).collect())
             },
             "value": value
@@ -214,6 +237,10 @@ fn envelope(data: &[Value], took: usize) -> Value {
 
 impl Fetch for Made<'_> {
     fn fetch(&self, r: &Request) -> Result<Document, FetchError> {
+        // Nobody is asked twice.
+        if let Ok(Some(stored)) = self.store.latest(&r.url) {
+            return Ok(stored.document);
+        }
         let text = if r.url.contains("/getDA/") {
             self.releases().to_string()
         } else if let Some((path, query)) = r.url.split_once("/HS?") {
@@ -235,7 +262,7 @@ impl Fetch for Made<'_> {
 }
 
 fn made<'a>(store: &'a Store, missing: Option<(&'a str, Month)>) -> Made<'a> {
-    Made { store, asked: Cell::new(0), missing }
+    Made { store, asked: Cell::new(0), missing, secret: None }
 }
 
 fn run(missing: Option<(&str, Month)>) -> (tempfile::TempDir, Store, Roundabout) {
@@ -344,6 +371,96 @@ fn a_sum_with_a_hole_is_not_known() {
     assert!(why.contains("GBR has not published 2019-07"), "{why}");
     assert!(r.markdown().contains("| less than 20 million USD | 17 | not known |"));
     assert_eq!(r.beside[0].here, Maybe::Known("112 million USD".into()));
+}
+
+/// The search for ways around for German cars that nobody sells to this country any more since a day in March 2022.
+fn cars_to(destination: &str, secret: Option<(&str, f64)>) -> Result<Search, String> {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let web = Made { secret: secret.map(|(months, part)| (months.parse().unwrap(), part)), ..made(&store, None) };
+    let trace = Trace::new(&store, &web).unwrap();
+    let case = Case {
+        shock_id: None,
+        good: CARS.parse().unwrap(),
+        revision: HsRevision::Hs2022,
+        origin: c("DEU"),
+        destination: c(destination),
+        likely: vec![],
+        since: "2022-03-16".parse().unwrap(),
+        period: None,
+    };
+    let s = trace.search(&case).map_err(|e| e.0)?;
+    assert_eq!(trace.again(&s).unwrap(), s, "it is computed again from its documents");
+    Ok(s)
+}
+
+#[test]
+fn a_good_that_became_a_secret_was_not_lost() {
+    // Without a secret: nothing changed between Germany and Switzerland, and all of the trade with Russia ended.
+    let s = cars_to("CHE", None).unwrap();
+    assert!((s.seen_by, s.direct.fell) == (Side::Exporter, false) && s.direct.after_usd > 2.9e7);
+    let s = cars_to("RUS", None).unwrap();
+    assert!(s.direct.fell && s.direct.after_usd == 0.0 && s.alerts.len() == 2);
+
+    // Germany shows no cars at all from April on. Switzerland says what it bought there, and Russia says nothing.
+    let from_april = "2022-04..2022-12";
+    let s = cars_to("CHE", Some((from_april, 1.0))).unwrap();
+    assert_eq!((s.seen_by, s.judged.to_string().as_str(), s.direct.fell), (Side::Importer, "2022-07..2022-12", false));
+    assert!(s.alerts.is_empty() && s.direct.after_usd > 3e7, "{:?}", s.direct);
+    assert!(
+        s.notes[0].starts_with("DEU does not say what it sold in these months, so all of this is"),
+        "{:?}",
+        s.notes
+    );
+    // What it sold to Russia in these months was nothing, and it hides nothing there either.
+    let s = cars_to("RUS", Some((from_april, 1.0))).unwrap();
+    assert_eq!((s.seen_by, s.direct.fell, s.direct.after_usd), (Side::Exporter, true, 0.0));
+
+    // All was a secret until the end of 2021. What appears then is no new trade, and what came before is not nothing.
+    let until_2021 = Some(("2016-01..2021-12", 1.0));
+    let s = cars_to("CHE", until_2021).unwrap();
+    assert_eq!((s.seen_by, s.direct.fell), (Side::Importer, false));
+    assert!(s.notes[0].starts_with("DEU says only for 2 of the 12 months before what it sold, so"), "{:?}", s.notes);
+    let why = cars_to("RUS", until_2021).unwrap_err();
+    assert!(
+        why.contains("DEU tells it for only 2 of the 12 months before and RUS publishes nothing about it"),
+        "{why}"
+    );
+}
+
+#[test]
+fn a_part_that_became_a_secret_may_be_all_that_was_lost() {
+    let s = cars_to("CHE", Some(("2022-04..2022-12", 0.6))).unwrap();
+    assert_eq!(s.seen_by, Side::Exporter);
+    assert!(s.direct.fell && (s.direct.after_usd - 1.2e7).abs() < 1e6, "it looks like a fall: {:?}", s.direct);
+    let why = s.rerouting_absorption_ratio.why().unwrap();
+    assert!(why.starts_with("870324 may have become a secret in part"), "{why}");
+    assert!(s.absorption_range.known().is_none());
+    let note = "What DEU sold to CHE in chapter 87 without saying which goods went from 0 USD to 18.0 million USD a month. If \
+                a part of 870324 has become a secret, it is in there, and the direct trade has lost less than it seems.";
+    assert!(s.notes.iter().any(|n| n == note), "{:?}", s.notes);
+    // If it always was so, the fall is one.
+    let s = cars_to("RUS", Some(("2016-01..2022-12", 0.6))).unwrap();
+    assert!(s.direct.fell && s.rerouting_absorption_ratio.known().is_some(), "{:?}", s.rerouting_absorption_ratio);
+    assert!(!s.notes.iter().any(|n| n.contains("secret")), "{:?}", s.notes);
+}
+
+#[test]
+fn no_gap_is_made_of_what_one_side_keeps_secret() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    let web = Made { secret: Some(("2022-04..2022-09".parse().unwrap(), 1.0)), ..made(&store, None) };
+    let trace = Trace::new(&store, &web).unwrap();
+    let (good, de, ch) = (CARS.parse().unwrap(), c("DEU"), c("CHE"));
+    let d = trace.mirror(good, None, de, ch, "2022-04..2022-12".parse().unwrap()).unwrap();
+    assert!(d.alert.is_none(), "{:?}", d.alert);
+    let known: Vec<bool> = d.months.iter().map(|m| m.gap_usd.known().is_some()).collect();
+    assert_eq!(known, [false, false, false, false, false, false, true, true, true]);
+    let why = d.months[0].gap_usd.why().unwrap();
+    assert!(why.contains("DEU shows no trade in 870324 with anybody in 2022-04") && why.contains("with CHE"), "{why}");
+    let corridor = trace.corridor(good, None, de, ch, "2022-03..2022-04".parse().unwrap()).unwrap();
+    let sold = corridor.series.iter().find(|s| (s.reporter, s.side) == (de, Side::Exporter)).unwrap();
+    assert!(sold.months[0].usd.known().is_some() && sold.months[1].usd.known().is_none(), "{sold:?}");
 }
 
 #[test]

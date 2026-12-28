@@ -64,7 +64,7 @@ The numbers cannot be the same to the digit. The paper took everything from UN C
 | Finland | Kyrgyzstan | moderate | 79.6 thousand USD | 79.6 thousand USD | 79.6 thousand USD to 79.6 thousand USD | not known |
 | Romania | Kyrgyzstan | moderate | 58.9 thousand USD | 52.4 thousand USD | 51.9 thousand USD to 52.7 thousand USD | not known |
 
-840999 (parts of diesel engines), from the EU and the United Kingdom to Armenia and Kyrgyzstan, 2022-03 to 2022-12: 48 pairs of countries could be compared. In 23 of them freight cannot explain the difference for three months in a row, and 13 pass every check that could be made. Among as many pairs of members of the EU, at dates where nothing is known to have happened, it would be 24 and 0.7. In the same months of the year before it was 6 of 32, and 1 passed.
+840999 (parts of diesel engines), from the EU and the United Kingdom to Armenia and Kyrgyzstan, 2022-03 to 2022-12: 48 pairs of countries could be compared. In 23 of them freight cannot explain the difference for three months in a row, and 13 pass every check that could be made. Among as many pairs of members of the EU, at dates where nothing is known to have happened, it would be 24 and 0.6. In the same months of the year before it was 6 of 32, and 1 passed.
 
 | From | To | Alert | Sent | Did not arrive | Range | Deviations from the usual gap |
 | --- | --- | --- | ---: | ---: | ---: | ---: |
@@ -130,6 +130,6 @@ The EU is one market, and a way around can begin in another member than the one 
 
 ## From nothing
 
-`dragonfly example FOLDER` fetches all of it, without a key, and writes this page. From the sources of the program the same is done by `cargo run --release -p dragonfly-trace --example roundabout -- FOLDER`. It takes an hour the first time, because UN Comtrade needs about twenty seconds for each answer; what is in FOLDER is not asked for again. 171 answers were used. Their addresses are in [roundabout.csv](roundabout.csv) with their hashes. The statistics are corrected all the time, so an answer that differs from the one listed there has been changed by its publisher.
+`dragonfly example FOLDER` fetches all of it, without a key, and writes this page. From the sources of the program the same is done by `cargo run --release -p dragonfly-trace --example roundabout -- FOLDER`. It takes an hour the first time, because UN Comtrade needs about twenty seconds for each answer; what is in FOLDER is not asked for again. 177 answers were used. Their addresses are in [roundabout.csv](roundabout.csv) with their hashes. The statistics are corrected all the time, so an answer that differs from the one listed there has been changed by its publisher.
 
 Sources: UN Comtrade. Eurostat, Comext (DS-045409), (c) European Union, CC BY 4.0. ECB statistics, exchange rates. U.S. Bureau of Labor Statistics, consumer prices (CUUR0000SA0), retrieved on 28 December 2026: BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.
