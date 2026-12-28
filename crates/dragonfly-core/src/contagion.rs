@@ -1,42 +1,8 @@
 //! What stage 2 hands to stage 3: whom a shock reaches, and where to look for ways around it.
 
-use std::fmt;
-use std::str::FromStr;
-
 use serde::{Deserialize, Serialize};
 
-use crate::{ContentHash, Country, Economy, Failure, Hs6, HsRevision, Maybe, Provenance, Range, ShockId, as_text};
-
-/// An industry as an input-output table names it, such as `C26` or `C10T12`: a capital letter of ISIC Rev. 4 and up to 15
-/// more capital letters, digits, `_` or `-`.
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Sector(String);
-
-impl Sector {
-    pub fn code(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for Sector {
-    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
-        f.pad(&self.0)
-    }
-}
-
-impl FromStr for Sector {
-    type Err = Failure;
-    fn from_str(s: &str) -> Result<Sector, Failure> {
-        let plain = |b: u8| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_' || b == b'-';
-        if (1..=16).contains(&s.len()) && s.as_bytes()[0].is_ascii_uppercase() && s.bytes().all(plain) {
-            Ok(Sector(s.to_string()))
-        } else {
-            Err(Failure(format!("{:?} is no code of an industry", crate::number::short(s))))
-        }
-    }
-}
-
-as_text!(Sector);
+use crate::{ContentHash, Country, Economy, Hs6, HsRevision, Maybe, Provenance, Range, Sector, ShockId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -292,16 +258,6 @@ pub struct ContagionReport {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn sectors() {
-        for good in ["C26", "C10T12", "C10-12", "A01", "L", "C31_32"] {
-            assert_eq!(good.parse::<Sector>().unwrap().code(), good);
-        }
-        for bad in ["", "c26", "26", "C26 ", "C".repeat(17).as_str(), "C/26", "Ç"] {
-            assert!(bad.parse::<Sector>().is_err(), "{bad}");
-        }
-    }
 
     #[test]
     fn the_names_of_the_specification() {

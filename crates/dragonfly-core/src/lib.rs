@@ -13,6 +13,7 @@ mod contagion;
 mod country;
 mod fetch;
 mod goods;
+mod industry;
 mod number;
 mod provenance;
 mod shock;
@@ -26,11 +27,12 @@ pub use alert::{AlertKind, Basis, Check, EvasionAlert, Strength};
 pub use concordance::{Goods, InEdition, Uses};
 pub use contagion::{
     Benchmark, Bottleneck, ContagionReport, Cut, Dampened, EconomyImpact, Hidden, Impact, Mode, Orders, PriceImpact,
-    Quote, Reading, Sector, TableRef, Total, TradeChange, WatchItem,
+    Quote, Reading, TableRef, Total, TradeChange, WatchItem,
 };
 pub use country::{Country, Economy, Region};
 pub use fetch::{Document, Fetch, FetchError, Folder, Planned, Request, Secret};
 pub use goods::{Hs6, HsRevision};
+pub use industry::Sector;
 pub use jiff::{Timestamp, civil::Date};
 pub use number::{Maybe, Range};
 pub use provenance::{ContentHash, Provenance};
