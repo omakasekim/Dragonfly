@@ -279,6 +279,11 @@ pub struct PolicyShock {
     /// is refused, because an address alone proves nothing.
     #[serde(default)]
     pub evidence: Vec<Evidence>,
+    /// What has to be true for anything that is computed from this shock to hold, one plain sentence each. Such as: none of
+    /// the exceptions that the notice gives only in words covers the goods. The program writes it when it accepts the shock,
+    /// and nobody else may; whoever computes or tells something from the shock has to repeat it. Not in the specification.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub conditions: Vec<String>,
 }
 
 impl PolicyShock {
@@ -398,6 +403,15 @@ mod tests {
         for (key, value) in serde_json::from_str::<serde_json::Value>(SPEC).unwrap().as_object().unwrap() {
             assert_eq!(&back[key], value, "{key}");
         }
+    }
+
+    #[test]
+    fn conditions_are_carried_on() {
+        let mut s = cited();
+        assert!(!serde_json::to_string(&s).unwrap().contains("conditions"), "nothing is said where nothing is open");
+        s.conditions = vec!["it holds only if the goods are not for aircraft".into()];
+        assert_eq!(s.problems(), Vec::<String>::new());
+        assert_eq!(serde_json::from_str::<PolicyShock>(&serde_json::to_string(&s).unwrap()).unwrap(), s);
     }
 
     #[test]
