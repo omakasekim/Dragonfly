@@ -4,7 +4,7 @@ use dragonfly_core::{
     AlertKind, Country, EvasionAlert, Maybe, Month, Period, Provenance, Range, Side, Strength, TradeSeries,
 };
 use dragonfly_trace::search::{Search, Verdict};
-use dragonfly_trace::trace::{Corridor, Discrepancy, Traced};
+use dragonfly_trace::trace::{Corridor, Discrepancy, Traced, YearTotal};
 use serde_json::Value;
 
 use super::{ROWS, Said, fact, head, text};
@@ -138,7 +138,7 @@ pub fn traced(r: &Traced, facts: &Facts, goods: &Goods) -> Vec<Block> {
     }
     if order.is_empty() && !r.searches.is_empty() {
         out.push(Block::Paragraph(t(
-            "Nothing unusual was found. That is no proof that nothing went another way: see below what this could not see.",
+            "No way around was found. That is no proof that there is none: see below what this could not see.",
         )));
         out.extend(r.searches.first().and_then(|s| {
             let direct = std::slice::from_ref(&s.direct.series);
@@ -162,30 +162,47 @@ fn clear(a: &&EvasionAlert) -> bool {
     a.strength > Strength::Weak
 }
 
+/// Through whom the goods go now, in a few words. That it is nobody is only said if somebody could have been seen.
+fn through(s: &Search) -> String {
+    let surges = || s.alerts.iter().filter(|a| a.kind == AlertKind::IntermediarySurge);
+    let named =
+        |a: &EvasionAlert| Some(format!("{} ({})", the(a.intermediary_country?), words::strength_name(a.strength)));
+    let sure: Vec<String> = surges().filter(clear).filter_map(named).collect();
+    // Next to a name everybody would take a weak sign for a finding.
+    let weak = surges().filter(|a| !clear(a)).count();
+    // They sell clearly more to the destination, and nobody can see where it came from.
+    let mut half: Vec<String> = s.half_seen.iter().take(3).map(|h| the(h.country)).collect();
+    if s.half_seen.len() > half.len() {
+        half.push(format!("{} more", s.half_seen.len() - half.len()));
+    }
+    let silent = if half.len() == 1 { "does not publish what it bought" } else { "do not publish what they bought" };
+    let said = if !sure.is_empty() {
+        and(&sure)
+    } else if s.direct.after_usd >= s.direct.before_usd {
+        // Then no country can be flagged, whatever it has got.
+        return "the direct trade did not fall".into();
+    } else if weak > 0 {
+        format!("nothing clear, {}", count(weak, "weak sign"))
+    } else if !half.is_empty() {
+        return format!("perhaps {}, which {silent}", and(&half));
+    } else if s.tested + s.without_trade == 0 {
+        "not known".into()
+    } else {
+        "nothing unusual".into()
+    };
+    if half.is_empty() { said } else { format!("{said}, and perhaps {}, which {silent}", and(&half)) }
+}
+
 fn overview(all: &[Search]) -> Vec<Block> {
     let Some(first) = all.first() else { return vec![] };
     let alike = all.iter().all(|s| (s.origin, s.destination) == (first.origin, first.destination));
     let row = |s: &Search| {
-        let surge = |a: &&EvasionAlert| a.kind == AlertKind::IntermediarySurge;
-        let mut found: Vec<String> = Vec::new();
-        for a in s.alerts.iter().filter(surge).filter(clear) {
-            if let Some(c) = a.intermediary_country {
-                found.push(format!("{} ({})", the(c), words::strength_name(a.strength)));
-            }
-        }
-        // Next to a name everybody would take a weak sign for a finding.
-        let weak = s.alerts.iter().filter(surge).filter(|a| !clear(a)).count();
-        let found = match (found.is_empty(), weak) {
-            (true, 0) => "nothing unusual".into(),
-            (true, n) => format!("nothing clear, {}", count(n, "weak sign")),
-            (false, _) => and(&found),
-        };
         let mut row = vec![s.hs_code.to_string()];
         if !alike {
             row.push(from_to(s));
         }
         row.extend([
-            words::capital(&found),
+            words::capital(&through(s)),
             usd(s.direct.before_usd),
             usd(s.direct.after_usd),
             maybe(&s.absorption_range, |r| if can_be_anything(r) { "cannot be told".into() } else { share(r) }),
@@ -246,16 +263,22 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
         out.push(Block::Paragraph(t(
             "How much of the lost trade came back this way cannot be told: it can be nothing, and it can be all of it.",
         )));
-    } else if let (Maybe::Known(back), Some(chance)) = (&s.absorption_range, s.by_chance.known()) {
-        // Without this number nobody can tell whether the share is large.
+    } else if let Maybe::Known(back) = &s.absorption_range {
+        // Without what chance gives nobody can tell whether the share is large.
+        let chance = match &s.by_chance {
+            Maybe::Known(chance) => format!(
+                "Where nothing has happened, a search like this one gives {} in the mean{}.",
+                percent(chance.absorption_ratio_moderate * 100.0),
+                if back.central < chance.absorption_ratio_moderate { ", so this is no more than chance" } else { "" }
+            ),
+            Maybe::Unknown(why) => {
+                format!("How much chance alone gives is not known: {}.", line(why.unknown.trim_end_matches('.'), 300))
+            }
+        };
         out.push(Block::Paragraph(vec![
             text("Share of the lost trade that came back this way: "),
             fact(facts, &format!("{id}.absorption")),
-            text(format!(
-                ". Where nothing has happened, a search like this one gives {} in the mean{}.",
-                percent(chance.absorption_ratio_moderate * 100.0),
-                if back.central < chance.absorption_ratio_moderate { ", so this is no more than chance" } else { "" }
-            )),
+            text(format!(". {chance}")),
         ]));
     }
     let (sure, doubtful): (Vec<_>, Vec<_>) = s.alerts.iter().partition(clear);
@@ -384,7 +407,8 @@ fn way_of(s: &TradeSeries) -> String {
 
 /// Up to three series as lines over the months, with the month of the measure.
 fn chart(series: &[TradeSeries], since: Option<Month>) -> Option<Block> {
-    let series: Vec<&TradeSeries> = series.iter().filter(|s| !s.months.is_empty()).take(3).collect();
+    let known = |s: &&TradeSeries| s.months.iter().any(|m| m.usd.known().is_some());
+    let series: Vec<&TradeSeries> = series.iter().filter(known).take(3).collect();
     let first = series.iter().filter_map(|s| s.period()).map(|p| p.first()).min()?;
     let last = series.iter().filter_map(|s| s.period()).map(|p| p.last()).max()?;
     let all: Vec<Month> = Period::new(first, last)?.months().collect();
@@ -428,8 +452,10 @@ pub fn alert(a: &EvasionAlert, picture: bool) -> Vec<Block> {
     ]);
     let z = |z: &f64| format!("{} standard deviations", number(*z, 3));
     rows.push(vec!["Away from the usual by".into(), because(&a.z_score_vs_baseline, z)]);
-    if let Some(m) = a.first_seen.known() {
-        rows.push(vec!["To be seen since".into(), format!("the numbers of {}", words::month(*m))]);
+    // For a gap only one span of months is looked at, so nothing can be said about it.
+    if a.kind == AlertKind::IntermediarySurge || a.first_seen.known().is_some() {
+        let since = because(&a.first_seen, |m| format!("the numbers of {}", words::month(*m)));
+        rows.push(vec!["To be seen since".into(), since]);
     }
     let tested = count(a.tested as usize, "country").replace("countrys", "countries");
     let chance = because(&a.expected_by_chance, |v| format!("{} where nothing has happened", number(*v, 2)));
@@ -477,11 +503,17 @@ fn cell(s: &TradeSeries, m: Month) -> String {
 pub fn corridor(c: &Corridor, goods: &Goods) -> Vec<Block> {
     let title = format!("{} between {} and {}", goods.called(c.hs_code), the(c.reporter), the(c.partner));
     let mut out = vec![Block::Heading(title)];
-    let used: Vec<&TradeSeries> =
-        c.series.iter().filter(|s| s.months.iter().any(|m| m.usd.known().is_some_and(|v| *v != 0.0))).collect();
+    // Only what is known to be nothing can be left out: every month is, and no year has something else. The yearly data are
+    // corrected for longer.
+    let of = |s: &TradeSeries, y: &&YearTotal| (s.reporter, s.side, s.partner) == (y.reporter, y.side, y.partner);
+    let nothing = |s: &&TradeSeries| {
+        c.period.months().all(|m| s.at(m).is_some_and(|m| m.usd.known() == Some(&0.0)))
+            && c.years.iter().filter(|y| of(s, y)).all(|y| y.usd.known().is_none_or(|v| *v == 0.0))
+    };
+    let (none, used): (Vec<&TradeSeries>, Vec<&TradeSeries>) = c.series.iter().partition(nothing);
     if used.is_empty() {
         out.push(Block::Paragraph(t(format!(
-            "Neither of the two has reported any trade in this good for {}.",
+            "Both have published their trade for {}, and neither reports any in this good with the other.",
             words::months(c.period)
         ))));
     } else {
@@ -500,11 +532,21 @@ pub fn corridor(c: &Corridor, goods: &Goods) -> Vec<Block> {
         };
         let rows = c.period.months().map(row).collect();
         out.push(Block::Table(Table { head: names, rows, left: 1 }));
+        if !none.is_empty() {
+            let which = |s: &&TradeSeries| {
+                let way = if s.side == Side::Exporter { "sent to" } else { "got from" };
+                format!("what {} {way} {}", the(s.reporter), the(s.partner))
+            };
+            out.push(Block::Paragraph(t(format!(
+                "Left out, because every month is published and shows nothing: {}.",
+                and(&none.iter().map(which).collect::<Vec<_>>())
+            ))));
+        }
     }
     let years: Vec<Vec<String>> = c
         .years
         .iter()
-        .filter(|y| used.iter().any(|s| (s.reporter, s.side, s.partner) == (y.reporter, y.side, y.partner)))
+        .filter(|y| used.iter().any(|s| of(s, y)))
         .map(|y| {
             let way = reported(y.reporter, y.side, y.partner);
             let money = |v: &Maybe<f64>| maybe(v, |v| number(*v, 6));

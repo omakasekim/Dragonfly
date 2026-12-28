@@ -359,7 +359,8 @@ pub mod tests {
     use dragonfly_core::world::World;
     use dragonfly_core::{ContagionReport, EvasionAlert, Month, Store, Strength, WatchItem};
     use dragonfly_model::report::Feedback;
-    use dragonfly_trace::trace;
+    use dragonfly_trace::search::{HalfSeen, Search};
+    use dragonfly_trace::trace::{self, Corridor, Traced, YearTotal};
     use serde_json::{Value, json};
 
     use super::*;
@@ -742,6 +743,111 @@ pub mod tests {
             svg,
             "docs/pictures/way-around.svg is old: see above how to draw it anew"
         );
+    }
+
+    /// What is not known looks like nothing as soon as somebody leaves it out.
+    #[test]
+    fn nothing_unusual_is_only_said_where_somebody_could_be_seen() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let world = World::new(&store);
+        let found = |code: &str| {
+            let item = json!({"hs_code": code, "hs_revision": "HS2022", "origin": "TKL", "destination": "USA",
+                "likely_intermediaries": ["NIU"], "direct_usd": 24e7, "why": "It is made up."});
+            trace::watch(&store, &world, &shock(), &[serde_json::from_value(item).unwrap()], None).unwrap()
+        };
+        let (calm, alarm) = (found("854232"), found("854231"));
+        let told = |r: &Traced, change: &dyn Fn(&mut Search)| {
+            let mut r = r.clone();
+            r.searches.iter_mut().for_each(change);
+            doc::markdown("x", &traced(&r, &Facts::default(), &Goods::default()))
+        };
+        let m = told(&calm, &|_| ());
+        assert!(m.contains("| 854232 | Nothing unusual |") && m.contains("No way around was found."), "{m}");
+        let nobody = |s: &mut Search| (s.tested, s.without_trade) = (0, 0);
+        let half = |s: &mut Search, all: &[&str]| {
+            let one = |c: &&str| HalfSeen {
+                country: c.parse().unwrap(),
+                before_usd: 1e6,
+                after_usd: 3e6,
+                z_score_vs_baseline: Maybe::Known(9.0),
+                share_of_drop: 0.2,
+                series: s.direct.series.clone(),
+            };
+            s.half_seen = all.iter().map(one).collect();
+        };
+        type Change<'a> = &'a dyn Fn(&mut Search);
+        let cases: [(&Traced, Change, &str); 5] = [
+            (&calm, &nobody, "Not known"),
+            (&calm, &|s| s.direct.after_usd = s.direct.before_usd, "The direct trade did not fall"),
+            (&calm, &|s| half(s, &["NRU"]), "Perhaps Nauru, which does not publish what it bought"),
+            (
+                &calm,
+                &|s| {
+                    nobody(s);
+                    half(s, &["NRU", "NFK", "VUT", "FJI", "WSM"]);
+                },
+                "Perhaps Nauru, Norfolk Island, Vanuatu and 2 more, which do not publish what they bought",
+            ),
+            (&alarm, &|s| half(s, &["NRU"]), "Niue (strong), and perhaps Nauru, which does not publish what it bought"),
+        ];
+        for (r, change, cell) in cases {
+            let m = told(r, change);
+            assert!(m.contains(&format!("| {cell} |")) && !m.to_lowercase().contains("nothing unusual"), "{cell}: {m}");
+        }
+        // A share without what chance gives is one of which nobody can tell whether it is large, and that is said.
+        let m = told(&alarm, &|s| s.by_chance = Maybe::unknown("it was measured for 12 months at most."));
+        let said = "Share of the lost trade that came back this way: ";
+        assert!(
+            m.contains(said) && m.contains("chance alone gives is not known: it was measured for 12 months at most.\n"),
+            "{m}"
+        );
+        // An alert that is gone when the numbers end a month earlier.
+        let m = told(&alarm, &|s| {
+            s.alerts.iter_mut().for_each(|a| a.first_seen = Maybe::unknown("it is not found again"));
+        });
+        assert_eq!(m.matches("| To be seen since | not known: it is not found again |").count(), 1, "{m}");
+    }
+
+    #[test]
+    fn a_corridor_leaves_out_only_what_is_known_to_be_nothing() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let world = World::new(&store);
+        let (good, tokelau, america) = ("854231".parse().unwrap(), "TKL".parse().unwrap(), "USA".parse().unwrap());
+        let way = trace::corridor(&store, &world, good, tokelau, america, "2025".parse().unwrap()).unwrap();
+        assert_eq!(way.series.len(), 4);
+        let text = |c: &Corridor| doc::markdown("x", &corridor(c, &Goods::default()));
+        // For some of the four ways all months are this.
+        let with = |ways: std::ops::Range<usize>, usd: Maybe<f64>| {
+            let mut c = way.clone();
+            c.series[ways].iter_mut().flat_map(|s| &mut s.months).for_each(|m| m.usd = usd.clone());
+            c.years.clear();
+            c
+        };
+        let row = |cells: [&str; 4]| format!("| 2025-07 | {} |", cells.join(" | "));
+        let unknown = Maybe::unknown("nobody has published it");
+        let m = text(&with(0..4, unknown.clone()));
+        assert!(m.contains(&row(["not known"; 4])) && !m.contains("neither reports"), "{m}");
+        let m = text(&with(0..3, unknown));
+        assert!(m.contains(&row(["not known", "not known", "not known", "12,720,000"])), "{m}");
+        assert!(!m.contains("Left out"), "{m}");
+        let nothing = with(0..4, Maybe::Known(0.0));
+        let m = text(&nothing);
+        assert!(m.contains("neither reports any in this good with the other") && !m.contains("| 2025-07 |"), "{m}");
+        let m = text(&with(0..3, Maybe::Known(0.0)));
+        assert!(m.contains("| 2025-07 | 12,720,000 |"), "{m}");
+        let left = "shows nothing: what Tokelau sent to the United States, what Tokelau got from the United States and what the \
+                    United States sent to Tokelau.";
+        assert!(m.contains(left), "{m}");
+        // The yearly data can have what the months do not.
+        let mut corrected = nothing;
+        let s = &corrected.series[0];
+        let (reporter, side, partner) = (s.reporter, s.side, s.partner);
+        let (usd, months_usd) = (Maybe::Known(5e6), Maybe::Known(0.0));
+        corrected.years = vec![YearTotal { year: 2025, reporter, side, partner, usd, months_usd }];
+        let m = text(&corrected);
+        assert!(m.contains("| TKL: sent to USA | 2025 | 5,000,000 | 0 |") && !m.contains("neither reports"), "{m}");
     }
 
     #[test]

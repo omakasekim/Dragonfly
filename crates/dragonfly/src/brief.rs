@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use dragonfly_core::{ContagionReport, Date, Failure, Maybe, PolicyShock, Reading, Store};
 use dragonfly_model::report::Feedback;
-use dragonfly_sense::gate::Check;
+use dragonfly_sense::gate::{Check, Verdict};
 use dragonfly_sense::tension::Tension;
 use dragonfly_trace::trace::{NO_PROOF, Traced};
 use serde::de::DeserializeOwned;
@@ -72,13 +72,12 @@ fn beside<T: DeserializeOwned>(run: &Run, name: &str) -> Result<Option<T>, Failu
 impl Findings {
     pub fn of(run: &Run) -> Result<Findings, Failure> {
         let mut facts = Facts::default();
-        let (gate, file, v) = step::<Value>(run, flow::SHOCK)?;
-        let gate = gate.into_known().ok_or("this run has no shock")?;
-        let shock: PolicyShock = serde_json::from_value(gate["shock"].clone())
-            .map_err(|e| Failure(format!("{}: {e}", run.path.join(&file).display())))?;
-        let published = gate["published"].as_str().and_then(|d| d.parse().ok());
-        let texts =
-            |v: &Value| v.as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+        let (gate, file, v) = step::<Verdict>(run, flow::SHOCK)?;
+        let Verdict { shock: Some(shock), published, checks, notes: gate, .. } =
+            gate.into_known().ok_or("this run has no shock")?
+        else {
+            return Err("the shock of this run was refused".into());
+        };
         story::shock_facts(&mut facts, (&file, &v));
         let mut news = vec![];
         for name in flow::NEWS {
@@ -110,11 +109,9 @@ impl Findings {
         let (left, left_supply) = (left(flow::FEEDBACK, flow::DEMAND)?, left(flow::FEEDBACK_SUPPLY, flow::SUPPLY)?);
         let goods = beside(run, GOODS)?.unwrap_or_default();
         let part = beside(run, advise::FILE)?;
-        let checks = serde_json::from_value(gate["checks"].clone()).unwrap_or_default();
-        let gate = texts(&gate["notes"]);
         Ok(Findings {
             shock,
-            published,
+            published: published.into_known(),
             checks,
             gate,
             news,
@@ -387,7 +384,32 @@ fn codes(f: &Findings) -> Vec<(dragonfly_core::Hs6, dragonfly_core::HsRevision)>
 
 #[cfg(test)]
 mod tests {
+    use dragonfly_core::Moment;
+    use serde_json::json;
+
     use super::*;
+    use crate::runs::Held;
+
+    /// What was checked would be missing from the brief, and nobody would know.
+    #[test]
+    fn checks_that_cannot_be_read_are_not_left_out() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let shock = story::tests::shock();
+        let with = |checks: Value| {
+            let held = Held::take(d.path(), shock.shock_id.as_str()).unwrap();
+            let mut run = Run::begin(&held, &store, &shock.shock_id, true, json!({})).unwrap();
+            let gate = json!({"outcome": "verified", "shock_id": shock.shock_id, "shock": shock, "goods": "listed",
+                "countries": "named", "published": "2025-06-24", "refused": [], "checks": checks, "notes": []});
+            run.add(flow::SHOCK, "emit_policy_shock", json!({}), Moment::default(), gate.to_string().as_bytes())
+                .unwrap();
+            Findings::of(&run).map(|f| f.checks.len())
+        };
+        let check = json!({"claim": "hs_codes: 854231", "words": "8542.31.00 Processors.", "place": "Annex"});
+        assert_eq!(with(json!([check])).unwrap(), 1);
+        let why = with(json!([{"question": "Does it name the goods?"}])).unwrap_err().0;
+        assert!(why.contains("01-shock.json: ") && why.ends_with("computes it anew"), "{why}");
+    }
 
     #[test]
     fn the_text_names_what_only_the_page_has() {
