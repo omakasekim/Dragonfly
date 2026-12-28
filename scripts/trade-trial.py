@@ -6,7 +6,7 @@
 DATA is a folder in which these files lie, in any folder below it, as they were downloaded: BACI_HS17_V202601.zip and
 BACI_HS22_V202601.zip (CEPII, 1.1 GB), ProTEE_0_1.csv (CEPII) and naio_10_fcp_ii4.tsv.gz (Eurostat, FIGARO). The goods of the
 measures are in docs/trade-trial/goods.csv. The tables go to OUT, as a rule to docs/trade-trial, where the README says what
-they mean. It needs numpy, 1 GB of memory and a few minutes.
+they mean. It needs numpy, 2 GB of memory and a few minutes.
 
 It was written from the formulas and not from the code of the program, so that the two can be held against each other.
 """
@@ -65,31 +65,33 @@ def find(folder, name):
 # ---------------------------------------------------------------------------------------------------------------- trade
 
 
+# More than any year has. The rest of the rows stays empty. Arrays of one size take each other's place in the memory.
+ROWS = 16_000_000
+
+
 def trade(archive, year):
     """All trade of a year: seller, buyer, code, thousand dollars."""
+    d = np.zeros(ROWS, dtype=[("i", "u2"), ("j", "u2"), ("k", "u4"), ("v", "f8")])
     with zipfile.ZipFile(archive) as z:
         name = next(n for n in z.namelist() if f"_Y{year}_" in n)
-        # No line is shorter than this one. What is not filled takes no memory.
-        most = z.getinfo(name).file_size // len("2017,4,8,010121,0.001,0\n")
-        d, n = np.zeros(most, dtype=[("i", "u2"), ("j", "u2"), ("k", "u4"), ("v", "f8")]), 0
         with z.open(name) as f:
             if next(f).strip() != b"t,i,j,k,v,q":
                 sys.exit(f"{name} does not begin with t,i,j,k,v,q")
-            for line in f:
+            for n, line in enumerate(f):
                 _, i, j, k, v, _ = line.split(b",")
                 d[n] = (int(i), int(j), int(k), float(v))
-                n += 1
-    return d[:n]
+    return d
 
 
-def by_code(d, sellers=None, buyers=None):
-    m = np.ones(len(d), bool)
-    if sellers is not None:
-        m &= np.isin(d["i"], sellers)
-    if buyers is not None:
-        m &= np.isin(d["j"], buyers)
-    codes, at = np.unique(d["k"][m], return_inverse=True)
-    return collections.Counter(dict(zip(codes.tolist(), np.bincount(at, d["v"][m]).tolist())))
+def by_code(d, sellers, buyers):
+    """What some countries sold to some others, or everybody if there are none given, by code."""
+    worth = d["v"]
+    for side, some in (("i", sellers), ("j", buyers)):
+        if some is not None:
+            worth = np.where(np.isin(d[side], some), worth, 0.0)
+    sums = np.bincount(d["k"], weights=worth, minlength=1_000_000)
+    codes = np.nonzero(sums)[0]
+    return collections.Counter(dict(zip(codes.tolist(), sums[codes].tolist())))
 
 
 def matrix(d, codes=None, chapter=None):
@@ -98,9 +100,7 @@ def matrix(d, codes=None, chapter=None):
         d = d[np.isin(d["k"], codes)]
     if chapter is not None:
         d = d[d["k"] // 10000 == chapter]
-    out = np.zeros((1000, 1000))
-    np.add.at(out, (d["i"], d["j"]), d["v"])
-    return out
+    return np.bincount(d["i"].astype("u4") * 1000 + d["j"], weights=d["v"], minlength=1_000_000).reshape(1000, 1000)
 
 
 # ------------------------------------------------------------------------------------------------------- the prediction
@@ -355,6 +355,7 @@ def main(data, out):
         if year in (2017, 2021):
             kept[year] = d
         print(f"{year}: {d['v'].sum() / 1e9:.2f} trillion dollars", flush=True)
+        d = None  # before the next one comes
 
     # The American duties on goods from China. A code belongs to a list if no line of it stands in another.
     hit = {c for group in lists["us-china"] if group != "4B" for c in codes("us-china", group)}
@@ -435,6 +436,7 @@ def main(data, out):
             after = d
         rows += [(*w[:2], year, b / 1e6, worth(d, *w[2:]) / b) for w, b in zip(ways, before)]
         print(f"{year}, edition of 2022: {d['v'].sum() / 1e9:.2f} trillion dollars", flush=True)
+        d = None
     write(out, "russia.csv", ["way", "goods", "year", "bn_usd_2021", "left"], rows)
 
     top = sorted((c for g in ("1", "2", "3", "4A") for c in codes("us-china", g)), key=lambda c: -us[2017]["way"][c])[:300]

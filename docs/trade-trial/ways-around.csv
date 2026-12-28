@@ -1,0 +1,52 @@
+case,new_trade_bn_usd,rule,found_of_the_trade,found_in_the_mean_of_goods
+high priority goods to Russia 2021-2023,1.451,smaller leg (good),0.7298,0.5397
+high priority goods to Russia 2021-2023,1.451,smaller leg (chapter),0.7267,0.6288
+high priority goods to Russia 2021-2023,1.451,smaller leg (all goods),0.6414,0.7988
+high priority goods to Russia 2021-2023,1.451,smaller leg (chapter) x tie,0.7625,0.883
+high priority goods to Russia 2021-2023,1.451,smaller leg (all goods) x tie,0.6273,0.7697
+high priority goods to Russia 2021-2023,1.451,smaller leg (chapter) x root of tie,0.8077,0.8367
+high priority goods to Russia 2021-2023,1.451,smaller leg (all goods) x root of tie,0.6637,0.8431
+high priority goods to Russia 2021-2023,1.451,first leg (chapter) x tie,0.7397,0.6987
+high priority goods to Russia 2021-2023,1.451,first leg (all goods) x tie,0.7943,0.8164
+high priority goods to Russia 2021-2023,1.451,second leg (good),0.7283,0.5345
+high priority goods to Russia 2021-2023,1.451,second leg (chapter),0.7267,0.6288
+high priority goods to Russia 2021-2023,1.451,second leg (all goods),0.6414,0.7988
+high priority goods to Russia 2021-2023,1.451,smaller of first leg (chapter) and second leg (all goods),0.5761,0.6367
+high priority goods to Russia 2021-2023,1.451,smaller of first leg (chapter) and second leg (all goods) x root of tie,0.6442,0.794
+high priority goods to Russia 2021-2023,1.451,root of first leg (chapter) x second leg (all goods),0.5918,0.5817
+high priority goods to Russia 2021-2023,1.451,tie alone,0.1682,0.3408
+high priority goods to Russia 2021-2023,1.451,the best that ten countries could do,1,1
+cars to Russia 2021-2023,1.209,smaller leg (good),0.8762,0.5079
+cars to Russia 2021-2023,1.209,smaller leg (chapter),0.6015,0.3769
+cars to Russia 2021-2023,1.209,smaller leg (all goods),0.6013,0.3766
+cars to Russia 2021-2023,1.209,smaller leg (chapter) x tie,0.9633,0.8685
+cars to Russia 2021-2023,1.209,smaller leg (all goods) x tie,0.9633,0.8685
+cars to Russia 2021-2023,1.209,smaller leg (chapter) x root of tie,0.6409,0.4388
+cars to Russia 2021-2023,1.209,smaller leg (all goods) x root of tie,0.9237,0.8063
+cars to Russia 2021-2023,1.209,first leg (chapter) x tie,0.6025,0.477
+cars to Russia 2021-2023,1.209,first leg (all goods) x tie,0.6025,0.477
+cars to Russia 2021-2023,1.209,second leg (good),0.8762,0.5079
+cars to Russia 2021-2023,1.209,second leg (chapter),0.6015,0.3769
+cars to Russia 2021-2023,1.209,second leg (all goods),0.6013,0.3766
+cars to Russia 2021-2023,1.209,smaller of first leg (chapter) and second leg (all goods),0.5542,0.3166
+cars to Russia 2021-2023,1.209,smaller of first leg (chapter) and second leg (all goods) x root of tie,0.6025,0.477
+cars to Russia 2021-2023,1.209,root of first leg (chapter) x second leg (all goods),0.5837,0.3412
+cars to Russia 2021-2023,1.209,tie alone,0.4093,0.5525
+cars to Russia 2021-2023,1.209,the best that ten countries could do,1,1
+300 goods from China to the USA 2017-2021,47.32,smaller leg (good),0.6655,0.5697
+300 goods from China to the USA 2017-2021,47.32,smaller leg (chapter),0.7068,0.5875
+300 goods from China to the USA 2017-2021,47.32,smaller leg (all goods),0.6262,0.5517
+300 goods from China to the USA 2017-2021,47.32,smaller leg (chapter) x tie,0.7293,0.608
+300 goods from China to the USA 2017-2021,47.32,smaller leg (all goods) x tie,0.6888,0.5788
+300 goods from China to the USA 2017-2021,47.32,smaller leg (chapter) x root of tie,0.719,0.5993
+300 goods from China to the USA 2017-2021,47.32,smaller leg (all goods) x root of tie,0.6888,0.5788
+300 goods from China to the USA 2017-2021,47.32,first leg (chapter) x tie,0.6281,0.5336
+300 goods from China to the USA 2017-2021,47.32,first leg (all goods) x tie,0.6247,0.5474
+300 goods from China to the USA 2017-2021,47.32,second leg (good),0.6806,0.5687
+300 goods from China to the USA 2017-2021,47.32,second leg (chapter),0.676,0.5667
+300 goods from China to the USA 2017-2021,47.32,second leg (all goods),0.5785,0.5444
+300 goods from China to the USA 2017-2021,47.32,smaller of first leg (chapter) and second leg (all goods),0.5106,0.3914
+300 goods from China to the USA 2017-2021,47.32,smaller of first leg (chapter) and second leg (all goods) x root of tie,0.6425,0.525
+300 goods from China to the USA 2017-2021,47.32,root of first leg (chapter) x second leg (all goods),0.6449,0.5635
+300 goods from China to the USA 2017-2021,47.32,tie alone,0.1987,0.199
+300 goods from China to the USA 2017-2021,47.32,the best that ten countries could do,0.924,0.9364
