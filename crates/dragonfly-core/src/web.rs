@@ -380,13 +380,13 @@ impl Fetch for Web<'_> {
             .latest(&name)
             .map_err(|e| FetchError::Broken { url: name.clone(), why: e.0 })?
             .filter(|s| r.sha256.is_none_or(|h| h == s.document.provenance.sha256));
-        if let Some(s) = &stored {
-            if self.offline || r.is_fresh(s.checked_at, now()) {
-                if s.document.provenance.bytes > r.max_bytes {
-                    return Err(FetchError::TooLarge { url: name, limit: r.max_bytes });
-                }
-                return Ok(s.document.clone());
+        if let Some(s) = &stored
+            && (self.offline || r.is_fresh(s.checked_at, now()))
+        {
+            if s.document.provenance.bytes > r.max_bytes {
+                return Err(FetchError::TooLarge { url: name, limit: r.max_bytes });
             }
+            return Ok(s.document.clone());
         }
         if self.offline {
             return Err(FetchError::Offline { url: name });

@@ -59,7 +59,10 @@ enum Work {
     /// With the most that it can have.
     List(Registry, u64),
     /// Files that stage 2 reads, and those of them that have to come.
-    Files { all: Vec<Request>, missing: Vec<Request> },
+    Files {
+        all: Vec<Request>,
+        missing: Vec<Request>,
+    },
     /// The World Bank's workbook, whose address stands on a page.
     Prices,
 }
@@ -229,12 +232,17 @@ impl Offer {
                     bytes += fetch.fetch(r)?.provenance.bytes;
                 }
                 let here = all.iter().map(|r| Ok(store.latest(&r.name())?.map(|s| s.document)));
-                let here: Vec<Document> = here.collect::<Result<Option<_>, Failure>>()?.ok_or("it came and is not there")?;
+                let here: Vec<Document> =
+                    here.collect::<Result<Option<_>, Failure>>()?.ok_or("it came and is not there")?;
                 Ok(format!("{}, {}", look(&self.planned.source, &here)?, size(bytes)))
             }
             Work::Prices => {
                 let file = prices::fetch(fetch)?;
-                Ok(format!("{}, {}", look(&self.planned.source, std::slice::from_ref(&file))?, size(file.provenance.bytes)))
+                Ok(format!(
+                    "{}, {}",
+                    look(&self.planned.source, std::slice::from_ref(&file))?,
+                    size(file.provenance.bytes)
+                ))
             }
             Work::Events(listing) => {
                 let mut tell = |done, all| told(format!("{} of {} of events", size(done), size(all)));
@@ -346,7 +354,9 @@ mod tests {
             assert!(page.contains(&format!("`{}`", s.name)), "docs/sources.md says nothing about {}", s.name);
         }
         // What does not come with sync.
-        for name in ["Federal Register", "EUR-Lex", "OECD", "UN Comtrade", "Comext", "Global Trade Alert", "import series"] {
+        for name in
+            ["Federal Register", "EUR-Lex", "OECD", "UN Comtrade", "Comext", "Global Trade Alert", "import series"]
+        {
             assert!(page.contains(name), "docs/sources.md says nothing about {name}");
         }
     }
