@@ -38,26 +38,15 @@ fn all() -> Kept {
     store_with(&["figaro", "baci", "protee", "ecb"])
 }
 
-/// The same world, but Tokelau is Germany, Niue is France and Norfolk Island is Italy.
-fn europe() -> Kept {
+/// The same world with other files of FIGARO and BACI.
+fn changed(table: &str, trade: &str) -> Kept {
     let folder = tempfile::tempdir().unwrap();
     let store = Store::open_scratch(folder.path()).unwrap();
-    let mut table = world::FIGARO.to_string();
-    for (island, country) in [("TK", "DE"), ("NU", "FR"), ("NF", "IT")] {
-        table = table.replace(&format!(",{island}"), &format!(",{country}"));
-    }
-    let mut trade = String::new();
-    let name = "BACI_HS22_Y2024_V202601.csv";
-    let mut zip = zip::ZipArchive::new(Cursor::new(world::BACI)).unwrap();
-    zip.by_name(name).unwrap().read_to_string(&mut trade).unwrap();
-    for (island, country) in [("772", "276"), ("570", "251"), ("574", "380")] {
-        trade = trade.replace(&format!(",{island},"), &format!(",{country},"));
-    }
     let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-    zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+    zip.start_file(TRADE, zip::write::SimpleFileOptions::default()).unwrap();
     zip.write_all(trade.as_bytes()).unwrap();
     for (request, bytes) in [
-        (figaro::requests(2024, figaro::Way::Whole).unwrap().remove(0), table.into_bytes()),
+        (figaro::requests(2024, figaro::Way::Whole).unwrap().remove(0), table.as_bytes().to_vec()),
         (baci::request(), zip.finish().unwrap().into_inner()),
         (protee::request(), world::ELASTICITIES.into()),
         (rates::request(), world::RATES.into()),
@@ -76,6 +65,38 @@ fn europe() -> Kept {
         store.keep(&path, &provenance, None, None).unwrap();
     }
     Kept { store, _folder: folder }
+}
+
+const TRADE: &str = "BACI_HS22_Y2024_V202601.csv";
+
+fn trade() -> String {
+    let mut text = String::new();
+    zip::ZipArchive::new(Cursor::new(world::BACI)).unwrap().by_name(TRADE).unwrap().read_to_string(&mut text).unwrap();
+    text
+}
+
+/// The same world, but Tokelau is Germany, Niue is France and Norfolk Island is Italy.
+fn europe() -> Kept {
+    let (mut table, mut trade) = (world::FIGARO.to_string(), trade());
+    for (island, country) in [("TK", "DE"), ("NU", "FR"), ("NF", "IT")] {
+        table = table.replace(&format!(",{island}"), &format!(",{country}"));
+    }
+    for (island, country) in [("772", "276"), ("570", "251"), ("574", "380")] {
+        trade = trade.replace(&format!(",{island},"), &format!(",{country},"));
+    }
+    changed(&table, &trade)
+}
+
+/// The same world, but the customs saw so many times as much trade.
+fn customs_saw(times: f64) -> Kept {
+    let line = |line: &str| {
+        let mut fields: Vec<String> = line.split(',').map(String::from).collect();
+        if let Ok(v) = fields[4].parse::<f64>() {
+            fields[4] = format!("{:.3}", v * times);
+        }
+        fields.join(",") + "\n"
+    };
+    changed(world::FIGARO, &trade().lines().map(line).collect::<String>())
 }
 
 /// The United States do something about chips from Tokelau.
@@ -415,6 +436,30 @@ fn shocks_that_cannot_be_computed() {
     assert!(why(&|s| s.target_country = "EU".parse().unwrap()).contains("any member of the European Union"));
 }
 
+/// A publisher sells books and software, and a duty on books does not touch the software.
+#[test]
+fn only_what_the_customs_saw_can_be_lost() {
+    let of = |k: &Kept| run(k, &[&tariff("shk_x", 25.0)], Mode::Demand).unwrap();
+    let (same, tenth, more) = (of(&all()), of(&customs_saw(0.1)), of(&customs_saw(10.0)));
+    let near = |a: Range, b: Range, times: f64| {
+        for (a, b) in [(a.low, b.low), (a.central, b.central), (a.high, b.high)] {
+            assert!((a - b * times).abs() <= 1e-12 * b.abs(), "{a} and not {times} of {b}");
+        }
+    };
+    for (r, ratio, times) in [(&tenth, 0.1, 0.1), (&more, 10.0, 1.0)] {
+        assert!((r.cuts[0].customs_ratio.known().unwrap() / ratio - 1.0).abs() < 1e-9, "{:?}", r.cuts);
+        near(r.cuts[0].lost, same.cuts[0].lost, times);
+        near(r.total.output_delta, same.total.output_delta, times);
+        assert_eq!(r.prices.len(), same.prices.len());
+        r.prices.iter().zip(&same.prices).for_each(|(a, b)| near(a.pct, b.pct, times));
+    }
+    let said = |r: &ContagionReport, what: &str| r.notes.iter().any(|n| n.contains(what));
+    let (few, many) =
+        ("more than twice as many deliveries as the customs saw goods (TKL_C26 to USA)", "TKL_C26 to USA");
+    assert!(said(&tenth, few) && !said(&more, few) && !said(&same, many), "{:?}", tenth.notes);
+    assert!(said(&more, "The customs saw more than twice as much trade as the table has (TKL_C26 to USA)"));
+}
+
 #[test]
 fn what_is_missing_is_said() {
     let nothing = store_with(&[]);
@@ -426,6 +471,7 @@ fn what_is_missing_is_said() {
     let r = run(&without, &[&exact("shk_x")], Mode::Demand).unwrap();
     assert!(r.cuts[0].customs_ratio.why().unwrap().contains("ECB"));
     assert!(r.notes.iter().any(|n| n.contains("The exchange rates of the ECB are not stored here")), "{:?}", r.notes);
+    assert!(r.notes.iter().any(|n| n.contains("Nobody could check which part of the deliveries are goods")));
     assert!(r.benchmarks.is_empty());
     let year = Options { table: Choice { table: Kind::Figaro, year: Some(2016) }, ..everything() };
     let no = run_icio_contagion(&without.store, &[&exact("shk_x")], Mode::Demand, &year).unwrap_err().0;

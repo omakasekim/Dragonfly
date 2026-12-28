@@ -10,6 +10,8 @@
 //!
 //! Only shares go over from the customs statistics to the table, never dollars. The two disagree about the size of the same
 //! trade, because goods that pass through a country are counted differently, and a share cannot take out more than there is.
+//! There is one exception: many industries also sell services, and no customs office sees those. A publisher sells books and
+//! software. So where the table has more deliveries than the customs saw, only as much as they saw can be lost.
 
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
@@ -194,6 +196,10 @@ impl Changes {
     fn add(&mut self, goods: &Goods, usd: f64) {
         if usd < 0.0 { self.won.add(goods, usd) } else { self.lost.add(goods, usd) }
     }
+
+    fn times(&self, part: f64) -> Changes {
+        Changes { lost: self.lost.times(part), won: self.won.times(part) }
+    }
 }
 
 impl Sold {
@@ -205,6 +211,11 @@ impl Sold {
             self.consumption += usd * u.consumption;
         }
         self.all += usd;
+    }
+
+    fn times(&self, part: f64) -> Sold {
+        let Sold { inputs, investment, consumption, all } = *self;
+        Sold { inputs: inputs * part, investment: investment * part, consumption: consumption * part, all: all * part }
     }
 }
 
@@ -295,6 +306,10 @@ fn from_abroad(s: &Solved, sector: usize, to: usize) -> f64 {
     let all: f64 = (0..s.table.names.economies.len()).map(of).sum();
     if all > 0.0 { 1.0 - of(to) / all } else { 1.0 }
 }
+
+/// So many times as much in one source as in the other is worth a note. Nine tenths of the trade in goods between two economies
+/// of the table of 2023 lie nearer together.
+const FAR: f64 = 2.0;
 
 /// Works out what one or several shocks take out of a table together. Shocks on the same trade are put on top of each other:
 /// the second one finds only what the first has left.
@@ -511,7 +526,7 @@ pub fn cuts(
         cuts: vec![],
         notes,
     };
-    let mut missing = Vec::new();
+    let (mut missing, mut more, mut services) = (Vec::new(), Vec::new(), Vec::new());
     for ((from, to), hit) in ways {
         let all = trade.between(&places.members(from), &places.members(to))?;
         let mut whole = vec![Sold::default(); names.sectors.len()];
@@ -541,27 +556,6 @@ pub fn cuts(
             let there = deliveries(s, row, to);
             let sold: f64 = there[0].iter().sum();
             let net = sold + there[1].iter().sum::<f64>();
-            let mut amounts = NOTHING;
-            for k in 0..3 {
-                let t = taken(&lost[k][&sector], &whole[sector], &there[0], row, to);
-                amounts[k] = t.inputs * there[0][0]
-                    + t.consumption * there[0][1]
-                    + t.investment * there[0][2]
-                    + t.stocks * there[0][3];
-                out.taken[k].push(t);
-                if let Some(all) = &mut out.less {
-                    all[k].push(taken(&less[k][&sector], &whole[sector], &there[0], row, to));
-                }
-                let up = dearer[k][&sector];
-                if up != 0.0 && there[0][0] > 0.0 {
-                    // The same trade as part of the deliveries in the table, but all of it goes to industries.
-                    let bought = there[0][..3].iter().sum::<f64>() / whole[sector].all;
-                    out.dearer[k].push(Dearer { row, to, by: up * bought / there[0][0] });
-                }
-            }
-            if sold == 0.0 && whole[sector].all > 0.0 {
-                missing.push(format!("{} to {}", names.label(row), names.economies[to]));
-            }
             let ratio = match (&money, net > 0.0) {
                 (Maybe::Known(one), true) => {
                     Maybe::finite(whole[sector].all / one / net, "the table has next to no such deliveries")
@@ -569,6 +563,36 @@ pub fn cuts(
                 (Maybe::Known(_), false) => Maybe::unknown("the table has no such deliveries"),
                 (Maybe::Unknown(gap), _) => Maybe::Unknown(gap.clone()),
             };
+            let way = || format!("{} to {}", names.label(row), names.economies[to]);
+            // What the customs did not see are no goods.
+            let goods_part = ratio.known().map_or(1.0, |r| r.min(1.0));
+            let mut amounts = NOTHING;
+            for k in 0..3 {
+                let of = |c: &Changes| taken(&c.times(goods_part), &whole[sector], &there[0], row, to);
+                let t = of(&lost[k][&sector]);
+                amounts[k] = t.inputs * there[0][0]
+                    + t.consumption * there[0][1]
+                    + t.investment * there[0][2]
+                    + t.stocks * there[0][3];
+                out.taken[k].push(t);
+                if let Some(all) = &mut out.less {
+                    all[k].push(of(&less[k][&sector]));
+                }
+                let up = dearer[k][&sector];
+                if up != 0.0 && there[0][0] > 0.0 {
+                    // The same trade as part of the deliveries in the table, but all of it goes to industries.
+                    let bought = goods_part * there[0][..3].iter().sum::<f64>() / whole[sector].all;
+                    out.dearer[k].push(Dearer { row, to, by: up * bought / there[0][0] });
+                }
+            }
+            if whole[sector].all > 0.0 {
+                match &ratio {
+                    _ if sold == 0.0 => missing.push(way()),
+                    Maybe::Known(r) if *r > FAR => more.push(way()),
+                    Maybe::Known(r) if *r < 1.0 / FAR => services.push(way()),
+                    _ => {}
+                }
+            }
             out.cuts.push(Cut {
                 origin: names.economies[from].clone(),
                 sector: names.sectors[sector].clone(),
@@ -580,20 +604,41 @@ pub fn cuts(
             });
         }
     }
-    if !missing.is_empty() {
+    let mut say = |ways: Vec<String>, before: &str, after: &str| {
+        if !ways.is_empty() {
+            out.notes.push(format!("{before} ({}): {after}", some(&ways)));
+        }
+    };
+    say(
+        missing,
+        "The customs saw trade where the table has no deliveries at all",
+        "what is lost there is missing in the result.",
+    );
+    say(
+        more,
+        "The customs saw more than twice as much trade as the table has",
+        "a part of what is lost there is missing in the result.",
+    );
+    say(
+        services,
+        "The table has more than twice as many deliveries as the customs saw goods",
+        "the rest is taken for services, and only as much as the customs saw can be lost.",
+    );
+    if let Some(gap) = money.why() {
         out.notes.push(format!(
-            "The customs saw trade where the table has no deliveries at all ({}): what is lost there is missing in the result.",
-            missing.join(", ")
+            "Nobody could check which part of the deliveries are goods and not services, because {gap}. If an industry sells \
+             both, too much is lost in the result."
         ));
     }
     out.touched = touched;
     Ok(out)
 }
 
-/// The first five codes, and whether there are more.
-fn some(codes: &BTreeSet<Hs6>) -> String {
-    let first: Vec<String> = codes.iter().take(5).map(Hs6::to_string).collect();
-    let more = codes.len().saturating_sub(5);
+/// The first five of a list, and whether there are more.
+fn some<T: ToString>(all: impl IntoIterator<Item = T, IntoIter: ExactSizeIterator>) -> String {
+    let all = all.into_iter();
+    let more = all.len().saturating_sub(5);
+    let first: Vec<String> = all.take(5).map(|a| a.to_string()).collect();
     if more > 0 { format!("{} and {more} more", first.join(", ")) } else { first.join(", ") }
 }
 
