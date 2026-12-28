@@ -21,6 +21,7 @@ use crate::text::line;
 use crate::{demo, flow, home, mcp, replay, story, tools};
 
 mod chain;
+mod example;
 mod get;
 mod out;
 mod views;
@@ -172,6 +173,14 @@ enum Command {
         search: Search,
         #[command(flatten)]
         table: Whose,
+    },
+    /// Find a case again that economists have documented: cars and parts that went to Russia through its neighbours in 2022
+    Example {
+        /// Where to write the page about it, and the list of all answers that it was made from
+        folder: PathBuf,
+        /// Do not ask before fetching. The first time it takes an hour, and it can be stopped at any moment
+        #[arg(long, short)]
+        yes: bool,
     },
     /// Write the brief of a run anew from its files and print it, or list the runs
     Report {
@@ -375,6 +384,7 @@ fn run(here: &Here, command: Command) -> Result<u8, Failure> {
             let wish = flow::Wish { table: table.table(), period: search.period, watch: search.watch };
             chain::run(here, &shock, &wish)
         }
+        Command::Example { folder, yes } => example::run(here, &folder, yes),
         Command::Report { run: Some(run) } => chain::report(here, &run),
         Command::Report { run: None } => {
             let all = Run::all(&here.runs);

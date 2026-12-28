@@ -1,13 +1,12 @@
 //! `dragonfly sync` and `dragonfly import`.
 
-use std::io::IsTerminal;
 use std::path::Path;
 
 use dragonfly_core::{Failure, Maybe, Store, Web};
 use dragonfly_model::{market, sources};
 use serde_json::json;
 
-use super::out::{Ticker, ask, print_json, say, show};
+use super::out::{Ticker, may_fetch, print_json, say, show};
 use super::{CANNOT, NO, Own, YES};
 use crate::doc::{Block, Table, t};
 use crate::sync::{self, Offer, Wish};
@@ -38,10 +37,7 @@ pub fn fetch(store: &Store, wish: &Wish, yes: bool, json: bool) -> Result<u8, Fa
     if new.is_empty() {
         return Ok(code);
     }
-    if !yes && !ask("Fetch this?") {
-        if !std::io::stdin().is_terminal() {
-            return Err("nothing was fetched: nobody is here to say yes. With --yes it does not ask".into());
-        }
+    if !may_fetch(yes)? {
         return Ok(NO);
     }
     for o in new {

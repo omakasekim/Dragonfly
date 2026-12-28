@@ -60,13 +60,18 @@ pub fn with_ticker<T>(f: impl FnOnce(&Job) -> T) -> T {
     done
 }
 
-pub fn ask(question: &str) -> bool {
-    if !std::io::stdin().is_terminal() {
-        return false;
+/// Whether something may be fetched: `yes` if that was said with the command, or else whoever sits at the terminal is asked.
+pub fn may_fetch(yes: bool) -> Result<bool, Failure> {
+    if yes {
+        return Ok(true);
     }
-    let _ = write!(std::io::stderr(), "{question} [y/N] ");
+    if !std::io::stdin().is_terminal() {
+        return Err("nothing was fetched: nobody is here to say yes. With --yes it does not ask".into());
+    }
+    let _ = write!(std::io::stderr(), "Fetch this? [y/N] ");
     let mut answer = String::new();
-    std::io::stdin().read_line(&mut answer).is_ok() && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+    let read = std::io::stdin().read_line(&mut answer).is_ok();
+    Ok(read && matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
 }
 
 /// A line on standard error that stays.
