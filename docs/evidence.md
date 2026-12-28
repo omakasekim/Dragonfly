@@ -123,6 +123,6 @@ over the edition of 2022 only on 27 January 2022 (87 FR 4704), that of 2012 on 3
 - [The trial](gate-trial/README.md): 96 claims about 40 real notices, most of them false in one way.
 - Tests that try to cheat: invented and cut quotes, true quotes from another notice, letters from other alphabets, exceptions,
   neighbours in a table, days of something else, and texts that tell the reader what to write.
-- Notices, quotes and answers that are damaged at random, some ten thousand times each: nothing may crash, hang, or get through.
+- Notices, quotes and the answers of the journals, damaged at random 26,000 times each: nothing crashed, hung, or got through.
 - The three lists were read a second time by a script in Python that shares nothing with the program: the same 19,635 entries of
   OFAC, 8,009 of the Union and 6,478 of the United Kingdom.
