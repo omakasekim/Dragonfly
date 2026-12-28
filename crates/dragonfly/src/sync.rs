@@ -340,6 +340,18 @@ mod tests {
     }
 
     #[test]
+    fn the_terms_of_every_source_are_in_the_documents() {
+        let page = include_str!("../../../docs/sources.md");
+        for s in &SOURCES {
+            assert!(page.contains(&format!("`{}`", s.name)), "docs/sources.md says nothing about {}", s.name);
+        }
+        // What does not come with sync.
+        for name in ["Federal Register", "EUR-Lex", "OECD", "UN Comtrade", "Comext", "Global Trade Alert", "import series"] {
+            assert!(page.contains(name), "docs/sources.md says nothing about {name}");
+        }
+    }
+
+    #[test]
     fn wrong_wishes() {
         let d = tempfile::tempdir().unwrap();
         let store = Store::open(d.path()).unwrap();

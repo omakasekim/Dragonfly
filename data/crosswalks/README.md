@@ -1,6 +1,10 @@
 # Crosswalks
 
-One name for the same thing, whatever a source calls it. These tables are compiled into the program.
+One name for the same thing, whatever a source calls it. All but `comtrade-areas.csv` are compiled into the program.
+
+They hold codes, and nothing of the data that go by them. The first two are made of numbers and letters that everybody needs to
+read a source at all; the names and descriptions in them are ours. The two about goods are derived from files of Eurostat, whose
+licence allows that if the source is named.
 
 ## countries.csv
 
@@ -29,8 +33,11 @@ Taiwan is not in the statistics of the United Nations under its name: UN Comtrad
 
 ## comtrade-areas.csv
 
-The numbers of UN Comtrade that are no country of today: the world, groups, areas "not elsewhere specified", bunkers, and
-countries that have ended.
+The numbers of UN Comtrade that are no country of today: the world, groups, places that a reporter does not name, supplies for
+ships, countries that have ended, and second numbers of countries that have another one in `countries.csv`. The program does not
+need them; `scripts/check-countries.py` does, to find a number that nobody knows. The descriptions are in our own words, because
+[the terms](https://uncomtrade.org/docs/policy-on-comtrade-data-use/) of UN Comtrade do not clearly allow passing on more than
+the numbers.
 
 ## hs6.csv
 

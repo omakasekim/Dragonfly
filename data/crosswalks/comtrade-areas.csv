@@ -1,68 +1,68 @@
-comtrade,kind,name
-0,world,World
-58,former,Belgium-Luxembourg (...1998)
-80,unspecified,Br. Antarctic Terr.
-97,group,European Union
-129,unspecified,"Caribbean, nes"
-158,again,"Taiwan, Province of China"
-175,former,Mayotte (Overseas France)
-200,former,Czechoslovakia (...1992)
-221,unspecified,"Eastern Europe, nes"
-230,former,Ethiopia (...1992)
-250,again,Metropolitan France
-254,former,French Guiana (Overseas France)
-278,former,Dem. Rep. of Germany (...1990)
-280,former,Fed. Rep. of Germany (...1990)
-290,unspecified,"Northern Africa, nes"
-312,former,Guadeloupe (Overseas France)
-356,former,India (...1974)
-457,former,Sarawak
-459,former,Peninsula Malaysia (...1963)
-461,former,Sabah (...1963)
-471,unspecified,"CACM, nes"
-472,unspecified,"Africa CAMEU region, nes"
-473,unspecified,"LAIA, nes"
-488,unspecified,Midway Islands
-527,unspecified,"Oceania, nes"
-530,former,Netherlands Antilles (...2010)
-532,former,Netherlands Antilles and Aruba (...1985)
-536,unspecified,Neutral Zone
-568,unspecified,"Other Europe, nes"
-577,unspecified,"Other Africa, nes"
-578,again,"Norway, excluding Svalbard and Jan Mayen"
-582,former,Pacific Isds (...1991)
-588,former,East and West Pakistan (...1971)
-590,former,"Panama, excl.Canal Zone (...1977)"
-592,former,Panama-Canal-Zone (...1977)
-636,unspecified,"Rest of America, nes"
-637,unspecified,"North America and Central America, nes"
-638,former,Réunion (Overseas France)
-647,former,Ryukyu Isd
-658,former,"Saint Kitts, Nevis and Anguilla (...1980)"
-697,unspecified,"Europe EFTA, nes"
-698,former,"Sikkim, Protectorate of India (...1974)"
-711,former,Southern African Customs Union (...1999)
-717,former,Rhodesia Nyas (...1964)
-720,former,Dem. Yemen (...1990)
-736,former,Sudan (...2011)
-756,again,Switzerland
-810,former,USSR (...1990)
-830,unspecified,Channel Islands
-835,former,Tanganyika (...1964)
-836,former,Zanzibar and Pemba Isd (...1964)
-837,unspecified,Bunkers
-838,unspecified,Free Zones
-839,unspecified,Special Categories
-840,again,United States of America
-841,former,USA and Puerto Rico (...1980)
-849,unspecified,US Misc. Pacific Isds
-850,former,US Virgin Isds (...1980)
-866,former,Dem. Rep. of Vietnam (...1974)
-868,former,Rep. of Vietnam (...1974)
+comtrade,kind,what
+0,world,the whole world
+58,former,"Belgium and Luxembourg together, until 1998"
+80,unspecified,British Antarctic Territory
+97,group,the European Union
+129,unspecified,somewhere in the Caribbean
+158,again,"Taiwan, under the number of ISO 3166-1"
+175,former,Mayotte as a part of France overseas
+200,former,"Czechoslovakia, until 1992"
+221,unspecified,somewhere in Eastern Europe
+230,former,"Ethiopia with Eritrea, until 1992"
+250,again,France without its overseas areas
+254,former,French Guiana as a part of France overseas
+278,former,"East Germany, until 1990"
+280,former,"West Germany, until 1990"
+290,unspecified,somewhere in Northern Africa
+312,former,Guadeloupe as a part of France overseas
+356,former,"India without Sikkim, until 1974"
+457,former,Sarawak alone
+459,former,"the Malay Peninsula, until 1963"
+461,former,"Sabah, until 1963"
+471,unspecified,somewhere in the Central American Common Market
+472,unspecified,somewhere in the customs union of Central Africa
+473,unspecified,somewhere in the Latin American Integration Association
+488,unspecified,Midway
+527,unspecified,somewhere in Oceania
+530,former,"the Netherlands Antilles, until 2010"
+532,former,"the Netherlands Antilles with Aruba, until 1985"
+536,unspecified,the neutral zone between Iraq and Saudi Arabia
+568,unspecified,somewhere else in Europe
+577,unspecified,somewhere else in Africa
+578,again,Norway without Svalbard and Jan Mayen
+582,former,"the Pacific islands under American trusteeship, until 1991"
+588,former,"Pakistan with Bangladesh, until 1971"
+590,former,"Panama without the Canal Zone, until 1977"
+592,former,"the Panama Canal Zone, until 1977"
+636,unspecified,somewhere else in America
+637,unspecified,somewhere in North or Central America
+638,former,Réunion as a part of France overseas
+647,former,the Ryukyu Islands under American administration
+658,former,"Saint Kitts and Nevis with Anguilla, until 1980"
+697,unspecified,somewhere in the European Free Trade Association
+698,former,"Sikkim, until 1974"
+711,former,"the Southern African Customs Union, until 1999"
+717,former,"Rhodesia and Nyasaland, until 1964"
+720,former,"South Yemen, until 1990"
+736,former,"Sudan with South Sudan, until 2011"
+756,again,Switzerland without Liechtenstein
+810,former,"the Soviet Union, until 1990"
+830,unspecified,the Channel Islands
+835,former,"Tanganyika, until 1964"
+836,former,"Zanzibar and Pemba, until 1964"
+837,unspecified,fuel and supplies for ships and aircraft
+838,unspecified,free zones
+839,unspecified,goods that are secret or cannot be assigned
+840,again,the United States without Puerto Rico and the Virgin Islands
+841,former,"the United States with Puerto Rico, until 1980"
+849,unspecified,small American islands in the Pacific
+850,former,"the American Virgin Islands, until 1980"
+866,former,"North Vietnam, until 1974"
+868,former,"South Vietnam, until 1974"
 872,unspecified,Wake Island
-879,unspecified,"Western Asia, nes"
-886,former,Arab Rep. of Yemen (...1990)
-890,former,Yugoslavia (...1991)
-891,former,Serbia and Montenegro (...2005)
-899,unspecified,"Areas, nes"
-975,group,ASEAN
+879,unspecified,somewhere in Western Asia
+886,former,"North Yemen, until 1990"
+890,former,"Yugoslavia, until 1991"
+891,former,"Serbia and Montenegro, until 2005"
+899,unspecified,somewhere that the reporter does not name
+975,group,the Association of Southeast Asian Nations

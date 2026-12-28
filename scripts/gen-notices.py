@@ -19,10 +19,20 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 OUT = REPO / "THIRD-PARTY-NOTICES.txt"
-TARGETS = ("aarch64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu")
+TARGETS = (
+    "aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
+)
 DUCKDB = REPO / "licences" / "DuckDB.txt"
 NAMES = re.compile(r"^(un)?(licen[cs]e|copying|copyright|notice)", re.I)
 SKIP = {".rs", ".toml", ".py", ".sh", ".html"}
+# What data/crosswalks/README.md says about them, for whoever has only the program.
+DATA = """Data compiled into dragonfly:
+
+The tables of goods and industries (hs6.csv and hs6-editions.csv in data/crosswalks) are derived from
+CN.txt, CN8-PRED-SUCC.txt, CN8-CPA21.txt and CN8-BEC5.txt, which Eurostat publishes about the Combined
+Nomenclature. Source: Eurostat, (c) European Union, licensed under the Creative Commons Attribution 4.0
+International licence, https://creativecommons.org/licenses/by/4.0/. They were shortened to six digits
+and joined. Eurostat is not responsible for the result."""
 
 
 def metadata(target):
@@ -102,11 +112,15 @@ def build():
     ]
     out += [f"  {a} ({b}){' ' + c if c else ''}" for a, b, c in rows]
     out += ["", "SQLite, compiled into dragonfly through libsqlite3-sys, is in the public domain."]
+    derived = {f.name for f in (REPO / "data" / "crosswalks").glob("hs6*.csv")}
+    if any(name not in DATA for name in derived):
+        sys.exit("a table of goods in data/crosswalks is not named in DATA of this script")
     duckdb = DUCKDB.read_text(encoding="utf-8")
     version = re.search(r"^version=(\S+)", (REPO / "scripts" / "duckdb.sh").read_text(encoding="utf-8"), re.M)[1]
     if not duckdb.startswith(f"DuckDB {version} "):
         sys.exit(f"{DUCKDB.name} is not about DuckDB {version}: run scripts/duckdb-licences.py")
     out += ["The library of DuckDB brings its own list, at the end."]
+    out += ["", DATA]
     if bare:
         out += [
             "",
