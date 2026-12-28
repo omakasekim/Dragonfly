@@ -1317,7 +1317,7 @@ impl<'a> Court<'a> {
         let mut words: Vec<String> = Vec::new();
         let mut add = |w: &str| {
             let w = w.trim().to_string();
-            if !w.is_empty() && !words.contains(&w) {
+            if !w.is_empty() && !words.contains(&w) && !self.only_points(&w) {
                 words.push(w);
             }
         };
@@ -1403,6 +1403,69 @@ impl<'a> Court<'a> {
                 ));
             }
         }
+    }
+
+    /// "Except as provided in headings 9903.05.02-9903.05.09 and in subdivision (a)(ii) of this note": that names no goods. What
+    /// it points at stands in this notice and is told by itself.
+    fn only_points(&self, words: &str) -> bool {
+        static PLACES: LazyLock<Regex> = LazyLock::new(|| {
+            Regex::new(
+                r"(?x)\b(?:sub)?headings?\ 99\d\d[\d.,\ -]*(?:(?:and|or|through|to)\ 99\d\d[\d.,\ -]*)*
+                  |\b(?:sub)?(?:divisions?|paragraphs?|sections?)\ (?:\(\w{1,5}\))+(?:(?:,|\ and|\ or|\ through|\ to|,\ and)\ (?:\(\w{1,5}\))+)*
+                  |\bthis\ (?:sub)?(?:division|paragraph|section|chapter|note)\b
+                  |\b(?:u\.?s\.?\ )?notes?\ \d{1,3}(?:\(\w{1,5}\))*",
+            )
+            .expect("a pattern")
+        });
+        const PLAIN: &[&str] = &[
+            "except",
+            "excepting",
+            "excluding",
+            "other",
+            "than",
+            "with",
+            "the",
+            "exception",
+            "of",
+            "as",
+            "for",
+            "in",
+            "and",
+            "or",
+            "to",
+            "by",
+            "under",
+            "otherwise",
+            "provided",
+            "described",
+            "specified",
+            "set",
+            "forth",
+            "covered",
+            "classified",
+            "products",
+            "articles",
+            "goods",
+            "those",
+            "that",
+            "are",
+            "is",
+        ];
+        let low = Low::of(words).text;
+        let here = |n: &String| {
+            let (a, b) = (format!("{n}. ("), format!("{n}.("));
+            self.text().blocks.iter().any(|t| {
+                let t = t.text.trim_start_matches(['“', '"', '‘']);
+                t.starts_with(&a) || t.starts_with(&b)
+            })
+        };
+        PLACES.is_match(&low)
+            && notes_of_chapter_99(&low).iter().all(here)
+            && PLACES
+                .replace_all(&low, " ")
+                .split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .all(|w| PLAIN.contains(&w))
     }
 
     /// The headings that the measure excepts, each with its row.
