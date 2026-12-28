@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Country, Hs6, HsRevision, Maybe, Period, Provenance, Range, ShockId, TradeSeries};
+use crate::{Country, Hs6, HsRevision, Maybe, Month, Period, Provenance, Range, ShockId, TradeSeries};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -29,7 +29,7 @@ pub enum Strength {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
-    /// Such as `second_leg`. All of them are explained in docs/method.md.
+    /// Such as `second_leg`. All of them are explained in docs/trade.md.
     pub name: String,
     /// Whether the answer speaks for the alert. Unknown if the numbers for it are missing.
     pub passed: Maybe<bool>,
@@ -49,8 +49,20 @@ pub struct Basis {
     pub threshold: f64,
     /// Freight and insurance as a share of the value without them: 0.06 is 6 %. Unknown where no import was needed.
     pub freight: Maybe<Range>,
-    /// The first is the direct trade. A month that the reporter has not published stands there as unknown.
+    /// What all other third countries together got from the origin. Unknown where nothing was compared with them.
+    pub others: Maybe<BeforeAfter>,
+    /// For a surge: the direct trade; origin to intermediary; intermediary to destination as each of the two reports it;
+    /// and origin to intermediary once more, as the other side reports it. For a mirror gap: what the one says it has
+    /// sent, and what the other says has arrived. A month that the reporter has not published stands there as unknown.
     pub series: Vec<TradeSeries>,
+}
+
+/// Dollars a month, in the mean of the baseline and of the judged months.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BeforeAfter {
+    pub before: f64,
+    pub after: f64,
 }
 
 /// Something unusual in the reported trade. It is no proof that anybody broke a law: trade moves for many reasons.
@@ -68,8 +80,11 @@ pub struct EvasionAlert {
     pub destination: Country,
     /// `None` for a gap between the two countries themselves.
     pub intermediary_country: Option<Country>,
-    /// When it was seen.
+    /// The months in which it was seen.
     pub period: Period,
+    /// The numbers up to this month were the first to show it, and all later ones have shown it too. Unknown where only one
+    /// span of months was looked at.
+    pub first_seen: Maybe<Month>,
     /// What one side reports and the other does not, after freight and insurance. A range, because the margin is one.
     pub mirror_gap_usd: Maybe<Range>,
     pub z_score_vs_baseline: Maybe<f64>,
@@ -81,8 +96,8 @@ pub struct EvasionAlert {
     pub checks: Vec<Check>,
     /// How many countries were looked at in the search that found this one.
     pub tested: u32,
-    /// How many of them such a search flags where nothing has happened. It was measured at other times and goods, because
-    /// trade does not follow a bell curve.
+    /// How many of them such a search flags with this strength or more where nothing has happened. It was measured at other
+    /// times and goods, because trade does not follow a bell curve.
     pub expected_by_chance: Maybe<f64>,
     pub basis: Basis,
     /// What this result does not know, one plain sentence each.
@@ -108,6 +123,7 @@ mod tests {
             destination: "USA".parse().unwrap(),
             intermediary_country: Some("VNM".parse().unwrap()),
             period: "2026-01..2026-06".parse().unwrap(),
+            first_seen: Maybe::Known("2026-02".parse().unwrap()),
             mirror_gap_usd: Maybe::unknown("no mirror was asked for"),
             z_score_vs_baseline: Maybe::Known(4.2),
             rerouting_absorption_ratio: Maybe::Known(0.4),
@@ -125,6 +141,7 @@ mod tests {
                 judged: "2026-01..2026-06".parse().unwrap(),
                 threshold: 3.0,
                 freight: Maybe::unknown("no import was needed"),
+                others: Maybe::Known(BeforeAfter { before: 7.5e6, after: 8e6 }),
                 series: vec![],
             },
             notes: vec![],
