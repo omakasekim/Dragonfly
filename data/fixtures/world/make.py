@@ -2,7 +2,8 @@
 """Writes the files of the made-up world beside this script, and what has to come out of them.
 
 It is the second opinion of the tests: every expected number is worked out here with exact fractions, by other means than
-in the program, and written as a fraction. Nothing here describes the real world. `python3 make.py` writes the files anew;
+in the program, and written as a fraction. Only what a tariff does to trade is no fraction, because there are powers in it:
+that is worked out with 60 digits. Nothing here describes the real world. `python3 make.py` writes the files anew;
 `python3 make.py --check` says whether they are what it would write.
 """
 
@@ -12,10 +13,13 @@ import json
 import sys
 import zipfile
 from datetime import date, timedelta
+from decimal import Decimal as D
+from decimal import getcontext
 from fractions import Fraction as F
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+getcontext().prec = 60
 
 # The United States and four tiny islands with an invented industry. TKL makes chips, the USA puts a tariff on them, NIU is
 # the way around, NFK digs and melts the metal for all, SPM looks on.
@@ -92,8 +96,7 @@ def wages(cell):
 TARIFF = F(1, 4)
 IN_FORCE = (2025, 7)
 # Millions of US dollars in the year before it. The elasticity is the one of the trade with the duty in its value, as CEPII
-# gives it; without the duty, which is what the seller gets and what stands in the table, the exponent is one less:
-# change = (1 + tariff) ** (elasticity - 1) - 1. With whole numbers as elasticities the results stay fractions.
+# gives it; without the duty, which is what the seller gets and what stands in the table, the exponent is one less.
 GOODS = {"854231": {"usd": 300, "elasticity": -4}, "854232": {"usd": 150, "elasticity": -2}}
 # Smartphones: made by the same industry, on the same way, and no tariff on them.
 OTHERS = {"851713": 50}
@@ -235,12 +238,92 @@ def text(f):
     return f"{f.numerator}/{f.denominator}" if f.denominator != 1 else str(f.numerator)
 
 
+# How much of the source's exponent comes true at least, most likely and at most. docs/method.md says why.
+CAME_TRUE = {"least": F(1, 10), "likely": F(1, 4), "most": F(1)}
+
+
+def decimal(f):
+    return D(f.numerator) / D(f.denominator)
+
+
+def tariff(code, came_true):
+    """The part of the trade in these goods from TKL to the USA that the tariff takes away, and by how much the Americans pay
+    more for one unit of it, because they buy less of it. They spend as much on such goods as before."""
+    year = yearly()
+    sold = year["TKL", "USA", code]
+    imported = sum(v for (_, to, good), v in year.items() if (to, good) == ("USA", code))
+    # Of all electronics that Americans get, this part comes from abroad.
+    got = {c: sum(Z[(c, "C26"), ("USA", i)] for i in INDUSTRIES) + FINAL[c, "C26"].get("USA", 0) for c in COUNTRIES}
+    part = decimal(F(sold, imported) * (1 - got["USA"] / sum(got.values())))
+    up = 1 + decimal(TARIFF)
+    exponent = decimal((GOODS[code]["elasticity"] - 1) * came_true)
+    basket = 1 - part + part * up ** (exponent + 1)
+    return 1 - up**exponent / basket, (basket ** (1 / (exponent + 1)) - 1) / part
+
+
+def passed_on(z, x, row, lost_z):
+    """The other direction: who makes less because the lost deliveries of `row` are missing, and who then misses the products
+    of those. Taken apart into its orders, and once more without counting twice."""
+    n = len(x)
+    turned = lambda m: [list(column) for column in zip(*m)]
+    less = lambda m: [[F(i == j) - v for j, v in enumerate(r)] for i, r in enumerate(m)]
+    a = turned(coefficients(z, x))
+    missing = [lost_z.get(j, F(0)) / x[j] if x[j] else F(0) for j in range(n)]
+    whole, second = solve(less(a), missing), times(a, missing)
+    smaller = [list(r) for r in z]
+    for j, v in lost_z.items():
+        smaller[row][j] -= v
+    once = solve(less(turned(coefficients(smaller, x))), missing)
+    money = lambda v: [-part * out for part, out in zip(v, x)]
+    rest = [w - f - s for w, f, s in zip(whole, missing, second)]
+    return {"first": money(missing), "second": money(second), "rest": money(rest), "all": money(whole)}, money(once)
+
+
+def story(z, final, x, absorbed):
+    """What the program has to find out about the tariff itself, from the customs statistics to the industries: at least, most
+    likely and at most, in both directions. And the most likely case again after what went around."""
+    n, chips, america = len(x), CELLS.index(("TKL", "C26")), CELLS.index(("USA", "C26"))
+    named = lambda v: {f"{c}_{i}": digits(f) for (c, i), f in zip(CELLS, v)}
+    digits = lambda f: format(decimal(f), ".30g")
+
+    def both_ways(lost):
+        # Chips are only used to build something of them.
+        down = [-lost if i == chips else F(0) for i in range(n)]
+        orders, once = passed_on(z, x, chips, {america: lost})
+        return {
+            "demand": {"orders": {k: named(v) for k, v in spread(z, x, down).items()},
+                       "once": named(extracted(z, final, x, chips, {america: lost}, 0))},
+            "supply": {"orders": {k: named(v) for k, v in orders.items()}, "once": named(once)},
+        }
+
+    out = {"absorbed": text(absorbed)}
+    for case, came_true in CAME_TRUE.items():
+        parts = {code: tariff(code, came_true) for code in GOODS}
+        # In this world customs and table agree about the size of the trade.
+        base = {code: decimal(g["usd"] / USD_PER_EUR) for code, g in GOODS.items()}
+        lost = F(sum(base[code] * parts[code][0] for code in GOODS))
+        cost = F(sum(base[code] * parts[code][1] for code in GOODS))
+        a = coefficients(z, x)
+        dearer = [cost / x[i] if i == america else F(0) for i in range(n)]
+        out[case] = {
+            "lost_parts": {code: digits(F(parts[code][0])) for code in GOODS},
+            "lost_mio_eur": digits(lost),
+            **both_ways(lost),
+            "dearer_products": named(solve([[F(i == j) - a[j][i] for j in range(n)] for i in range(n)], dearer)),
+        }
+        if case == "likely":
+            out["after"] = both_ways(lost * (1 - absorbed))
+    return out
+
+
 def expected():
     x = [F(X[c]) for c in CELLS]
     z = [[Z[s, b] for b in CELLS] for s in CELLS]
     final = [F(sum(FINAL[c].values())) for c in CELLS]
     chips, america = CELLS.index(("TKL", "C26")), CELLS.index(("USA", "C26"))
     names = [f"{c}_{i}" for c, i in CELLS]
+    # A round loss for the tests of the tables alone: what a seller too small to be missed would lose if all of the source's
+    # exponent came true. With whole numbers as elasticities it is a fraction.
     goods = {}
     lost = F(0)
     for code, g in GOODS.items():
@@ -289,8 +372,11 @@ def expected():
             }
     gap = mean(("TKL", "NIU", "854231"), windows["2026-01..2026-06"]) * (1 + FREIGHT) * (1 - SEEN_IN_NIU)
     absorption = F(trade["854231"]["2026-01..2026-06"]["out_of_NIU_of_drop"])
+    # Of what both goods together have lost. Nothing of the other one went around.
+    around = F(trade["854231"]["2026-01..2026-06"]["surge_out_of_NIU_kusd"])
+    fallen = sum(F(trade[good]["2026-01..2026-06"]["drop_kusd"]) for good in GOODS)
     return {
-        "about": "Made up. Fractions are exact; millions of euros unless something else is said.",
+        "about": "Made up. Fractions are exact, decimals have 30 digits; millions of euros unless something else is said.",
         "goods": goods,
         "lost_demand": text(lost),
         "orders": {k: named(v) for k, v in orders.items()},
@@ -304,6 +390,7 @@ def expected():
         "mirror_gap_TKL_NIU_854231_kusd": text(gap),
         "absorption": text(absorption),
         "orders_dampened": named([v * (1 - absorption) for v in orders["all"]]),
+        "story": story(z, final, x, around / fallen),
     }
 
 
@@ -366,12 +453,16 @@ def elasticities():
     return "HS6,zero,positive,sigma\n" + "".join(f"{c},0,0,{g['elasticity']}\n" for c, g in GOODS.items())
 
 
+def yearly():
+    """The trade of the year of the table: from, to, good, and thousands of dollars."""
+    year = {f: sum(fob(f, (YEAR, m)) for m in range(1, 13)) for f in FLOWS}
+    return year | {("TKL", "USA", code): usd * 1000 for code, usd in OTHERS.items()}
+
+
 def baci():
     """As CEPII's BACI comes: a zip with a file for each year, here only one. Thousands of dollars and tons."""
     lines = ["t,i,j,k,v,q"]
-    year = {f: sum(fob(f, (YEAR, m)) for m in range(1, 13)) for f in FLOWS}
-    year |= {("TKL", "USA", code): usd * 1000 for code, usd in OTHERS.items()}
-    for (origin, to, good), value in sorted(year.items(), key=lambda f: (COMTRADE[f[0][0]], COMTRADE[f[0][1]], f[0][2])):
+    for (origin, to, good), value in sorted(yearly().items(), key=lambda f: (COMTRADE[f[0][0]], COMTRADE[f[0][1]], f[0][2])):
         lines.append(f"{YEAR},{COMTRADE[origin]},{COMTRADE[to]},{good},{value:.3f},{value / USD_PER_KG:.3f}")
     names = "code,description\n" + "".join(f'{code},"{name}"\n' for code, name in CALLED.items())
     return {
