@@ -97,6 +97,12 @@ IN_FORCE = (2025, 7)
 GOODS = {"854231": {"usd": 300, "elasticity": -4}, "854232": {"usd": 150, "elasticity": -2}}
 # Smartphones: made by the same industry, on the same way, and no tariff on them.
 OTHERS = {"851713": 50}
+# In words of our own: the texts of the Harmonized System belong to the World Customs Organization.
+CALLED = {
+    "851713": "Telephones: smartphones",
+    "854231": "Integrated circuits: processors and controllers, also with memories, amplifiers or clocks on the same chip",
+    "854232": "Integrated circuits: memories",
+}
 # A euro is 1.25 US dollars, every day.
 USD_PER_EUR = F(5, 4)
 # Chips are only ever bought to build something of them, and smartphones to be used.
@@ -367,7 +373,11 @@ def baci():
     year |= {("TKL", "USA", code): usd * 1000 for code, usd in OTHERS.items()}
     for (origin, to, good), value in sorted(year.items(), key=lambda f: (COMTRADE[f[0][0]], COMTRADE[f[0][1]], f[0][2])):
         lines.append(f"{YEAR},{COMTRADE[origin]},{COMTRADE[to]},{good},{value:.3f},{value / USD_PER_KG:.3f}")
-    return {f"BACI_HS22_Y{YEAR}_V202601.csv": "\n".join(lines) + "\n"}
+    names = "code,description\n" + "".join(f'{code},"{name}"\n' for code, name in CALLED.items())
+    return {
+        f"BACI_HS22_Y{YEAR}_V202601.csv": "\n".join(lines) + "\n",
+        "product_codes_HS22_V202601.csv": names,
+    }
 
 
 def ecb():

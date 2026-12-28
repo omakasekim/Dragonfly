@@ -7,6 +7,7 @@ pub mod doctor;
 pub mod engine;
 pub mod facts;
 pub mod format;
+pub mod goods;
 pub mod home;
 pub mod mcp;
 pub mod proc;
