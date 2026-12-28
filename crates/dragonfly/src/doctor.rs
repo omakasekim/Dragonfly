@@ -1,6 +1,7 @@
 //! `dragonfly doctor`: what is here, what is missing, what it is needed for, and how to get it. It asks no server.
 
 use dragonfly_core::{Store, now};
+use dragonfly_model::{icio, market};
 use dragonfly_sense::gdelt::{self, Stream};
 use serde::{Deserialize, Serialize};
 
@@ -90,6 +91,14 @@ pub fn look(opened: &Result<Store, String>, runs: usize) -> Vec<Finding> {
                 add(State::Ok, &what, format!("{}, {}, fetched {age}", count(d.len(), "document"), size(bytes)));
             }
             Err(e) => add(State::Wrong, &what, e.0),
+        }
+    }
+    // Files of one's own are nothing that anybody misses.
+    for (source, what) in [(icio::SOURCE, "tables of the OECD"), (market::OWN, "series of your own")] {
+        match store.documents_of(source) {
+            Ok(d) if d.is_empty() => {}
+            Ok(d) => add(State::Ok, what, count(d.len(), "file")),
+            Err(e) => add(State::Wrong, what, e.0),
         }
     }
     add(State::Ok, "runs", if runs == 0 { "none yet: try dragonfly demo".into() } else { count(runs, "run") });

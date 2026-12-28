@@ -1,14 +1,14 @@
-//! `dragonfly sync`.
+//! `dragonfly sync` and `dragonfly import`.
 
 use std::io::IsTerminal;
 use std::path::Path;
 
 use dragonfly_core::{Failure, Maybe, Store, Web};
-use dragonfly_model::sources::import_icio;
+use dragonfly_model::{market, sources};
 use serde_json::json;
 
 use super::out::{Ticker, ask, print_json, say, show};
-use super::{CANNOT, NO, YES};
+use super::{CANNOT, NO, Own, YES};
 use crate::doc::{Block, Table, t};
 use crate::sync::{self, Offer, Wish};
 use crate::text::{and, line, size};
@@ -104,19 +104,28 @@ fn offered(all: &[sync::Offered]) -> Vec<Block> {
     out
 }
 
-/// Takes in a table of the OECD that the user has downloaded.
-pub fn import(store: &Store, file: &Path, json: bool) -> Result<u8, Failure> {
-    let there = import_icio(store, file)?;
+/// Takes in a file of the user.
+pub fn import(store: &Store, what: Own, file: &Path, json: bool) -> Result<u8, Failure> {
+    let there = match what {
+        Own::Icio => sources::import_icio(store, file)?,
+        Own::Series => sources::import_series(store, file)?,
+    };
     let of = json!({"source": there.provenance.source, "sha256": there.provenance.sha256});
     store.audit("user", "import", of)?;
     if json {
         print_json(&there.provenance);
-    } else {
-        let years: Vec<String> = dragonfly_model::icio::years(&there)?.iter().map(i16::to_string).collect();
-        show(&[Block::Paragraph(t(format!(
-            "The table of the OECD for {} is stored. --table icio computes with it.",
-            and(&years)
-        )))]);
+        return Ok(YES);
     }
+    let said = match what {
+        Own::Icio => {
+            let years: Vec<String> = dragonfly_model::icio::years(&there)?.iter().map(i16::to_string).collect();
+            format!("The table of the OECD for {} is stored. --table icio computes with it.", and(&years))
+        }
+        Own::Series => {
+            let names: Vec<String> = market::own(&there)?.iter().map(|l| line(&l.name, 60)).collect();
+            format!("Stored: {}. The report of a shock shows what they did around its day.", and(&names))
+        }
+    };
+    show(&[Block::Paragraph(t(said))]);
     Ok(YES)
 }

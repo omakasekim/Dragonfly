@@ -84,9 +84,12 @@ enum Command {
         /// Do not ask before fetching
         #[arg(long, short)]
         yes: bool,
-        /// Take a table of the OECD from this file, which you have downloaded yourself, and fetch nothing
-        #[arg(long, value_name = "FILE", conflicts_with_all = ["sources", "days", "until", "year", "yes"])]
-        table: Option<PathBuf>,
+    },
+    /// Take in a file of your own: a table of the OECD, or series to hold beside the model
+    Import {
+        what: Own,
+        /// It is copied, and stays where it is
+        file: PathBuf,
     },
     /// Show the tension between two countries, or all spikes of a day
     Sense {
@@ -232,6 +235,14 @@ struct Search {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
+enum Own {
+    /// An inter-country input-output table that you have downloaded from the OECD: a CSV file or the archive
+    Icio,
+    /// Prices or other series: a CSV file with a column `date` and one for each series
+    Series,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
 enum Publisher {
     Figaro,
     Icio,
@@ -301,8 +312,8 @@ fn run(here: &Here, command: Command) -> Result<u8, Failure> {
             }
             Ok(if found.iter().any(|f| f.state == State::Wrong) { NO } else { YES })
         }
-        Command::Sync { table: Some(file), .. } => get::import(&here.store()?, &file, json),
-        Command::Sync { sources, days, until, year, yes, table: None } => {
+        Command::Import { what, file } => get::import(&here.store()?, what, &file, json),
+        Command::Sync { sources, days, until, year, yes } => {
             if here.offline || here.made_up {
                 let why = if here.offline { "--offline forbids it" } else { "the made-up world has none" };
                 return Err(Failure(format!("sync asks servers, and {why}")));
