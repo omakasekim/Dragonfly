@@ -182,9 +182,11 @@ pub fn markdown(title: &str, blocks: &[Block]) -> String {
 
 fn markdown_table(t: &Table) -> String {
     let row = |cells: &mut dyn Iterator<Item = String>| format!("| {} |", cells.collect::<Vec<_>>().join(" | "));
+    // Without a line of heads and one of dashes it would be no table for anybody.
+    let n = t.rows.iter().map(Vec::len).chain([t.head.len()]).max().unwrap_or(0);
     let mut out = vec![
-        row(&mut t.head.iter().map(|h| escape(h))),
-        row(&mut (0..t.head.len()).map(|i| if i < t.left { "---".into() } else { "---:".into() })),
+        row(&mut (0..n).map(|i| t.head.get(i).map_or(String::new(), |h| escape(h)))),
+        row(&mut (0..n).map(|i| if i < t.left { "---".into() } else { "---:".into() })),
     ];
     out.extend(t.rows.iter().map(|r| row(&mut r.iter().map(|c| escape(c)))));
     out.join("\n")

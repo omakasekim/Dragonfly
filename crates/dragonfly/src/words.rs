@@ -1,8 +1,8 @@
 //! Names of countries, goods and measures as they stand in a sentence.
 
 use dragonfly_core::{
-    AlertKind, Channel, Date, Economy, Instrument, Magnitude, Party, PolicyShock, Registry, Sector, Strength,
-    TradeDirection,
+    AlertKind, Channel, Date, Economy, Instrument, Magnitude, Month, Party, Period, PolicyShock, Registry, Sector,
+    Strength, TradeDirection,
 };
 
 use crate::format::number;
@@ -27,6 +27,25 @@ pub fn capital(s: &str) -> String {
 /// `1 July 2025`.
 pub fn day(d: Date) -> String {
     d.strftime("%-d %B %Y").to_string()
+}
+
+/// `July 2025`.
+pub fn month(m: Month) -> String {
+    m.first_day().strftime("%B %Y").to_string()
+}
+
+/// `January to June 2026`, `July 2025 to June 2026`, `2025`.
+pub fn months(p: Period) -> String {
+    let (a, b) = (p.first(), p.last());
+    if a == b {
+        month(a)
+    } else if Period::year(a.year()) == Some(p) {
+        a.year().to_string()
+    } else if a.year() == b.year() {
+        format!("{} to {}", a.first_day().strftime("%B"), month(b))
+    } else {
+        format!("{} to {}", month(a), month(b))
+    }
 }
 
 /// `computers and electronics (C26)`.
@@ -129,16 +148,24 @@ pub fn registry(r: Registry) -> &'static str {
 
 pub fn alert(k: AlertKind) -> &'static str {
     match k {
-        AlertKind::IntermediarySurge => "A third country suddenly gets more",
-        AlertKind::MirrorGap => "Two countries report the same trade differently",
+        AlertKind::IntermediarySurge => "it suddenly gets more",
+        AlertKind::MirrorGap => "the two report the same trade differently",
+    }
+}
+
+pub fn strength_name(s: Strength) -> &'static str {
+    match s {
+        Strength::Weak => "weak",
+        Strength::Moderate => "moderate",
+        Strength::Strong => "strong",
     }
 }
 
 pub fn strength(s: Strength) -> &'static str {
     match s {
         Strength::Weak => "weak: at least one check speaks against it",
-        Strength::Moderate => "moderate: no check speaks against it, but it is not known what was sent on",
-        Strength::Strong => "strong: every check that could be made speaks for it, on both legs of the way",
+        Strength::Moderate => "moderate: no check speaks against it, but not everything that matters is known",
+        Strength::Strong => "strong: every check that could be made speaks for it",
     }
 }
 

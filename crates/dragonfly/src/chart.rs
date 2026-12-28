@@ -23,12 +23,16 @@ pub fn esc(s: &str) -> String {
 
 /// A table. The first `left` columns are text, the others numbers.
 pub fn table(head: &[&str], rows: &[Vec<String>], left: usize) -> String {
-    let mut out = String::from("<div class=\"wide\"><table><thead><tr>");
+    let mut out = String::from("<div class=\"wide\"><table>");
     let class = |i: usize| if i < left { "" } else { " class=\"n\"" };
-    for (i, h) in head.iter().enumerate() {
-        let _ = write!(out, "<th scope=\"col\"{}>{}</th>", class(i), esc(h));
+    if !head.is_empty() {
+        out.push_str("<thead><tr>");
+        for (i, h) in head.iter().enumerate() {
+            let _ = write!(out, "<th scope=\"col\"{}>{}</th>", class(i), esc(h));
+        }
+        out.push_str("</tr></thead>");
     }
-    out.push_str("</tr></thead><tbody>");
+    out.push_str("<tbody>");
     for r in rows {
         out.push_str("<tr>");
         for (i, c) in r.iter().enumerate() {

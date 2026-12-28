@@ -5,18 +5,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dragonfly_core::{
-    AlertKind, ContagionReport, Date, EvasionAlert, Evidence, Hs6, Impact, Maybe, Mode, Month, PolicyShock, Provenance,
-    Range, Reading, Side, TradeSeries,
-};
+use dragonfly_core::{Date, Evidence, Maybe, PolicyShock, Provenance, Range};
 use dragonfly_sense::tension::{Tension, Verdict};
 
-use crate::chart::{Bar, Line};
-use crate::doc::{Bars, Block, Lines, Span, Table, Text, Tile, t};
-use crate::facts::{Facts, Show};
-use crate::format::{self, maybe, number, percent};
-use crate::text::{and, count, line, size};
-use crate::words::{self, the};
+use crate::doc::{Block, Span, Table, Text, Tile, t};
+use crate::facts::Facts;
+use crate::format::{maybe, number};
+use crate::goods::Goods;
+use crate::text::{count, line, size};
+use crate::words;
+
+mod contagion;
+mod ways;
+
+pub use contagion::{demand, markets, prices, report_facts, supply};
+pub use ways::{alert, corridor, discrepancy, sources_of, trace_facts, traced};
 
 /// How many rows of a long table stand in a brief. The files of the run have all of them.
 const ROWS: usize = 10;
@@ -34,35 +37,20 @@ fn fact(facts: &Facts, id: &str) -> Span {
     facts.get(id).map_or_else(|| Span::Strong("not known".into()), |f| f.span())
 }
 
-/// `million EUR` for `MIO_EUR`.
-fn unit(table: &str) -> String {
-    match table {
-        "MIO_EUR" => "million EUR".into(),
-        "MIO_USD" => "million USD".into(),
-        other => other.into(),
-    }
-}
-
-fn goods(codes: &[Hs6]) -> String {
-    let all: Vec<String> = codes.iter().take(12).map(Hs6::to_string).collect();
-    if codes.len() > all.len() { format!("{} and {} more", all.join(", "), codes.len() - all.len()) } else { and(&all) }
-}
-
 /// The part that says what was done, by whom, and where that can be read.
-pub fn what_happened(s: &PolicyShock, published: Option<Date>) -> Vec<Block> {
+pub fn what_happened(s: &PolicyShock, published: Option<Date>, goods: &Goods) -> Vec<Block> {
     let when = words::day(dragonfly_core::day(s.timestamp_utc));
-    let mut first = format!(
-        "{}, since {when}. It touches {}: {} {} of the Harmonized System ({}).",
-        words::capital(&words::measure(s)),
-        words::touched(s),
-        if s.hs_codes.len() == 1 { "code" } else { "codes" },
-        goods(&s.hs_codes),
-        s.revision()
-    );
+    let mut first = format!("{}, since {when}.", words::capital(&words::measure(s)));
     if let Some(day) = published {
         first.push_str(&format!(" It was published on {}.", words::day(day)));
     }
-    let mut out = vec![Block::Heading("What happened".into()), Block::Paragraph(t(first))];
+    let codes = count(s.hs_codes.len(), "code");
+    first.push_str(&format!(" It touches {}, {codes} of the Harmonized System ({}):", words::touched(s), s.revision()));
+    let mut list: Vec<Text> = s.hs_codes.iter().take(ROWS).map(|c| t(goods.called(*c))).collect();
+    if s.hs_codes.len() > list.len() {
+        list.push(t(format!("and {} more", s.hs_codes.len() - list.len())));
+    }
+    let mut out = vec![Block::Heading("What happened".into()), Block::Paragraph(t(first)), Block::List(list)];
     for e in &s.evidence {
         let hash = e.sha256().to_string();
         let origin = |what: String| {
@@ -151,487 +139,13 @@ pub fn news(days: &[Maybe<Tension>]) -> Vec<Block> {
     out
 }
 
-fn host(url: &str) -> String {
-    let rest = url.split_once("://").map_or(url, |p| p.1);
-    line(rest.split(['/', '?', '#']).next().unwrap_or(rest), 80)
-}
-
-/// Whether a report speaks of less output or of more, and with which words.
-struct Way {
-    less: bool,
-    exposed: bool,
-}
-
-impl Way {
-    fn of(r: &ContagionReport) -> Way {
-        Way { less: r.total.output_delta.central <= 0.0, exposed: r.reading == Reading::Exposure }
-    }
-
-    fn noun(&self) -> &'static str {
-        match (self.exposed, self.less) {
-            (true, _) => "Exposed output",
-            (false, true) => "Lost output",
-            (false, false) => "Gained output",
-        }
-    }
-
-    /// A change of output as an amount: what is lost is positive if the report speaks of losses.
-    fn amount(&self, r: &Range) -> Range {
-        if self.less { Range { low: -r.high, central: -r.central, high: -r.low } } else { *r }
-    }
-
-    fn show(&self, unit: &str) -> Show {
-        if self.less { Show::LostTable(unit.into()) } else { Show::Table(unit.into()) }
-    }
-
-    fn show_percent(&self) -> Show {
-        if self.less { Show::LostPercent } else { Show::Percent }
-    }
-}
-
 fn ends(r: &Range) -> String {
     if r.low == r.high { "exact".into() } else { format!("{} to {}", number(r.low, 4), number(r.high, 4)) }
 }
 
-/// The numbers of a report that a text may use. `step` is `demand` or `supply`.
-pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&str, &serde_json::Value)) {
-    let way = Way::of(r);
-    let (noun, unit) = (way.noun().to_lowercase(), &r.table.unit);
-    let mode = match r.mode {
-        Mode::Demand => "of the suppliers",
-        Mode::Supply => "of those who use the goods",
-    };
-    let mut add = |id: &str, what: String, pointer: &str, show: &Show| {
-        facts.add(&format!("{step}.{id}"), &what, at, pointer, show);
-    };
-    let money = way.show(unit);
-    add("total", format!("{noun} of all industries {mode} together"), "/total/output_delta", &money);
-    add(
-        "total_once",
-        "the same, with the lost deliveries taken out of the table so that nothing counts twice".into(),
-        "/total/without_double_counting",
-        &money,
-    );
-    add(
-        "value_added",
-        "value added in it: wages, profits and taxes on production".into(),
-        "/total/value_added_delta",
-        &money,
-    );
-    for (i, e) in r.economies.iter().take(ROWS).enumerate() {
-        let (id, name) = (e.economy.to_string(), e.economy.name());
-        add(&format!("{id}.output"), format!("{noun} of {name}"), &format!("/economies/{i}/output_delta"), &money);
-        add(
-            &format!("{id}.value_added"),
-            format!("value added in it, {name}"),
-            &format!("/economies/{i}/value_added_delta"),
-            &money,
-        );
-        add(
-            &format!("{id}.value_added_share"),
-            format!("the same as a share of all value added of {name}"),
-            &format!("/economies/{i}/value_added_pct"),
-            &way.show_percent(),
-        );
-    }
-    for (i, x) in r.ranking.iter().take(ROWS).enumerate() {
-        let id = format!("{}_{}", x.economy, x.sector.code().replace('-', "_"));
-        let who = words::who(&x.economy, &x.sector);
-        add(&format!("{id}.output"), format!("{noun}, {who}"), &format!("/ranking/{i}/total_output_delta"), &money);
-        for (part, what) in [("direct", "first step"), ("indirect", "all further steps")] {
-            add(
-                &format!("{id}.{part}"),
-                format!("{noun} in the {what} as a share of its whole output, {who}"),
-                &format!("/ranking/{i}/{part}_impact_pct"),
-                &way.show_percent(),
-            );
-        }
-    }
-    for (i, c) in r.trade.iter().take(ROWS).enumerate() {
-        let id = format!("trade.{}.{}_{}", c.hs_code, c.origin, c.destination);
-        let what = format!("{} from {} to {}", c.hs_code, the(c.origin), the(c.destination));
-        let base = format!("{what}: worth of this trade in {}", r.trade_year);
-        add(&format!("{id}.base"), base, &format!("/trade/{i}/base_usd"), &Show::Usd);
-        add(
-            &format!("{id}.change"),
-            format!("{what}: change of this trade"),
-            &format!("/trade/{i}/change_pct"),
-            &Show::Percent,
-        );
-    }
-    for (i, b) in r.bottlenecks.iter().take(ROWS).enumerate() {
-        let id =
-            format!("scarce.{}_{}.{}", b.economy, b.sector.code().replace('-', "_"), b.input.code().replace('-', "_"));
-        let what = format!(
-            "how much of the {} that {} buys is missing",
-            b.input.name().unwrap_or(b.input.code()),
-            words::who(&b.economy, &b.sector)
-        );
-        add(&id, what, &format!("/bottlenecks/{i}/lost_pct"), &Show::Percent);
-    }
-    for (i, p) in r.prices.iter().take(ROWS).enumerate() {
-        let id = format!("price.{}_{}", p.economy, p.sector.code().replace('-', "_"));
-        let what = format!("how much dearer it gets if all pass the duty on: {}", words::who(&p.economy, &p.sector));
-        add(&id, what, &format!("/prices/{i}/pct"), &Show::Percent);
-    }
-    add(
-        "hidden",
-        "share of it that falls on groups of countries that the table does not take apart".into(),
-        "/hidden/share_pct",
-        &Show::Percent,
-    );
-}
-
-fn ranking(r: &ContagionReport, way: &Way) -> Block {
-    let unit = unit(&r.table.unit);
-    let title = format!("{}, {unit}", way.noun());
-    let share = |v: &Maybe<Range>| maybe(v, |v| number(way.amount(v).central, 3));
-    let bar = |x: &Impact| {
-        let a = way.amount(&x.total_output_delta);
-        // The code of the country where its name would not leave room for the industry.
-        let whole = words::who(&x.economy, &x.sector);
-        let fits = whole.chars().count() <= 36;
-        let name = if fits { whole } else { format!("{}: {}", x.economy, x.sector.name().unwrap_or(x.sector.code())) };
-        Bar {
-            name,
-            low: a.low.max(0.0),
-            central: a.central.max(0.0),
-            high: a.high.max(0.0),
-            label: number(a.central, 4),
-            more: vec![
-                (x.economy.name().into(), "economy".into()),
-                (ends(&a), "lowest to highest".into()),
-                (share(&x.direct_impact_pct), "first step, % of its output".into()),
-                (share(&x.indirect_impact_pct), "further steps, % of its output".into()),
-            ],
-        }
-    };
-    let row = |x: &Impact| {
-        let a = way.amount(&x.total_output_delta);
-        vec![
-            x.economy.name().to_string(),
-            words::industry(&x.sector),
-            number(a.central, 4),
-            ends(&a),
-            share(&x.direct_impact_pct),
-            share(&x.indirect_impact_pct),
-            number(way.amount(&x.without_double_counting).central, 4),
-        ]
-    };
-    let head = vec![
-        "Economy".into(),
-        "Industry".into(),
-        title.clone(),
-        "Lowest to highest".into(),
-        "First step, % of its output".into(),
-        "Further steps, %".into(),
-        "If nothing counts twice".into(),
-    ];
-    let some = || r.ranking.iter().take(ROWS);
-    Block::Bars(Bars {
-        title,
-        rows: some().map(bar).collect(),
-        table: Table { head, rows: some().map(row).collect(), left: 2 },
-    })
-}
-
-/// The part on those who sell less because the buyers buy less.
-pub fn demand(r: &ContagionReport, facts: &Facts) -> Vec<Block> {
-    let way = Way::of(r);
-    let verb = if way.less { "less" } else { "more" };
-    let mut out = vec![Block::Heading(format!("Who sells {verb}"))];
-    let sentence = if way.exposed {
-        vec![
-            text(
-                "The notice does not say how strong the measure is, so nobody can say what will be lost. What hangs on the \
-                  trade that it could stop is output of ",
-            ),
-            fact(facts, "demand.total"),
-            text(", with "),
-            fact(facts, "demand.value_added"),
-            text(" of wages, profits and taxes in it."),
-        ]
-    } else {
-        vec![
-            text("All industries together produce "),
-            fact(facts, "demand.total"),
-            text(format!(" {verb}, with ")),
-            fact(facts, "demand.value_added"),
-            text(
-                " of wages, profits and taxes in it. If the lost deliveries are taken out of the table, so that nothing \
-                  counts twice, it is ",
-            ),
-            fact(facts, "demand.total_once"),
-            text("."),
-        ]
-    };
-    out.push(Block::Paragraph(sentence));
-    out.push(Block::Paragraph(t(format!(
-        "This is what the model says from the table \"{}\" for {}, which has {} economies with {} industries each. It is \
-         computed, not measured. In brackets stand the lowest and the highest value that the sources allow.",
-        r.table.name, r.table.year, r.table.economies, r.table.sectors,
-    ))));
-    let trade: Vec<Vec<String>> = r
-        .trade
-        .iter()
-        .take(ROWS)
-        .map(|c| {
-            vec![
-                format!("{} from {} to {}", c.hs_code, the(c.origin), the(c.destination)),
-                maybe(&c.base_usd, |v| format::money(*v, "USD")),
-                maybe(&c.change_pct, |r| format::range(r, percent)),
-                c.elasticity.map_or("none".into(), |e| number(e, 3)),
-            ]
-        })
-        .collect();
-    if !trade.is_empty() {
-        out.push(Block::Smaller("The trade that it touches".into()));
-        out.push(Block::Table(Table {
-            head: vec!["Goods".into(), format!("Worth in {}", r.trade_year), "Change".into(), "Elasticity".into()],
-            rows: trade,
-            left: 1,
-        }));
-        let mut hows: Vec<&str> = Vec::new();
-        for c in r.trade.iter().take(ROWS) {
-            if !hows.contains(&c.how.as_str()) {
-                hows.push(&c.how);
-            }
-        }
-        out.push(Block::More(
-            "How each change was computed".into(),
-            vec![Block::List(hows.into_iter().map(t).collect())],
-        ));
-    }
-    if !r.ranking.is_empty() {
-        out.push(Block::Smaller(format!("The industries that {}", if way.less { "lose most" } else { "gain most" })));
-        out.push(ranking(r, &way));
-    }
-    let economies: Vec<Vec<String>> = r
-        .economies
-        .iter()
-        .take(ROWS)
-        .map(|e| {
-            let v = way.amount(&e.value_added_delta);
-            vec![
-                e.economy.name().into(),
-                number(v.central, 4),
-                ends(&v),
-                maybe(&e.value_added_pct, |p| number(way.amount(p).central, 3)),
-                number(way.amount(&e.output_delta).central, 4),
-            ]
-        })
-        .collect();
-    if !economies.is_empty() {
-        out.push(Block::Smaller("By economy".into()));
-        out.push(Block::Table(Table {
-            head: vec![
-                "Economy".into(),
-                format!("Value added, {}", unit(&r.table.unit)),
-                "Lowest to highest".into(),
-                "% of all its value added".into(),
-                format!("{}, {}", way.noun(), unit(&r.table.unit)),
-            ],
-            rows: economies,
-            left: 1,
-        }));
-    }
-    if !r.hidden.countries.is_empty() {
-        let names: Vec<String> = r.hidden.countries.iter().take(12).map(|c| the(*c)).collect();
-        out.push(Block::Paragraph(vec![
-            text("The table does not name every country. "),
-            fact(facts, "demand.hidden"),
-            text(format!(
-                " of all this falls on groups. {} trade these goods too, and stand in such a group.",
-                words::capital(&and(&names))
-            )),
-        ]));
-    }
-    out
-}
-
-/// The part on those who lack the goods.
-pub fn supply(r: &ContagionReport, facts: &Facts) -> Vec<Block> {
-    let way = Way::of(r);
-    let mut out = vec![
-        Block::Heading("Who lacks the goods".into()),
-        Block::Paragraph(vec![
-            text(
-                "Along the forward links, from those who buy the goods to those who buy what is made of them, hangs output \
-                  of ",
-            ),
-            fact(facts, "supply.total"),
-            text(
-                ". Read this as an exposure and not as a forecast: it takes for granted that nobody finds a replacement, and \
-                  this way of computing (Ghosh) is disputed.",
-            ),
-        ]),
-    ];
-    if !r.ranking.is_empty() {
-        out.push(ranking(r, &way));
-    }
-    let rows: Vec<Vec<String>> = r
-        .bottlenecks
-        .iter()
-        .take(ROWS)
-        .map(|b| {
-            vec![
-                words::who(&b.economy, &b.sector),
-                words::industry(&b.input),
-                number(b.lost_pct.central, 3),
-                ends(&b.lost_pct),
-                number(b.lost.central, 4),
-            ]
-        })
-        .collect();
-    if !rows.is_empty() {
-        out.push(Block::Smaller("What becomes scarce for whom".into()));
-        out.push(Block::Table(Table {
-            head: vec![
-                "Buyer".into(),
-                "Input".into(),
-                "Missing, % of all it gets".into(),
-                "Lowest to highest".into(),
-                format!("Missing, {}", unit(&r.table.unit)),
-            ],
-            rows,
-            left: 2,
-        }));
-    }
-    out
-}
-
-/// The part on prices: only a duty has one.
-pub fn prices(r: &ContagionReport) -> Vec<Block> {
-    if r.prices.is_empty() {
-        return vec![];
-    }
-    let row = |p: &dragonfly_core::PriceImpact| {
-        vec![p.economy.name().into(), words::industry(&p.sector), number(p.pct.central, 3), ends(&p.pct)]
-    };
-    vec![
-        Block::Heading("What gets dearer".into()),
-        Block::Paragraph(t(
-            "How much the price of an industry's products rises if everybody passes the duty on in full. Whoever does not, pays \
-             it out of the profit.",
-        )),
-        Block::Table(Table {
-            head: head(&["Economy", "Industry", "Dearer by, %", "Lowest to highest"]),
-            rows: r.prices.iter().take(ROWS).map(row).collect(),
-            left: 2,
-        }),
-    ]
-}
-
-/// The part on what the markets did at that time.
-pub fn markets(r: &ContagionReport) -> Vec<Block> {
-    if r.benchmarks.is_empty() {
-        return vec![];
-    }
-    let row = |b: &dragonfly_core::Benchmark| {
-        vec![
-            b.name.clone(),
-            format!("{} {} ({})", number(b.before.value, 5), b.unit, b.before.at),
-            format!("{} ({})", number(b.after.value, 5), b.after.at),
-            number(b.change_pct, 3),
-            maybe(&b.usual_pct, |v| number(*v, 3)),
-        ]
-    };
-    vec![
-        Block::Heading("What the markets did".into()),
-        Block::Paragraph(t(
-            "To be held beside the model. Many things move a price, so this proves nothing, neither for nor against it.",
-        )),
-        Block::Table(Table {
-            head: head(&["What", "Before", "After", "Change, %", "Usual change in that time, %"]),
-            rows: r.benchmarks.iter().map(row).collect(),
-            left: 1,
-        }),
-        Block::More(
-            "What each has to do with it".into(),
-            vec![Block::List(r.benchmarks.iter().map(|b| t(format!("{}: {}", b.name, b.why))).collect())],
-        ),
-    ]
-}
-
-fn way_of(s: &TradeSeries) -> String {
-    match s.side {
-        Side::Exporter => format!("{} to {}", s.reporter.name(), s.partner.name()),
-        Side::Importer => format!("{} from {}", s.reporter.name(), s.partner.name()),
-    }
-}
-
-/// The first three series of an alert as lines over the months, with the month of the measure.
-fn months(a: &EvasionAlert, since: Month) -> Option<Block> {
-    let series: Vec<&TradeSeries> = a.basis.series.iter().filter(|s| !s.months.is_empty()).take(3).collect();
-    let first = series.iter().filter_map(|s| s.period()).map(|p| p.first()).min()?;
-    let last = series.iter().filter_map(|s| s.period()).map(|p| p.last()).max()?;
-    let all: Vec<Month> = dragonfly_core::Period::new(first, last)?.months().collect();
-    let lines = series
-        .iter()
-        .map(|s| Line {
-            name: way_of(s),
-            points: all.iter().map(|m| s.at(*m).and_then(|m| m.usd.known().copied())).collect(),
-        })
-        .collect();
-    Some(Block::Lines(Lines {
-        title: format!("{} in USD a month, as reported", a.hs_code),
-        steps: all.iter().map(Month::to_string).collect(),
-        lines,
-        mark: all.iter().position(|m| *m == since).map(|i| (i, "the measure".into())),
-        show: |v| format::money(v, "USD"),
-    }))
-}
-
-/// The part on one alert.
-pub fn alert(a: &EvasionAlert, since: Month) -> Vec<Block> {
-    let way = match a.intermediary_country {
-        Some(c) => format!("{} from {} to {} through {}", a.hs_code, the(a.origin), the(a.destination), the(c)),
-        None => format!("{} from {} to {}", a.hs_code, the(a.origin), the(a.destination)),
-    };
-    let mut out = vec![
-        Block::Smaller(way),
-        Block::Paragraph(vec![
-            Span::Strong(format!("{}.", words::alert(a.kind))),
-            text(format!(" {}.", words::capital(words::strength(a.strength)))),
-        ]),
-    ];
-    let mut rows = vec![vec!["Judged against".into(), format!("{} against {}", a.basis.judged, a.basis.baseline)]];
-    rows.push(vec!["Standard deviations above the usual".into(), maybe(&a.z_score_vs_baseline, |z| number(*z, 3))]);
-    if a.kind == AlertKind::IntermediarySurge {
-        rows.push(vec![
-            "Share of the lost direct trade that came back this way".into(),
-            maybe(&a.rerouting_absorption_ratio, |r| percent(r * 100.0)),
-        ]);
-        rows.push(vec![
-            "Lowest to highest".into(),
-            maybe(&a.absorption_range, |r| format!("{} to {}", percent(r.low * 100.0), percent(r.high * 100.0))),
-        ]);
-    }
-    let gap = |r: &Range| format::range(r, |v| format::money(v, "USD"));
-    rows.push(vec!["What one side reports and the other does not".into(), maybe(&a.mirror_gap_usd, gap)]);
-    rows.push(vec![
-        "Countries looked at in this search, and false alarms to expect".into(),
-        format!("{}, {}", a.tested, maybe(&a.expected_by_chance, |v| number(*v, 2))),
-    ]);
-    out.push(Block::Table(Table { head: head(&["", "Value"]), rows, left: 1 }));
-    out.extend(months(a, since));
-    if !a.checks.is_empty() {
-        out.push(Block::Paragraph(t("What was asked of it:")));
-        out.push(Block::List(
-            a.checks
-                .iter()
-                .map(|c| {
-                    let answer = match c.passed.known() {
-                        Some(true) => "speaks for it",
-                        Some(false) => "speaks against it",
-                        None => "not known",
-                    };
-                    vec![Span::Strong(format!("{answer}: ")), text(line(&c.detail, 600))]
-                })
-                .collect(),
-        ));
-    }
-    out
+fn host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |p| p.1);
+    line(rest.split(['/', '?', '#']).next().unwrap_or(rest), 80)
 }
 
 /// Everything that the results say they do not know, each sentence once.
@@ -697,6 +211,9 @@ pub fn tiles(facts: &Facts, ids: &[(&str, &str)]) -> Block {
 
 #[cfg(test)]
 pub mod tests {
+    use dragonfly_core::world::World;
+    use dragonfly_core::{ContagionReport, EvasionAlert, Month, Store, WatchItem};
+    use dragonfly_trace::trace;
     use serde_json::{Value, json};
 
     use super::*;
@@ -823,12 +340,13 @@ pub mod tests {
                 ("demand.TKL_C26.output", "Hit hardest: chips from Tokelau"),
             ],
         )];
-        b.extend(what_happened(&shock(), Some(Date::constant(2025, 6, 24))));
-        b.extend(demand(&d, &facts));
+        let goods = Goods::default();
+        b.extend(what_happened(&shock(), Some(Date::constant(2025, 6, 24)), &goods));
+        b.extend(demand(&d, &facts, &goods));
         b.extend(supply(&s, &facts));
         b.extend(prices(&d));
         b.push(Block::Heading("Ways around".into()));
-        b.extend(alert(&surge(), "2025-07".parse().unwrap()));
+        b.extend(alert(&surge(), true));
         b.extend(markets(&d));
         b.extend(unknowns(d.notes.iter().map(String::as_str)));
         b.extend(sources(&d.sources));
@@ -841,7 +359,8 @@ pub mod tests {
         let title = words::headline(&shock());
         let (m, h) = (doc::markdown(&title, &b), doc::html(&title, &b));
         for part in [
-            "An extra duty of 25 %, since 1 July 2025. It touches goods from Tokelau to the United States: codes 854231 and",
+            "An extra duty of 25 %, since 1 July 2025. It was published on 24 June 2025. It touches goods from Tokelau to the \
+             United States, 2 codes of the Harmonized System (HS2022):\n\n- 854231\n",
             "All industries together produce **345.3 million EUR (310.8 to 386.7)**",
             "| Tokelau | computers and electronics (C26) | 252.2 |",
             "What this does not know",
@@ -863,5 +382,72 @@ pub mod tests {
             std::fs::write(std::path::Path::new(&to).join("charts-light.html"), light).unwrap();
             std::fs::write(std::path::Path::new(&to).join("story.md"), m).unwrap();
         }
+    }
+    fn show(name: &str, title: &str, b: &[Block]) -> String {
+        if let Some(to) = std::env::var_os("DRAGONFLY_SHOW") {
+            std::fs::write(std::path::Path::new(&to).join(format!("{name}.html")), doc::html(title, b)).unwrap();
+            std::fs::write(std::path::Path::new(&to).join(format!("{name}.md")), doc::markdown(title, b)).unwrap();
+            let window = crate::terminal::Terminal { width: 100, styled: false };
+            std::fs::write(std::path::Path::new(&to).join(format!("{name}.txt")), window.show(b)).unwrap();
+        }
+        doc::markdown(title, b)
+    }
+
+    #[test]
+    fn what_trade_did_in_the_made_up_world() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let world = World::new(&store);
+        let item = |code: &str| {
+            serde_json::from_value::<WatchItem>(json!({"hs_code": code, "hs_revision": "HS2022", "origin": "TKL",
+                "destination": "USA", "likely_intermediaries": ["NIU", "NFK"], "direct_usd": 24e7, "why": "It is made up."}))
+            .unwrap()
+        };
+        let items = [item("854232"), item("854231")];
+        let r = trace::watch(&store, &world, &shock(), &items, None).unwrap();
+        let mut facts = Facts::default();
+        trace_facts(&mut facts, &r, ("steps/05-trace.json", &serde_json::to_value(&r).unwrap()));
+        let m = show("ways", "Where the goods went", &traced(&r, &facts, &Goods::default()));
+        for part in [
+            "about goods from Tokelau to the United States",
+            "| 854231 | Niue (strong) |",
+            "| 854232 | Nothing unusual |",
+            "**Through Niue: it suddenly gets more.** Strong: every check",
+            "|  |  |\n| --- | --- |\n| Judged months |",
+            "| To be seen since | the numbers of August 2025 |",
+        ] {
+            assert!(m.contains(part), "{part}\n{m}");
+        }
+        assert!(facts.get("trace.854231.TKL_USA.NIU.absorption").unwrap().text.starts_with("40 %"));
+        let absorbed = &facts.get("trace.absorption").unwrap().text;
+        let central = r.absorption_range.known().unwrap().central;
+        assert!(absorbed.starts_with(&crate::format::percent(central * 100.0)), "{absorbed}");
+        // Unknown stays unknown, and nothing in the text turns it into a number.
+        let none = trace::watch(&store, &world, &shock(), &[], None).unwrap();
+        let mut facts = Facts::default();
+        trace_facts(&mut facts, &none, ("steps/05-trace.json", &serde_json::to_value(&none).unwrap()));
+        let m = show("no-ways", "Where the goods went", &traced(&none, &facts, &Goods::default()));
+        assert!(m.contains("is not known: nothing could be searched for."), "{m}");
+        assert_eq!(facts.get("trace.absorption").unwrap().text, "not known");
+    }
+
+    #[test]
+    fn a_corridor_and_a_gap() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let world = World::new(&store);
+        let c = |s: &str| s.parse().unwrap();
+        let way =
+            trace::corridor(&store, &world, "854231".parse().unwrap(), c("TKL"), c("USA"), "2025".parse().unwrap());
+        let m = show("corridor", "x", &corridor(&way.unwrap(), &Goods::default()));
+        assert!(m.contains("| 2025-07 | 12,000,000 | 12,720,000 |"), "{m}");
+        let gap = |to: &str| {
+            let p = "2026-01..2026-06".parse().unwrap();
+            trace::mirror(&store, &world, "854231".parse().unwrap(), c("TKL"), c(to), p).unwrap()
+        };
+        let m = show("gap", "x", &discrepancy(&gap("NIU"), &Goods::default()));
+        assert!(m.contains("Freight cannot explain the difference."), "{m}");
+        let m = show("no-gap", "x", &discrepancy(&gap("USA"), &Goods::default()));
+        assert!(m.contains("Freight can explain the difference, or it does not last."), "{m}");
     }
 }
