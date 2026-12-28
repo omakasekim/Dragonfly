@@ -41,7 +41,7 @@ code,place,meaning,why
 03,none,says that it wants to work together,
 030,none,a will to work together of no particular kind,cooperation
 031,none,wants to work together in practice,cooperation
-0311,none,wants to work together in the economy,
+0311,economic_trade,wants to work together in the economy,announced duties are filed here: in March and April 2025 in 15 of 100 articles against 4 or 5 in 100 of all; like 061 it can also be good news
 0312,none,wants to work together militarily,
 0313,none,wants to work together in matters of law,
 0314,none,wants to share intelligence,
@@ -86,7 +86,7 @@ code,place,meaning,why
 057,none,signs an agreement,"cooperation; articles about new duties are found here too, because they name an agreement"
 06,none,cooperation in practice,
 060,none,practical cooperation of no particular kind,cooperation
-061,none,works together in the economy,"cooperation by the codebook; but the machine files most articles about trade here, also those about a trade war, so the channel economic_trade misses them"
+061,economic_trade,works together in the economy,"the codebook has no code for duties and sends trade relations here, and so does the machine: in March and April 2025 the addresses of 40 in 100 articles with this code spoke of duties, against 4 or 5 in 100 of all; so a spike can be a deal as well as a blow"
 062,none,works together militarily,cooperation; joint exercises are here and not in military_posture
 063,none,works together in matters of law,cooperation
 064,none,shares intelligence,cooperation
@@ -261,7 +261,7 @@ code,place,meaning,why
 1621,economic_trade,economic aid is cut or stopped,
 1622,diplomatic,military aid is cut or stopped,an ally turns away; no goods are traded and no force is moved against anybody
 1623,diplomatic,humanitarian aid is cut or stopped,a step in the relations between states; it is no instrument of trade
-163,economic_trade,an embargo or boycott or sanctions are imposed,the instruments of this channel; new duties are filed here when they are recognised at all
+163,economic_trade,an embargo or boycott or sanctions are imposed,the instruments of this channel; duties are seldom filed here (see 061)
 164,diplomatic,negotiations are broken off,a step in the relations between states
 165,diplomatic,mediation is broken off,a step in the relations between states
 166,diplomatic,an organisation is expelled or withdraws,a step in the relations between states

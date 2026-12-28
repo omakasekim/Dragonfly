@@ -56,3 +56,25 @@ quiet when it should have is worth nothing then.
 83 alarms in 55 days and 50 pairs, one of them on the list (the pairs of the others on the list, such as India and Pakistan,
 are not among the 50). In each channel between 0.25 % (economic_trade) and 1.38 % (kinetic) of
 all judged days of a pair had an alarm. Without the smallest number of ten articles it would have been 2.6 % to 3.1 %.
+
+### Why, and what was changed
+
+CAMEO is from the time before the trade wars: its manual does not know the word tariff, and it sends "trade relations" to the
+code 061, *cooperate economically*. GDELT's machine does the same. Of all articles about two countries between the 1st of
+March and the 4th of April 2025 whose address speaks of duties (`tariff`, `import-dut`, `trade-war`, `levies`), more than a
+third are filed under 061, more than under any other code. The other way round, by code:
+
+| code | articles | address speaks of duties | of sanctions |
+| --- | --- | --- | --- |
+| all | 196,898 | 4.5 % | 0.6 % |
+| 061 works together in the economy | 8,159 | 39.7 % | 1.0 % |
+| 0311 wants to work together in the economy | 1,088 | 15.4 % | 1.1 % |
+| 163 an embargo or boycott or sanctions are imposed | 1,311 | 7.0 % | 21.1 % |
+| 1312 threatens with sanctions or an embargo | 169 | 5.9 % | 23.1 % |
+| 138 threatens with military force | 1,958 | 11.4 % | 0.7 % |
+
+So the **second table** has 061 and 0311 in the channel economic_trade. The price is known before: under these codes a trade deal
+looks like a trade war. The answer of the program therefore says how many of the articles are filed there.
+
+Nothing else was changed: neither the thresholds, nor the pairs, nor the list of events. The change was made with the window of
+2025 alone. The windows of 2018, 2022 and 2026 were not loaded when it was committed; they are judged with both tables.

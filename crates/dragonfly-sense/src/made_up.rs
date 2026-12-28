@@ -178,8 +178,8 @@ pub fn quarter(day: Date, n: i64) -> Result<Timestamp, Failure> {
 /// day of the notice with 44 articles.
 ///
 /// The other pairs are there for what can go wrong. France and Spain have more articles on the 29th of June because there is
-/// more of everything on that day. Niue and Pitcairn are named for the first time on the 30th, and Niue and Tokelau in three
-/// articles only. Of the 10th of June, half of the files are missing.
+/// more of everything on that day. Niue and Pitcairn are named for the first time on the 30th, Niue and Tokelau in three
+/// articles only, and France and Italy because of a trade deal. Of the 10th of June, half of the files are missing.
 pub fn events(folder: &Path) -> Result<EventServer, Failure> {
     let mut server = EventServer::new(folder, Stream::English);
     let mut id = 1_000_000;
@@ -208,6 +208,7 @@ pub fn events(folder: &Path) -> Result<EventServer, Failure> {
         if day == LAST_DAY {
             add("NIU", "PCN", "152", 12, "the-canoes-of-niue-are-made-ready")?;
             add("NIU", "TKL", "163", 3, "niue-wants-no-more-fish")?;
+            add("FRA", "ITA", "061", 14, "a-deal-about-olives")?;
         }
         let mut files: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
         for (q, row) in rows {

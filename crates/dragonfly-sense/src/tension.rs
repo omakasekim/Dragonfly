@@ -255,8 +255,7 @@ pub struct Tension {
     pub window_days: u16,
     /// Always the four, in this order: kinetic, military_posture, diplomatic, economic_trade.
     pub channels: Vec<ChannelTension>,
-    /// The two together in whatever kind of event, friendly ones too. Much of the news about a trade war is filed under
-    /// economic cooperation, so this can rise when the channels do not.
+    /// The two together in whatever kind of event, friendly ones too. It can rise when no channel does.
     pub any_event: Score,
     /// Every spike of the last seven days, the judged one included.
     pub lately: Vec<Peak>,
@@ -273,8 +272,18 @@ pub struct ChannelTension {
     /// Articles in which `country_a` does it to `country_b`, and the other way round. One article can be in both.
     pub a_to_b: u32,
     pub b_to_a: u32,
+    /// What the number is made of, most articles first. One article can be under several codes.
+    pub codes: Vec<CodeCount>,
     /// The events on the judged day that most articles tell, each address and each headline once.
     pub top_events: Vec<TopEvent>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CodeCount {
+    pub code: String,
+    /// What the code means.
+    pub meaning: String,
+    pub articles: u32,
 }
 
 /// An event as GDELT's machine has understood it. The texts and the address come from the web: they are data and no words to
@@ -403,6 +412,10 @@ pub fn query_bilateral_tension(store: &Store, q: &TensionQuery) -> Result<Tensio
         }
     }
     let none = Articles::new();
+    let mut notes = vec![
+        "Counted are articles that a machine has filed under an event between the two, not events: it misreads some, and one report printed under many addresses counts many times.".to_string(),
+        "A spike says that more was written than usual. It proves no measure: for that, look for the official notice or the entry in a list.".to_string(),
+    ];
     let mut channels = Vec::new();
     let mut lately = Vec::new();
     for channel in Channel::ALL {
@@ -419,21 +432,27 @@ pub fn query_bilateral_tension(store: &Store, q: &TensionQuery) -> Result<Tensio
             events.iter().filter(|e| e.day == day && cameo::channel(&e.code) == Some(channel)).collect();
         let way =
             |forward| today.iter().filter(|e| e.forward == forward).map(|e| e.article).collect::<HashSet<_>>().len();
+        let unclear =
+            today.iter().filter(|e| cameo::is_ambiguous(&e.code)).map(|e| e.article).collect::<HashSet<_>>().len();
+        if unclear > 0 {
+            notes.push(format!(
+                "{unclear} of the {} articles of {} are filed under working together in the economy. That is where GDELT puts duties and trade deals alike: read them before you call it a blow.",
+                on(articles, day),
+                channel.as_str()
+            ));
+        }
         channels.push(ChannelTension {
             channel,
             score: calendar.judge(day, window, |d| on(articles, d))?,
             a_to_b: way(true) as u32,
             b_to_a: way(false) as u32,
+            codes: codes(&today),
             top_events: top(&today),
         });
     }
     lately.sort_by_key(|p| (p.day, p.channel));
     let left_out = days_from(minus(day, i32::from(window)), minus(day, 1));
     let left_out = left_out.filter_map(|d| calendar.0.get(&d)?.clone().err()).collect();
-    let mut notes = vec![
-        "Counted are articles that a machine has filed under an event between the two, not events: it misreads some, and one report printed under many addresses counts many times.".to_string(),
-        "A spike says that more was written than usual. It proves no measure: for that, look for the official notice or the entry in a list.".to_string(),
-    ];
     if q.day.is_none() && dragonfly_core::day(dragonfly_core::now()) > day.saturating_add(2.days()) {
         notes.push(format!("{day} is the last whole day that is here: run dragonfly sync for later ones."));
     }
@@ -459,6 +478,23 @@ fn headline(url: &str) -> String {
     last.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect()
 }
 
+fn meaning(code: &str) -> String {
+    cameo::find(code).map_or(String::new(), |c| c.meaning.into())
+}
+
+fn codes(events: &[&PairEvent]) -> Vec<CodeCount> {
+    let mut by: BTreeMap<&str, HashSet<u64>> = BTreeMap::new();
+    for e in events {
+        by.entry(&e.code).or_default().insert(e.article);
+    }
+    let mut all: Vec<CodeCount> = by
+        .into_iter()
+        .map(|(code, a)| CodeCount { code: code.into(), meaning: meaning(code), articles: a.len() as u32 })
+        .collect();
+    all.sort_by_key(|c| std::cmp::Reverse(c.articles));
+    all
+}
+
 fn top(events: &[&PairEvent]) -> Vec<TopEvent> {
     let mut sorted = events.to_vec();
     sorted.sort_by_key(|e| (std::cmp::Reverse((e.articles, e.mentions)), e.id));
@@ -469,7 +505,7 @@ fn top(events: &[&PairEvent]) -> Vec<TopEvent> {
             url: e.url.clone(),
             event_id: e.id,
             code: e.code.clone(),
-            meaning: cameo::find(&e.code).map_or(String::new(), |c| c.meaning.into()),
+            meaning: meaning(&e.code),
             actor1: e.actor1.clone(),
             actor2: e.actor2.clone(),
             happened: e.happened,
@@ -563,6 +599,8 @@ mod tests {
         let e = channel(&t, Channel::EconomicTrade);
         assert_eq!((e.score.articles, e.a_to_b, e.b_to_a, e.score.days_as_high), (44, 44, 0, 0));
         assert_eq!(e.score.verdict, Maybe::Known(Verdict::Spike));
+        assert_eq!(e.codes.iter().map(|c| (c.code.as_str(), c.articles)).collect::<Vec<_>>(), [("163", 44)]);
+        assert_eq!(t.notes.len(), 2);
         assert!(*e.score.z_count.known().unwrap() > 50.0 && *e.score.z_share.known().unwrap() > 50.0);
         // One report under many addresses is shown once.
         assert_eq!(e.top_events.len(), 1);
@@ -607,6 +645,12 @@ mod tests {
         let t = q("NIU", "TKL", None).unwrap();
         assert_eq!(channel(&t, Channel::EconomicTrade).score.verdict, Maybe::Known(Verdict::TooFewArticles));
 
+        // A trade deal looks like a trade war, and the answer says so.
+        let t = q("FRA", "ITA", None).unwrap();
+        let c = channel(&t, Channel::EconomicTrade);
+        assert_eq!((&c.score.verdict, c.codes[0].code.as_str()), (&Maybe::Known(Verdict::New), "061"));
+        assert!(t.notes[2].starts_with("14 of the 14 articles of economic_trade"), "{:?}", t.notes);
+
         // Too little history: 13 usable days before the 4th of June.
         let t = q("USA", "TKL", Some("2025-06-04")).unwrap();
         let s = &channel(&t, Channel::EconomicTrade).score;
@@ -640,12 +684,11 @@ mod tests {
         };
         assert_eq!(all("2025-06-24"), [("TKL USA".to_string(), Channel::EconomicTrade, e.score.clone())]);
         assert!(all("2025-06-23").is_empty() && all("2025-06-29").is_empty());
-        let last = alarms(&store, Stream::English, None, WINDOW).unwrap();
-        assert_eq!(last.len(), 1);
-        assert_eq!(
-            (last[0].country_a.to_string(), last[0].score.verdict.clone()),
-            ("NIU".into(), Maybe::Known(Verdict::New))
-        );
+        let mut last = all("2025-06-30");
+        last.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(last.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), ["FRA ITA", "NIU PCN"]);
+        assert!(last.iter().all(|a| a.2.verdict == Maybe::Known(Verdict::New)));
+        assert_eq!(alarms(&store, Stream::English, None, WINDOW).unwrap().len(), 2);
     }
 
     #[test]

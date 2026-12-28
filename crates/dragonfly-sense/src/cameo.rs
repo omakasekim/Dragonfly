@@ -59,6 +59,12 @@ pub fn channel(code: &str) -> Option<Channel> {
     find(code)?.channel
 }
 
+/// Whether good news is filed under this code of a channel as well as bad. GDELT has no code for duties and puts them where
+/// trade deals are.
+pub fn is_ambiguous(code: &str) -> bool {
+    find(code).is_some_and(|c| c.channel.is_some() && quad_class(&c.code[..2]).is_some_and(|q| q <= 2))
+}
+
 /// From 1 to 4: cooperation in words, cooperation in deeds, conflict in words, conflict in deeds. GDELT does not say which
 /// roots belong to which; this is how its files have it, in 2018 as in 2025: inquiries (09) as a deed of cooperation, and
 /// protest (14) as a word of conflict.
@@ -103,15 +109,18 @@ mod tests {
             }
         }
         let in_channel = |ch| all().iter().filter(|c| c.code.len() == 3 && c.channel == Some(ch)).count();
-        assert_eq!(Channel::ALL.map(in_channel), [19, 7, 16, 3]);
+        assert_eq!(Channel::ALL.map(in_channel), [19, 7, 16, 4]);
     }
 
     #[test]
-    fn cooperation_is_never_tension() {
+    fn cooperation_is_no_tension_except_where_the_duties_are() {
         // What GDELT itself calls cooperation (QuadClass 1 and 2) may not raise a series that is read as conflict.
-        for c in all().iter().filter(|c| quad_class(&c.code[..2]).unwrap() <= 2) {
-            assert_eq!(c.channel, None, "{}", c.code);
-        }
+        let friendly = all().iter().filter(|c| quad_class(&c.code[..2]).unwrap() <= 2);
+        let exceptions: Vec<_> = friendly.filter_map(|c| Some((c.code, c.channel?, c.why.is_empty()))).collect();
+        assert_eq!(exceptions, [("0311", Channel::EconomicTrade, false), ("061", Channel::EconomicTrade, false)]);
+        assert!(
+            ["0311", "061", "0610"].iter().all(|c| is_ambiguous(c)) && !is_ambiguous("163") && !is_ambiguous("031")
+        );
     }
 
     #[test]
