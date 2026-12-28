@@ -545,7 +545,8 @@ impl Judge<'_> {
         if self.span.seen_by == Side::Importer {
             out.push(format!(
                 "{o} has not published these months, so all of this is what the importers say. Of countries that have not \
-                 published them either only the second half of the way can be seen."
+                 published them either only the second half of the way can be seen. How many alerts chance alone gives was \
+                 measured on what sellers report, so here it is only a guide."
             ));
         }
         for h in half_seen.iter().take(5) {

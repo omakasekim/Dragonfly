@@ -245,7 +245,7 @@ fn if_the_origin_is_silent_the_importers_are_heard() {
     let t = watch(&store, &world);
     let s = &t.searches[0];
     assert_eq!(s.seen_by, Side::Importer);
-    assert!(s.notes[0].contains("TKL has not published"), "{:?}", s.notes);
+    assert!(s.notes[0].contains("TKL has not published") && s.notes[0].ends_with("only a guide."), "{:?}", s.notes);
     assert_eq!((surges(s), &s.rerouting_absorption_ratio), (vec![], &Maybe::Known(0.0)));
     let niue = s.unseen.iter().find(|u| u.country == c("NIU")).unwrap();
     assert!(niue.up_to_usd > 1e6 && niue.share_of_drop > 1.0 / 15.0, "and it says how much can pass there: {niue:?}");

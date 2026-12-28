@@ -121,6 +121,9 @@ So for a good with fewer than eight such importers the detector allows for anyth
 - The dates are not free of real shocks: sanctions on Russia from 2014 on, tariffs of 2018, the pandemic. Detours around them count
   as false alarms here, so the rates are rather too high.
 - Members of the EU report better than many other countries. Where reports are worse, there can be more false alarms.
+- All of this was measured on what the seller reports. If the origin publishes nothing, a search asks the importers instead. It then
+  shows the same rates, but whether they hold there was not measured, and the result says so. Nor was it measured how often chance
+  alone makes a country `half_seen` (see [trade.md](trade.md)).
 - The searches are not independent of each other. Their baselines overlap, and one large order can be behind several alerts.
 - Both legs could only be tested through the EU, and gaps only between its members, who have no customs border between them.
 

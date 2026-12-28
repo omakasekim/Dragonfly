@@ -205,7 +205,7 @@ An example with real data and with published numbers beside it is in [roundabout
 Against things that the program did not make itself. Each of these can be run again:
 
 - **The publishers' own totals.** Eurostat and UN Comtrade print the trade with the whole world beside that with each partner. In
-  43,520 cases the partners were added up as the program had read them, and none differed
+  43,797 cases the partners were added up as the program had read them, and none differed
   ([totals.rs](../crates/dragonfly-trace/examples/totals.rs)).
 - **Two publishers of the same trade.** What Germany sold to Russia is the same at Eurostat and at UN Comtrade, as said above.
 - **The rules a second time.** [second.py](../crates/dragonfly-trace/tests/second.py) was written from this page, in Python and with
