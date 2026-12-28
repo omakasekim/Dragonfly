@@ -7,7 +7,7 @@
 //! A document or a record is on the disk before anything speaks of it. A process that is killed at any moment leaves a store
 //! that opens.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -69,12 +69,20 @@ create trigger records_are_not_deleted before delete on record
 
 pub struct Store {
     root: PathBuf,
-    /// The folder of the documents. A store from `as_of` reads those of another.
-    documents: PathBuf,
     state: Connection,
     tables: OnceCell<duckdb::Connection>,
+    /// The other store, if this one is made by `as_of`, and how far it follows it.
+    behind: Option<(PathBuf, Cell<Moment>)>,
     /// The folder of a store that is only there for a while.
     _passing: Option<tempfile::TempDir>,
+}
+
+/// How far a store was at some time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Moment {
+    pub documents: i64,
+    pub records: i64,
 }
 
 /// A line of the audit log.
@@ -97,6 +105,11 @@ fn say(e: impl std::fmt::Display) -> Failure {
 
 fn at(path: &Path) -> impl Fn(std::io::Error) -> Failure + '_ {
     move |e| Failure(format!("{}: {e}", path.display()))
+}
+
+fn document_in(root: &Path, hash: &ContentHash) -> PathBuf {
+    let h = hash.to_string();
+    root.join("documents").join(&h[..2]).join(&h[2..])
 }
 
 impl Store {
@@ -124,32 +137,62 @@ impl Store {
             _ => return Err(Failure(format!("{} is no store of Dragonfly", path.display()))),
         }
         t.commit().map_err(say)?;
-        let documents = root.join("documents");
-        Ok(Store { root: root.to_path_buf(), documents, state, tables: OnceCell::new(), _passing: None })
+        Ok(Store { root: root.to_path_buf(), state, tables: OnceCell::new(), behind: None, _passing: None })
     }
 
-    /// How many documents were kept so far. For `as_of`.
-    pub fn count(&self) -> Result<i64, Failure> {
-        self.state.query_row("select coalesce(max(id), 0) from document", [], |r| r.get(0)).map_err(say)
+    pub fn moment(&self) -> Result<Moment, Failure> {
+        let last = |sql: &str| self.state.query_row(sql, [], |r| r.get(0)).map_err(say);
+        Ok(Moment {
+            documents: last("select coalesce(max(id), 0) from document")?,
+            records: last("select coalesce(max(n), 0) from record")?,
+        })
     }
 
-    /// Another store that has the documents of this one from the time when `count` said `n`, and nothing else: no tables
-    /// and no records. What is computed there is computed again from the documents. It is gone when it is dropped, and
-    /// nothing in it changes this store.
-    pub fn as_of(&self, n: i64) -> Result<Store, Failure> {
+    /// Another store that has the documents of this one from an earlier moment and its records of these kinds, and nothing
+    /// else. What is computed there is computed again from them. It is gone when it is dropped, and nothing in it changes
+    /// this store.
+    pub fn as_of(&self, moment: Moment, kinds: &[&str]) -> Result<Store, Failure> {
         let folder = tempfile::Builder::new().prefix("dragonfly-").tempdir().map_err(say)?;
         let mut store = Store::open(folder.path())?;
-        let path = self.root.join("state.sqlite");
-        let path = path.to_str().ok_or("the path of the store is not UTF-8")?;
-        store.state.execute("attach database ?1 as here", [path]).map_err(say)?;
-        store
-            .state
-            .execute("insert into main.document select * from here.document where id <= ?1", [n])
-            .map_err(say)?;
-        store.state.execute_batch("detach database here").map_err(say)?;
-        store.documents = self.documents.clone();
+        store.behind = Some((self.root.clone(), Cell::default()));
         store._passing = Some(folder);
+        store.go_on_to(moment, kinds)?;
         Ok(store)
+    }
+
+    /// Takes over what the other store got until a later moment.
+    pub fn go_on_to(&self, moment: Moment, kinds: &[&str]) -> Result<(), Failure> {
+        let Some((root, from)) = &self.behind else { return Err("this store follows no other".into()) };
+        let path = root.join("state.sqlite");
+        let path = path.to_str().ok_or("the path of the store is not UTF-8")?;
+        self.state.execute("attach database ?1 as other", [path]).map_err(say)?;
+        let copy = || {
+            // With new numbers in the old order: this store may have got documents and records of its own.
+            let columns = "source, url, fetched_at, last_modified, sha256, bytes, licence, etag, total, checked_at";
+            self.state
+                .execute(
+                    &format!(
+                        "insert into main.document ({columns}) select {columns} from other.document
+                         where id > ?1 and id <= ?2 order by id"
+                    ),
+                    [from.get().documents, moment.documents],
+                )
+                .map_err(say)?;
+            for kind in kinds {
+                self.state
+                    .execute(
+                        "insert into main.record (kind, id, at, json) select kind, id, at, json from other.record
+                         where kind = ?1 and n > ?2 and n <= ?3 order by n",
+                        params![kind, from.get().records, moment.records],
+                    )
+                    .map_err(say)?;
+            }
+            Ok(())
+        };
+        let done = copy();
+        self.state.execute_batch("detach database other").map_err(say)?;
+        from.set(moment);
+        done
     }
 
     pub fn root(&self) -> &Path {
@@ -196,8 +239,11 @@ impl Store {
     }
 
     fn document_path(&self, hash: &ContentHash) -> PathBuf {
-        let h = hash.to_string();
-        self.documents.join(&h[..2]).join(&h[2..])
+        let own = document_in(&self.root, hash);
+        match &self.behind {
+            Some((other, _)) if !own.exists() => document_in(other, hash),
+            _ => own,
+        }
     }
 
     /// Where something is written until it is whole.
@@ -214,7 +260,9 @@ impl Store {
         etag: Option<&str>,
         total: Option<u64>,
     ) -> Result<Document, Failure> {
-        let to = self.document_path(&provenance.sha256);
+        let there = self.document_path(&provenance.sha256);
+        // Nothing is written into the store behind this one.
+        let to = if there.exists() { there } else { document_in(&self.root, &provenance.sha256) };
         let folder = to.parent().expect("it has one");
         if to.exists() {
             fs::remove_file(file).map_err(at(file))?;
@@ -487,16 +535,29 @@ mod tests {
         let (_d, s) = store();
         let a = "https://example.org/a";
         s.keep_bytes(b"old", "test", a, "CC0").unwrap();
-        let n = s.count().unwrap();
-        s.keep_bytes(b"new", "test", a, "CC0").unwrap();
+        s.put("day", "d", &1).unwrap();
         s.put("shock", "shk_1", &1).unwrap();
+        let then = s.moment().unwrap();
+        s.keep_bytes(b"new", "test", a, "CC0").unwrap();
+        s.put("day", "d", &2).unwrap();
+        let later = s.moment().unwrap();
         s.tables().unwrap().execute_batch("create table test_t (i int)").unwrap();
-        let was = s.as_of(n).unwrap();
-        assert_eq!(was.latest(a).unwrap().unwrap().document.bytes(10).unwrap(), b"old");
+        let was = s.as_of(then, &["day"]).unwrap();
+        let there = |at: &str| was.latest(at).unwrap().unwrap().document.bytes(10).unwrap();
+        assert_eq!(there(a), b"old");
         assert!(was.document(&ContentHash::of(b"new")).unwrap().is_none());
-        assert_eq!(was.get::<i32>("shock", "shk_1").unwrap(), None);
+        assert_eq!((was.get::<i32>("day", "d").unwrap(), was.get::<i32>("shock", "shk_1").unwrap()), (Some(1), None));
         assert!(was.tables().unwrap().execute_batch("select * from test_t").is_err());
-        assert_eq!(s.as_of(0).unwrap().count().unwrap(), 0);
+        // It has a life of its own, of which the other learns nothing.
+        was.keep_bytes(b"mine", "test", "https://example.org/b", "CC0").unwrap();
+        was.put("shock", "shk_1", &7).unwrap();
+        assert_eq!(there("https://example.org/b"), b"mine");
+        assert_eq!(s.moment().unwrap(), later);
+        assert!(!s.document_path(&ContentHash::of(b"mine")).exists());
+        was.go_on_to(later, &["day"]).unwrap();
+        assert_eq!((there(a), was.get::<i32>("day", "d").unwrap()), (b"new".to_vec(), Some(2)));
+        assert_eq!((there("https://example.org/b"), was.get("shock", "shk_1").unwrap()), (b"mine".to_vec(), Some(7)));
+        assert!(s.go_on_to(later, &[]).is_err());
         let folder = was.root().to_path_buf();
         drop(was);
         assert!(!folder.exists());

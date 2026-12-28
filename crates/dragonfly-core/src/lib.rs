@@ -37,7 +37,7 @@ pub use provenance::{ContentHash, Provenance};
 pub use shock::{
     Channel, Evidence, Flow, Instrument, Magnitude, PolicyShock, Registry, ShockId, TradeDirection, safe_name,
 };
-pub use store::{Audit, Store, Stored, now};
+pub use store::{Audit, Moment, Store, Stored, now};
 pub use time::{Month, Period, day};
 pub use trade::{Side, TradeMonth, TradeSeries, Valuation};
 pub use web::{Progress, USER_AGENT, Web};
