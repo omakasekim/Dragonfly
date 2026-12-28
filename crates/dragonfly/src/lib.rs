@@ -6,6 +6,7 @@ pub mod facts;
 pub mod format;
 pub mod home;
 pub mod mcp;
+pub mod proc;
 pub mod replay;
 pub mod runs;
 pub mod schema;
