@@ -78,6 +78,9 @@ This is the easiest way to be wrong with trade data, so it comes first.
   Comtrade has 1.5 million dollars of the same cars (870324) as German imports from Türkiye in 2024, Eurostat 6.6 million. Türkiye
   says that it sold 5.6 million to Germany. The corridor tool says so where a whole year differs by more than a tenth.
 
+Every unknown month carries its reason. The corridor and the mirror tool also say in a sentence how many months of a report are
+missing, and why.
+
 Exports are free on board. Imports have freight and insurance in them, except for a few countries (Canada and Mexico among them).
 Exports of UN Comtrade include re-exports.
 

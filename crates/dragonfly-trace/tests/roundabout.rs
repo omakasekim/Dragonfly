@@ -458,9 +458,13 @@ fn no_gap_is_made_of_what_one_side_keeps_secret() {
     assert_eq!(known, [false, false, false, false, false, false, true, true, true]);
     let why = d.months[0].gap_usd.why().unwrap();
     assert!(why.contains("DEU shows no trade in 870324 with anybody in 2022-04") && why.contains("with CHE"), "{why}");
+    let says = "What DEU sold to CHE is known for only 3 of these 9 months: DEU shows no trade in 870324 with anybody in 2022-04";
+    assert!(d.notes.iter().any(|n| n.starts_with(says)), "{:?}", d.notes);
     let corridor = trace.corridor(good, None, de, ch, "2022-03..2022-04".parse().unwrap()).unwrap();
     let sold = corridor.series.iter().find(|s| (s.reporter, s.side) == (de, Side::Exporter)).unwrap();
     assert!(sold.months[0].usd.known().is_some() && sold.months[1].usd.known().is_none(), "{sold:?}");
+    let says = "What DEU sold to CHE is known for only 1 of these 2 months: DEU shows no trade in 870324 with anybody";
+    assert!(corridor.notes.iter().any(|n| n.starts_with(says)), "{:?}", corridor.notes);
 }
 
 #[test]

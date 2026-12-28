@@ -658,6 +658,13 @@ fn both_sides_of_a_corridor() {
     // Nobody has published 2030.
     let k = ask("854231", "TKL", "NIU", "2030-01").unwrap();
     assert!(k.series.iter().all(|s| s.months[0].usd.why().is_some_and(|w| w.contains("has not published"))));
+    assert_eq!(
+        k.notes,
+        [
+            "What TKL sold to NIU and bought from NIU is not known: TKL has not published 2030-01.",
+            "What NIU sold to TKL and bought from TKL is not known: NIU has not published 2030-01."
+        ]
+    );
 }
 
 #[test]
@@ -719,6 +726,12 @@ fn a_mirror_with_and_without_a_gap() {
     // The last two months of Saint Pierre are not there yet: four of six can be compared.
     let d = ask("854231", "TKL", "SPM", "2026-01..2026-06");
     assert_eq!(d.months.iter().filter(|m| m.gap_usd.known().is_some()).count(), 4, "{:?}", d.months);
+    assert_eq!(
+        d.notes[2..],
+        ["What SPM bought from TKL is known for only 4 of these 6 months: SPM has not published 2026-05."],
+        "of the year before nothing is missing"
+    );
+    assert_eq!(late.notes.len(), 2, "{:?}", late.notes);
     let d = ask("854231", "TKL", "SPM", "2026-05..2026-06");
     assert!(d.gap_usd.why().unwrap().contains("SPM has not published 2026-05"), "{:?}", d.gap_usd);
     assert_eq!((d.alert, d.checks), (None, vec![]));

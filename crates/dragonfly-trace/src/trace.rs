@@ -259,7 +259,10 @@ impl<'a> Trace<'a> {
             reporter,
             partner,
             period,
-            notes: series.iter().filter_map(|s| apart(s, &totals)).collect(),
+            notes: missing(&series, period)
+                .into_iter()
+                .chain(series.iter().filter_map(|s| apart(s, &totals)))
+                .collect(),
             series,
             years: totals,
             year_before,
@@ -344,6 +347,27 @@ fn total(table: &Table, s: &TradeSeries, year: i16) -> Option<YearTotal> {
     })
 }
 
+/// Says how many months of a report nobody knows, and why the first of them. In a table of numbers what is not known looks much
+/// like what is nothing.
+fn missing<'a>(series: impl IntoIterator<Item = &'a TradeSeries>, period: Period) -> Vec<String> {
+    let mut found: Vec<(Country, String, String)> = Vec::new();
+    for s in series {
+        let months = || s.months.iter().filter(|m| period.contains(m.month));
+        let Some(why) = months().find_map(|m| m.usd.why()) else { continue };
+        let what = format!("{} {}", if s.side == Side::Exporter { "sold to" } else { "bought from" }, s.partner);
+        let how = match months().filter(|m| m.usd.known().is_some()).count() {
+            0 => format!("is not known: {why}."),
+            known => format!("is known for only {known} of these {} months: {why}.", period.len()),
+        };
+        // Mostly a country has published both sides of its trade, or neither.
+        match found.iter_mut().find(|(reporter, _, other)| *reporter == s.reporter && *other == how) {
+            Some((_, whats, _)) => *whats = format!("{whats} and {what}"),
+            None => found.push((s.reporter, what, how)),
+        }
+    }
+    found.into_iter().map(|(reporter, what, how)| format!("What {reporter} {what} {how}")).collect()
+}
+
 /// What is to be said if the yearly data and the months of the same report are not about the same amount.
 fn apart(s: &TradeSeries, years: &[YearTotal]) -> Option<String> {
     let mine = years.iter().filter(|y| (y.reporter, y.side, y.partner) == (s.reporter, s.side, s.partner));
@@ -407,6 +431,8 @@ pub(crate) fn discrepancy(
         series: vec![sent.clone(), arrived.clone()],
     };
     let maybe = |r: Result<f64, String>| r.map_or_else(Maybe::unknown, Maybe::Known);
+    let mut notes = vec![NO_PROOF.into(), freight.says()];
+    notes.extend(missing([&sent, &arrived], period));
     Ok(Discrepancy {
         hs_code: table.good(),
         hs_revision: table.revision(),
@@ -422,7 +448,7 @@ pub(crate) fn discrepancy(
         checks: known.as_ref().map_or_else(|_| vec![], |m| alerts::gap_checks(m, &sent, &arrived)),
         alert: alerts::gap(context, basis).ok(),
         innocent_explanations: known.as_ref().map_or_else(|_| vec![], |m| alerts::innocent(m, &sent, &arrived)),
-        notes: vec![NO_PROOF.into(), freight.says()],
+        notes,
         sources: table.sources(),
         sent,
         arrived,
