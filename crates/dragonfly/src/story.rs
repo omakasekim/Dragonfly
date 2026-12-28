@@ -799,9 +799,9 @@ pub mod tests {
                 {"name": "second_leg", "passed": true, "detail": "Niue sent 5.5 million USD more on to the United States."},
                 {"name": "direct_drop", "passed": {"unknown": "x"}, "detail": "It is not known what was in October."},
                 {"name": "weight", "passed": false, "detail": "The weight did not rise with the value."}],
-            "tested": 4, "expected_by_chance": 0.05,
+            "tested": 4, "expected_by_chance": 0.05, "first_seen": "2025-08",
             "basis": {"baseline": "2025-01..2025-06", "judged": "2025-07..2026-06", "threshold": 3.0,
-                "freight": {"unknown": "no import"},
+                "freight": {"unknown": "no import"}, "others": {"before": 5e4, "after": 5e4},
                 "series": [series("TKL", "USA", 2e6, 75e4), series("TKL", "NIU", 17e4, 66e4), series("NIU", "USA", 1e4, 47e4)]},
             "notes": [], "sources": []
         }))
