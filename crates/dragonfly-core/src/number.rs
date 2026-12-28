@@ -157,6 +157,18 @@ mod tests {
     }
 
     #[test]
+    fn a_number_comes_back_with_every_digit() {
+        let mut x = 0.1f64;
+        for _ in 0..10_000 {
+            x = (x * 1.618_033_988_749_895).fract() + 1e-3;
+            for v in [x, x * 1e9, -x * 1e-7] {
+                let text = serde_json::to_string(&v).unwrap();
+                assert_eq!(serde_json::from_str::<f64>(&text).unwrap().to_bits(), v.to_bits(), "{text}");
+            }
+        }
+    }
+
+    #[test]
     fn ranges_keep_their_order() {
         assert_eq!(Range::new(1.0, 0.0, 2.0), None);
         assert_eq!(Range::new(f64::NAN, 0.0, 2.0), None);

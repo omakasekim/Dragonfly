@@ -127,6 +127,12 @@ impl Store {
         match (get("application_id")?, get("user_version")?) {
             (0, 0) => {
                 t.execute_batch(TABLES).map_err(say)?;
+                t.execute(
+                    "insert into record (kind, id, at, json)
+                     values ('store', 'id', ?1, '\"' || lower(hex(randomblob(16))) || '\"')",
+                    [now().to_string()],
+                )
+                .map_err(say)?;
                 t.pragma_update(None, "application_id", APPLICATION).map_err(say)?;
                 t.pragma_update(None, "user_version", LAYOUT).map_err(say)?;
             }
@@ -138,6 +144,11 @@ impl Store {
         }
         t.commit().map_err(say)?;
         Ok(Store { root: root.to_path_buf(), state, tables: OnceCell::new(), behind: None, _passing: None })
+    }
+
+    /// A random name that tells this store from every other. A [`Moment`] of one says nothing about another.
+    pub fn id(&self) -> Result<String, Failure> {
+        self.get("store", "id")?.ok_or_else(|| "the store has lost its name".into())
     }
 
     pub fn moment(&self) -> Result<Moment, Failure> {
@@ -553,6 +564,7 @@ mod tests {
         was.put("shock", "shk_1", &7).unwrap();
         assert_eq!(there("https://example.org/b"), b"mine");
         assert_eq!(s.moment().unwrap(), later);
+        assert!(was.id().unwrap() != s.id().unwrap() && s.id().unwrap().len() == 32);
         assert!(!s.document_path(&ContentHash::of(b"mine")).exists());
         was.go_on_to(later, &["day"]).unwrap();
         assert_eq!((there(a), was.get::<i32>("day", "d").unwrap()), (b"new".to_vec(), Some(2)));

@@ -2,5 +2,7 @@
 
 pub mod chart;
 pub mod format;
+pub mod home;
 pub mod mcp;
+pub mod runs;
 pub mod text;
