@@ -17,11 +17,12 @@ mod provenance;
 mod shock;
 mod store;
 mod time;
+mod web;
 
 pub use alert::{AlertKind, EvasionAlert};
 pub use contagion::{ContagionReport, Impact, Mode, Sector, TableRef, WatchItem};
 pub use country::{Country, Economy, Region};
-pub use fetch::{Document, Fetch, FetchError, Folder, Request};
+pub use fetch::{Document, Fetch, FetchError, Folder, Request, Secret};
 pub use goods::{Hs6, HsRevision};
 pub use jiff::{Timestamp, civil::Date};
 pub use number::{Maybe, Range};
@@ -31,6 +32,7 @@ pub use shock::{
 };
 pub use store::{Audit, Store, Stored, now};
 pub use time::{Month, Period, day};
+pub use web::{Progress, USER_AGENT, Web};
 // So that every stage speaks to the same version of them.
 pub use {duckdb, jiff, rusqlite};
 

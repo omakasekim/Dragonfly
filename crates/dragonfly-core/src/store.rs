@@ -34,6 +34,8 @@ create table document (
     bytes integer not null,
     licence text not null,
     etag text,
+    -- of the whole, if this is a part of a document
+    total integer,
     -- when the server last said that this is still its answer
     checked_at text not null
 );
@@ -174,8 +176,15 @@ impl Store {
         self.root.join("partial")
     }
 
-    /// Moves a finished file into the store. `provenance` has to be its own.
-    pub fn keep(&self, file: &Path, provenance: &Provenance, etag: Option<&str>) -> Result<Document, Failure> {
+    /// Moves a finished file into the store. `provenance` has to be its own; `total` is the size of the whole, if this is a
+    /// part of it.
+    pub fn keep(
+        &self,
+        file: &Path,
+        provenance: &Provenance,
+        etag: Option<&str>,
+        total: Option<u64>,
+    ) -> Result<Document, Failure> {
         let to = self.document_path(&provenance.sha256);
         let folder = to.parent().expect("it has one");
         if to.exists() {
@@ -192,8 +201,8 @@ impl Store {
         }
         self.state
             .execute(
-                "insert into document (source, url, fetched_at, last_modified, sha256, bytes, licence, etag, checked_at)
-                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?3)",
+                "insert into document (source, url, fetched_at, last_modified, sha256, bytes, licence, etag, total, checked_at)
+                 values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?3)",
                 params![
                     provenance.source,
                     provenance.url,
@@ -203,10 +212,11 @@ impl Store {
                     provenance.bytes as i64,
                     provenance.licence,
                     etag,
+                    total.map(|n| n as i64),
                 ],
             )
             .map_err(say)?;
-        Ok(Document { provenance: provenance.clone(), path: to })
+        Ok(Document { provenance: provenance.clone(), path: to, total })
     }
 
     /// Keeps bytes that did not come over the network, such as a file that the user has downloaded by hand.
@@ -223,7 +233,7 @@ impl Store {
             licence: licence.into(),
         };
         let (_, path) = t.keep().map_err(|e| say(e.error))?;
-        self.keep(&path, &provenance, None)
+        self.keep(&path, &provenance, None, None)
     }
 
     fn read_document(&self, r: &rusqlite::Row) -> rusqlite::Result<Result<Stored, Failure>> {
@@ -233,6 +243,7 @@ impl Store {
         let modified: Option<String> = r.get(3)?;
         let bytes: i64 = r.get(5)?;
         let etag: Option<String> = r.get(7)?;
+        let total: Option<i64> = r.get(9)?;
         let time = |s: &str| s.parse::<Timestamp>().map_err(say);
         let go = || {
             let provenance = Provenance {
@@ -245,14 +256,15 @@ impl Store {
                 licence,
             };
             let path = self.document_path(&provenance.sha256);
-            Ok(Stored { document: Document { provenance, path }, etag, checked_at: time(&checked)? })
+            let total = total.map(|n| n as u64);
+            Ok(Stored { document: Document { provenance, path, total }, etag, checked_at: time(&checked)? })
         };
         Ok(go())
     }
 
     fn documents(&self, rest: &str, with: &str) -> Result<Vec<Stored>, Failure> {
         let sql = format!(
-            "select source, url, fetched_at, last_modified, sha256, bytes, licence, etag, checked_at from document {rest}"
+            "select source, url, fetched_at, last_modified, sha256, bytes, licence, etag, checked_at, total from document {rest}"
         );
         let mut q = self.state.prepare(&sql).map_err(say)?;
         let rows = q.query_map([with], |r| self.read_document(r)).map_err(say)?;
