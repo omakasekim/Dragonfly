@@ -5,6 +5,7 @@
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::BufReader;
+use std::rc::Rc;
 
 use quick_xml::XmlVersion;
 use quick_xml::events::{BytesStart, Event};
@@ -74,10 +75,16 @@ pub struct Prices {
 const MOST_BYTES: u64 = 64 << 20;
 const MOST_TEXTS: usize = 200_000;
 const MOST_CELLS: usize = 1_000_000;
+/// The limit of Excel is 32,767 characters, and a character has up to four bytes.
+const LONGEST_TEXT: usize = 4 * 32_767;
+/// Of the name of a price and of its unit, in bytes.
+const LONGEST_NAME: usize = 200;
+const MOST_ATTRIBUTES: usize = 200;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Cell {
-    Text(String),
+    /// Any number of cells may point to the same text, so they share it.
+    Text(Rc<str>),
     Number(f64),
 }
 
@@ -101,7 +108,7 @@ impl Prices {
 /// Makes the prices of the sheet: a row of names, a row of units in brackets, and below them a row for each month.
 fn monthly(rows: &Rows) -> Result<Vec<Price>, Failure> {
     let month = |row: &BTreeMap<u32, Cell>| match row.get(&1) {
-        Some(Cell::Text(t)) => t.trim().replace('M', "-").parse::<Month>().ok(),
+        Some(Cell::Text(t)) if t.len() < LONGEST_NAME => t.trim().replace('M', "-").parse::<Month>().ok(),
         _ => None,
     };
     let first = rows.iter().find(|(_, r)| month(r).is_some()).map(|(n, _)| *n).ok_or("the sheet has no months")?;
@@ -114,6 +121,9 @@ fn monthly(rows: &Rows) -> Result<Vec<Price>, Failure> {
         let (Cell::Text(name), Some(Cell::Text(unit))) = (name, units.get(column)) else {
             return Err(Failure(format!("column {column} of the sheet has no name with a unit")));
         };
+        if name.len().max(unit.len()) > LONGEST_NAME {
+            return Err(Failure(format!("the name or the unit of column {column} is too long to be one")));
+        }
         let unit = unit.trim().strip_prefix('(').and_then(|u| u.strip_suffix(')'));
         let unit = unit.ok_or_else(|| Failure(format!("the unit of {name:?} does not stand in brackets")))?;
         // Two stars mark a price that has a footnote.
@@ -238,6 +248,10 @@ fn tag(e: &BytesStart) -> Result<Tag, Failure> {
     let bad = |e: &dyn std::fmt::Display| Failure(format!("a broken attribute: {e}"));
     let mut attributes = Vec::new();
     for a in e.attributes() {
+        // The reader compares each one with all before it.
+        if attributes.len() == MOST_ATTRIBUTES {
+            return Err("an element has too many attributes".into());
+        }
         let a = a.map_err(|e| bad(&e))?;
         let value = a.normalized_value(XmlVersion::Implicit1_0).map_err(|e| bad(&e))?;
         attributes.push((a.key.local_name().as_ref().to_string(), value.into_owned()));
@@ -263,26 +277,27 @@ fn find<T>(next: Next, of: impl Fn(&Tag) -> Option<T>) -> Result<Option<T>, Fail
 }
 
 /// The texts of a workbook stand in a list of their own, and the cells have their numbers.
-fn texts(next: Next) -> Result<Vec<String>, Failure> {
-    let mut out: Vec<String> = Vec::new();
+fn texts(next: Next) -> Result<Vec<Rc<str>>, Failure> {
+    let mut out: Vec<Rc<str>> = Vec::new();
+    let mut now = String::new();
     // Only what stands in a `t` counts, and not what helps with the pronunciation.
     let (mut in_text, mut in_help) = (false, false);
     loop {
+        if out.len() > MOST_TEXTS {
+            return Err("the workbook has too many texts".into());
+        }
         match next()? {
-            Piece::Opens(t) if t.name == "si" => {
-                if out.len() == MOST_TEXTS {
-                    return Err("the workbook has too many texts".into());
-                }
-                out.push(String::new());
-            }
-            Piece::Alone(t) if t.name == "si" => out.push(String::new()),
+            Piece::Opens(t) if t.name == "si" => now.clear(),
+            Piece::Closes(n) if n == "si" => out.push(now.as_str().into()),
+            Piece::Alone(t) if t.name == "si" => out.push("".into()),
             Piece::Opens(t) if t.name == "rPh" => in_help = true,
             Piece::Closes(n) if n == "rPh" => in_help = false,
             Piece::Opens(t) if t.name == "t" => in_text = true,
             Piece::Closes(n) if n == "t" => in_text = false,
             Piece::Text(t) if in_text && !in_help => {
-                if let Some(last) = out.last_mut() {
-                    last.push_str(&t);
+                now.push_str(&t);
+                if now.len() > LONGEST_TEXT {
+                    return Err("a text of the workbook is longer than a cell can hold".into());
                 }
             }
             Piece::End => return Ok(out),
@@ -291,7 +306,7 @@ fn texts(next: Next) -> Result<Vec<String>, Failure> {
     }
 }
 
-fn cells(next: Next, texts: &[String]) -> Result<Rows, Failure> {
+fn cells(next: Next, texts: &[Rc<str>]) -> Result<Rows, Failure> {
     let mut rows = Rows::new();
     let mut count = 0;
     // The place of the open cell and what kind of content it has.
@@ -320,7 +335,7 @@ fn cells(next: Next, texts: &[String]) -> Result<Rows, Failure> {
                     "n" => Cell::Number(number(v.trim().as_bytes()).ok_or_else(bad)?),
                     "s" => Cell::Text(v.trim().parse().ok().and_then(|n: usize| texts.get(n)).ok_or_else(bad)?.clone()),
                     // Texts of formulas, errors and truths: nothing here is a price.
-                    _ => Cell::Text(v),
+                    _ => Cell::Text(v.into()),
                 };
                 count += 1;
                 if count > MOST_CELLS {
@@ -374,6 +389,11 @@ pub mod tests {
             }
             sheet.push_str("<c r=\"Z1\"/></row>");
         }
+        book(&texts, &sheet)
+    }
+
+    /// A workbook with this list of texts and these rows, as Excel writes them.
+    fn book(texts: &str, sheet: &str) -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for (name, content) in [
             (
@@ -441,6 +461,22 @@ pub mod tests {
         let n = broken.len();
         broken.truncate(n / 2);
         assert!(Prices::read(&document(&broken)).is_err());
+    }
+
+    #[test]
+    fn workbooks_that_would_never_end() {
+        let why = |texts: &str, sheet: &str| Prices::read(&document(&book(texts, sheet))).unwrap_err().0;
+        // One text, to which a million cells may point.
+        let long = format!("<si><t>{}</t></si>", "x".repeat(LONGEST_TEXT + 1));
+        assert!(why(&long, "").contains("longer than a cell"), "{}", why(&long, ""));
+        assert!(why(&"<si/>".repeat(MOST_TEXTS + 1), "").contains("too many texts"));
+        // Each attribute is compared with all before it.
+        let many: String = (0..300).map(|i| format!(" a{i}=\"\"")).collect();
+        assert!(why("", &format!("<row{many}/>")).contains("too many attributes"));
+        // The unit of thousands of columns.
+        let unit = format!("({})", "x".repeat(300));
+        let e = read(&[&["", "Copper"], &["", &unit], &["2026M01", "=1"]]).unwrap_err();
+        assert!(e.contains("is too long"), "{e}");
     }
 
     #[test]

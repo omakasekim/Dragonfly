@@ -27,8 +27,9 @@ pub struct Rates {
     pub source: Provenance,
 }
 
-/// From 1999 to 2026 there are 7,200 days.
-const MOST_DAYS: usize = 100_000;
+/// From 1999 to 2026 there are 7,200 days, and 41 currencies.
+const MOST_DAYS: usize = 40_000;
+const MOST_CURRENCIES: usize = 200;
 
 impl Rates {
     pub fn read(file: &Document) -> Result<Rates, Failure> {
@@ -52,6 +53,12 @@ impl Rates {
             return Err(fail("the file does not begin with Date and currencies".into()));
         }
         let currencies: Vec<String> = heads[1..].iter().map(|c| c.to_string()).collect();
+        if currencies.len() > MOST_CURRENCIES {
+            return Err(fail("there are more currencies than the ECB can have".into()));
+        }
+        if let Some((_, c)) = currencies.iter().enumerate().find(|(i, c)| currencies[..*i].contains(c)) {
+            return Err(fail(format!("the file has {c} twice")));
+        }
         let mut days: Vec<(Date, Vec<Option<f64>>)> = Vec::new();
         loop {
             let at = lines.number + 1;
@@ -144,6 +151,9 @@ mod tests {
         assert!(why("Date,USD,\n2024-01-02,NaN,\n").contains("above 0"));
         assert!(why("Date,USD,\n2024-02-30,1,\n").contains("begin with a day"));
         assert!(why("Date,USD,\n2024-01-02,1,\n2024-01-02,2,\n").contains("twice"));
+        let many: String = (0..300).map(|_| ",USD").collect();
+        assert!(why(&format!("Date{many}\n2024-01-02{}\n", ",1".repeat(300))).contains("more currencies"));
+        assert!(why("Date,USD,JPY,USD,\n2024-01-02,1,2,3,\n").contains("USD twice"));
         assert!(Rates::read(&document(b"no archive")).is_err());
     }
 }
