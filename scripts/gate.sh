@@ -12,7 +12,7 @@
 #   fmt       rustfmt changes nothing
 #   stubs     no unfinished code, no forbidden placeholder, no test that is switched off
 #   names     no home path, user or computer name in the sources, and no file among them that git ignores
-#   links     every link in the documents leads to a file or a heading that is there
+#   links     every link in the documents leads to a file or a heading that is there, and README.md to every document
 #   notices   THIRD-PARTY-NOTICES.txt is up to date
 #   fixtures  the made-up world is what its script writes
 #   clippy    no warning, tests included

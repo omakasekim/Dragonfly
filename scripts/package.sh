@@ -36,14 +36,18 @@ RUSTFLAGS="--remap-path-prefix=$ROOT=. --remap-path-prefix=$HOME=~" \
 work=$(mktemp -d "${TMPDIR:-/tmp}/dragonfly-package.XXXXXX")
 trap 'rm -rf -- "${work:?}"' EXIT
 folder="$work/$name"
-mkdir -p "$folder/docs"
+mkdir -p "$folder"
 cp "$TARGET/$target/release/dragonfly" "$folder/"
-cp README.md CHANGELOG.md CONTRIBUTING.md LICENSE THIRD-PARTY-NOTICES.txt "$folder/"
-for f in README.md CONTRIBUTING.md docs/*.md; do
-    # What is not in the archive is in the repository.
-    sed -E "s#\]\((\.\./)?((crates|data|scripts|licences|\.github)/)#](https://github.com/omakasekim/Dragonfly/blob/v$version/\2#g" \
-        "$f" >"$folder/$f"
-done
+git ls-files README.md CHANGELOG.md CONTRIBUTING.md LICENSE THIRD-PARTY-NOTICES.txt docs >"$work/files"
+while IFS= read -r f; do
+    mkdir -p "$folder/$(dirname "$f")"
+    case "$f" in
+        # What is not in the archive is in the repository.
+        *.md) sed -E "s#\]\((\.\./)*((crates|data|scripts|licences|\.github)/)#](https://github.com/omakasekim/Dragonfly/blob/v$version/\2#g" \
+            "$f" >"$folder/$f" ;;
+        *) cp "$f" "$folder/$f" ;;
+    esac
+done <"$work/files"
 python3 -I scripts/gate-scan.py links "$folder"
 cp scripts/install.sh "$folder/"
 mkdir -p "$out"
