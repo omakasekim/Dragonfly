@@ -38,9 +38,35 @@ pub struct Wanted {
     pub until: Option<Date>,
 }
 
+/// The number of a European act as everybody writes it, `2024/2754` or `EU 833/2014`, in the words of the journal. It does not
+/// say of which kind the act is, so there is one name for each kind.
+fn acts(what: &str) -> Vec<String> {
+    let before = |w: &&str| matches!(w.trim_end_matches('.').to_lowercase().as_str(), "eu" | "no" | "nr" | "reg");
+    let words: Vec<&str> = what.split_whitespace().skip_while(before).collect();
+    let Some((a, b)) = (if let [number] = words[..] { number.split_once('/') } else { None }) else { return vec![] };
+    if ![a, b].iter().all(|n| (1..=4).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit())) {
+        return vec![];
+    }
+    // Since 2015 the year comes first. Before that it came last.
+    let said = match (a.parse(), b.parse()) {
+        (Ok(2015..=2099), _) => format!("{a}/{b}"),
+        (_, Ok(1950..=2014)) => format!("No {a}/{b}"),
+        _ => return vec![],
+    };
+    ["Regulation", "Decision", "Directive"].map(|kind| format!("{kind} (EU) {said}")).into()
+}
+
+/// Whether something was found.
+fn there(a: &Result<RegistryAnswer, String>) -> bool {
+    a.as_ref().is_ok_and(|a| matches!(a.r#match, Maybe::Known(Some(_))))
+}
+
 /// Where a question belongs if nobody says so: a number of a notice to its journal, a code of goods to both, a name to the
 /// lists.
 fn places(what: &str) -> Vec<Registry> {
+    if !acts(what).is_empty() {
+        return vec![Registry::EurLex];
+    }
     let by_number: Vec<Registry> = JOURNALS.into_iter().filter(|r| notices::number(*r, what).is_some()).collect();
     // How Americans cite: Executive Order 14195, Proclamation 10908, 90 FR 9121.
     let words: Vec<String> = what.split_whitespace().map(str::to_lowercase).collect();
@@ -65,23 +91,34 @@ pub fn find(here: &Here, wanted: &Wanted) -> Result<u8, Failure> {
     let mut e = here.engine("user")?;
     let mut answers: Vec<(Registry, Result<RegistryAnswer, String>)> = Vec::new();
     for registry in within {
-        let q = RegistryQuery {
-            country: wanted.country,
-            since: wanted.since,
-            until: wanted.until,
-            // A person does not count the words of the answer: the whole measure is better than a part of it.
-            max_codes: u16::try_from(PolicyShock::MAX_CODES).ok(),
-            ..RegistryQuery::new(what, registry)
+        let mut ask = |what: &str| {
+            let q = RegistryQuery {
+                country: wanted.country,
+                since: wanted.since,
+                until: wanted.until,
+                // A person does not count the words of the answer: the whole measure is better than a part of it.
+                max_codes: u16::try_from(PolicyShock::MAX_CODES).ok(),
+                ..RegistryQuery::new(what, registry)
+            };
+            let q = serde_json::to_value(&q).map_err(|e| e.to_string())?;
+            let answer = with_ticker(|job| e.call("verify_policy_registry", q, job))?;
+            answer.read::<RegistryAnswer>().map_err(|e| e.0)
         };
-        let q = serde_json::to_value(&q).map_err(|e| Failure(e.to_string()))?;
-        let answer = with_ticker(|job| e.call("verify_policy_registry", q, job));
-        let mut answer = answer.and_then(|a| a.read::<RegistryAnswer>().map_err(|e| e.0));
+        let mut names = if registry == Registry::EurLex { acts(what) } else { vec![] }.into_iter();
+        let mut answer = ask(names.next().as_deref().unwrap_or(what));
+        // The first kind of which there is an act with this number. If there is none, it stays with what was said first.
+        for name in names {
+            if there(&answer) {
+                break;
+            }
+            answer = Some(ask(&name)).filter(there).unwrap_or(answer);
+        }
         if let Ok(a) = &mut answer {
             keep_offers(&e.store, a)?;
         }
         answers.push((registry, answer));
     }
-    let found = answers.iter().any(|(_, a)| a.as_ref().is_ok_and(|a| matches!(a.r#match, Maybe::Known(Some(_)))));
+    let found = answers.iter().any(|(_, a)| there(a));
     // What nobody could look at is no "no". Words are no such question: they only list what there is to choose from.
     let missing = answers.iter().find_map(|(r, a)| match a {
         Err(why) => Some((r, why.clone())),
@@ -254,12 +291,10 @@ fn notice(n: &OfficialNotice) -> Vec<Block> {
     if !n.later.is_empty() {
         let one = |l: &Later| {
             let day = l.day().map_or(String::new(), |d| format!(", {}", words::day(d)));
-            let name = line(&short_title(&l.name), 200);
-            format!(
-                "{} it{day}: {}",
-                words::capital(l.how.as_str()),
-                l.number.as_deref().map_or(name.clone(), |n| format!("{}, {name}", line(n, 40)))
-            )
+            // A corrigendum often has no title.
+            let names = [line(l.number.as_deref().unwrap_or_default(), 40), line(&short_title(&l.name), 200)];
+            let names: Vec<&str> = names.iter().map(String::as_str).filter(|n| !n.is_empty()).collect();
+            format!("{} it{day}: {}", words::capital(l.how.as_str()), names.join(", "))
         };
         out.push(Block::Paragraph(t(format!("Later documents that change it, {} in all:", n.later_in_all))));
         out.push(list(&mut n.later.iter().map(one)));
@@ -335,6 +370,28 @@ mod tests {
             assert_eq!(places(cited), [Registry::FederalRegister], "{cited}");
         }
         assert_eq!(places("Executive Air 14195 Ltd"), LISTS);
-        assert_eq!(places("Regulation (EU) 2024/2754"), [Registry::EurLex]);
+        for act in ["Regulation (EU) 2024/2754", "2024/2754", "EU 2024/2754", "833/2014", "EU No. 833/2014"] {
+            assert_eq!(places(act), [Registry::EurLex], "{act}");
+        }
+        assert_eq!(places("24/7"), LISTS);
+        assert_eq!(places("Reg 2024/2754 Ltd"), LISTS);
+    }
+
+    #[test]
+    fn the_everyday_number_of_an_act() {
+        let first = |what: &str| acts(what).into_iter().next().unwrap_or_default();
+        assert_eq!(acts("2024/2754").len(), 3, "it can be a regulation, a decision or a directive");
+        assert_eq!(first("2024/2754"), "Regulation (EU) 2024/2754");
+        assert_eq!(first(" eu 833/2014 "), "Regulation (EU) No 833/2014");
+        // Each of them is a name that the journal knows.
+        for (name, number) in acts("2024/2754").iter().zip(["32024R2754", "32024D2754", "32024L2754"]) {
+            assert_eq!(notices::number(Registry::EurLex, name).as_deref(), Some(number));
+        }
+        assert_eq!(notices::number(Registry::EurLex, &first("833/2014")).as_deref(), Some("32014R0833"));
+        // A year before 2015 comes last, so the first one of these is a number. The others are no years at all.
+        assert_eq!(first("1999/2014"), "Regulation (EU) No 1999/2014");
+        for no in ["2024/2754/EU", "12/34", "2024/", "/2754", "2024/27541", "eu", "", "2024/2754 cars"] {
+            assert!(acts(no).is_empty(), "{no}");
+        }
     }
 }
