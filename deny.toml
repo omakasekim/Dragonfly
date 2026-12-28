@@ -1,4 +1,10 @@
 # Which dependencies Dragonfly may have. `cargo deny check` looks (https://github.com/EmbarkStudios/cargo-deny).
+[graph]
+# The systems that Dragonfly is built for. What a dependency would need on another one is no part of it.
+targets = [
+    "aarch64-apple-darwin", "x86_64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu",
+]
+
 [advisories]
 yanked = "deny"
 
