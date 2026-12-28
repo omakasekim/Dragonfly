@@ -457,12 +457,31 @@ pub fn parse<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
         Ok(v) => return Ok(v),
         Err(e) => e.to_string(),
     };
-    let where_ = match culprit::<T>(&arguments, &why) {
-        Some(name) => format!("the argument {} is wrong", line(name, 60)),
-        None => "the arguments are wrong".into(),
+    let (where_, day) = match culprit::<T>(&arguments, &why) {
+        Some(name) => (
+            format!("the argument {} is wrong", line(name, 60)),
+            matches!(name, "day" | "since" | "until").then(|| &arguments[name]).filter(|v| v.is_string()),
+        ),
+        None => ("the arguments are wrong".into(), None),
     };
-    Err(format!("{where_}: {}", line(&why, 500)))
+    if let Some(day) = day {
+        // What the parser of dates has to say is about its own grammar.
+        return Err(format!("{where_}: {} is no day such as 2025-07-01", line(&day.to_string(), 60)));
+    }
+    let plain = TYPES.iter().find_map(|(rust, plain)| Some(format!("{}{plain}", why.strip_suffix(rust)?)));
+    Err(format!("{where_}: {}", line(&plain.unwrap_or(why), 500)))
 }
+
+/// Serde calls what it has expected by its name in Rust.
+const TYPES: [(&str, &str); 7] = [
+    ("expected f64", "expected a number"),
+    ("expected u8", "expected a whole number from 0 to 255"),
+    ("expected u16", "expected a whole number from 0 to 65535"),
+    ("expected u32", "expected a whole number from 0 on"),
+    ("expected u64", "expected a whole number from 0 on"),
+    ("expected usize", "expected a whole number from 0 on"),
+    ("expected string or map", "expected a text"),
+];
 
 /// The argument that an error is about: without it there is none, or another one. The error itself does not say it.
 fn culprit<'v, T: DeserializeOwned>(arguments: &'v Value, why: &str) -> Option<&'v str> {

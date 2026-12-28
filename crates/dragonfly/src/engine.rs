@@ -446,12 +446,32 @@ pub mod tests {
         let mut look =
             json!({"entity_or_hs_code": "854231", "registry": "federal_register", "since": "", "until": "soon"});
         let mut why = |look: &Value| ask(&mut e, "verify_policy_registry", look.clone()).unwrap_err();
-        assert!(why(&look).starts_with("the argument since is wrong: expected four digit year"), "{}", why(&look));
+        assert_eq!(why(&look), r#"the argument since is wrong: "" is no day such as 2025-07-01"#);
         look["since"] = json!("2025-01-01");
-        assert!(why(&look).starts_with("the argument until is wrong"), "{}", why(&look));
+        assert_eq!(why(&look), r#"the argument until is wrong: "soon" is no day such as 2025-07-01"#);
         look.as_object_mut().unwrap().remove("registry");
         look["until"] = json!("2025-12-31");
         assert_eq!(why(&look), "the arguments are wrong: missing field `registry`");
+        // In the words of whoever asks, and not in those of Rust.
+        for (tool, arguments, said) in [
+            (
+                "query_bilateral_tension",
+                json!({"country_a": "USA", "country_b": "TKL", "window_days": -1}),
+                "the argument window_days is wrong: invalid value: integer `-1`, expected a whole number from 0 to 65535",
+            ),
+            (
+                "update_elasticity_feedback",
+                json!({"shock_id": "shk_1", "absorption_ratio": "a third"}),
+                r#"the argument absorption_ratio is wrong: invalid type: string "a third", expected a number"#,
+            ),
+            (
+                "run_icio_contagion",
+                json!({"shock_id": "shk_1", "mode": null}),
+                "the argument mode is wrong: invalid type: null, expected a text",
+            ),
+        ] {
+            assert_eq!(ask(&mut e, tool, arguments).unwrap_err(), said);
+        }
     }
 
     /// Whatever the schema refuses, the type refuses as well, and the other way round.
