@@ -156,6 +156,18 @@ fn two_fifths_go_around_and_nothing_else_does() {
 }
 
 #[test]
+fn one_good_on_several_ways_is_one_good() {
+    let (_dir, store) = store();
+    let to = |destination: &str| WatchItem { destination: c(destination), ..item("854231") };
+    let traced = trace::watch(&store, &World::new(&store), &shock(), &[to("USA"), to("USA"), to("SPM")], None).unwrap();
+    assert_eq!(traced.through.iter().map(|t| t.strong.len()).sum::<usize>(), 1, "{:?}", traced.through);
+    let says = "The ratio is about 854231 to USA. In 854231 to SPM the direct trade did not fall clearly.";
+    assert!(traced.notes.iter().any(|n| n == says), "{:?}", traced.notes);
+    let plan = trace::plan(&store, &shock(), &[to("USA"), to("SPM"), item("854232")], None).unwrap();
+    assert!(plan[0].what.starts_with("monthly trade in 2 goods:"), "{plan:?}");
+}
+
+#[test]
 fn the_first_year_as_a_whole() {
     let (_dir, store) = store();
     let world = World::new(&store);
@@ -566,6 +578,12 @@ fn without_a_fall_nothing_goes_around() {
         }
         true
     };
+    let (_dir, other) = store();
+    let one_of_two = |list: bool, r: &mut Value| r["cmdCode"] != "854232" || more(list, r);
+    let t = watch(&other, &changed(&other, &one_of_two));
+    let says = "The ratio is about 854231. In 854232 the direct trade did not fall clearly.";
+    assert!(t.notes.iter().any(|n| n == says), "{:?}", t.notes);
+
     let (_dir, store) = store();
     let t = watch(&store, &changed(&store, &more));
     let s = &t.searches[0];

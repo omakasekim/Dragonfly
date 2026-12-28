@@ -53,7 +53,7 @@ pub struct NotSearched {
 #[serde(deny_unknown_fields)]
 pub struct Through {
     pub country: Country,
-    /// The goods for which there is an alert, by its strength.
+    /// The goods for which there is an alert, each once, by the strongest one.
     pub strong: Vec<Hs6>,
     pub moderate: Vec<Hs6>,
     pub weak: Vec<Hs6>,
@@ -437,9 +437,10 @@ fn month_gap(sent: &TradeSeries, arrived: &TradeSeries, month: Month, freight: R
 
 /// Brings the searches of one shock together.
 fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearched>) -> Traced {
-    let mut through: BTreeMap<Country, Through> = BTreeMap::new();
+    // One good can be searched for more than once, if the shock is about several ways.
+    let mut found: BTreeMap<Country, Vec<(Hs6, Strength)>> = BTreeMap::new();
     // By what the direct trade has lost, so that a large good counts for more than a small one.
-    let (mut lost, mut sums, mut absorbed, mut unchanged) = (0.0, [0.0; 3], 0, Vec::new());
+    let (mut lost, mut sums, mut counted, mut unchanged) = (0.0, [0.0; 3], Vec::new(), Vec::new());
     // Goods whose direct trade fell, while nobody knows how much of it came back.
     let (mut lost_hidden, mut hidden) = (0.0, Vec::new());
     for s in &searches {
@@ -449,12 +450,10 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
             else {
                 continue;
             };
-            let empty = Through { country, strong: vec![], moderate: vec![], weak: vec![] };
-            let t = through.entry(country).or_insert(empty);
-            match a.strength {
-                Strength::Strong => t.strong.push(s.hs_code),
-                Strength::Moderate => t.moderate.push(s.hs_code),
-                Strength::Weak => t.weak.push(s.hs_code),
+            let goods = found.entry(country).or_default();
+            match goods.iter_mut().find(|(good, _)| *good == s.hs_code) {
+                Some((_, strength)) => *strength = a.strength.max(*strength),
+                None => goods.push((s.hs_code, a.strength)),
             }
         }
         let drop = s.direct.before_usd - s.direct.after_usd;
@@ -464,16 +463,28 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
                 for (sum, share) in sums.iter_mut().zip([r.low, r.central, r.high]) {
                     *sum += share * drop;
                 }
-                absorbed += 1;
+                counted.push(s);
             }
             None if s.direct.fell => {
                 lost_hidden += drop;
-                hidden.push(s.hs_code);
+                counted.push(s);
+                hidden.push(s);
             }
-            None => unchanged.push(s.hs_code),
+            None => unchanged.push(s),
         }
     }
-    let mut through: Vec<Through> = through.into_values().collect();
+    let with = |goods: &[(Hs6, Strength)], strength| {
+        goods.iter().filter(|(_, s)| *s == strength).map(|(good, _)| *good).collect()
+    };
+    let mut through: Vec<Through> = found
+        .iter()
+        .map(|(country, goods)| Through {
+            country: *country,
+            strong: with(goods, Strength::Strong),
+            moderate: with(goods, Strength::Moderate),
+            weak: with(goods, Strength::Weak),
+        })
+        .collect();
     through.sort_by_key(|t| {
         std::cmp::Reverse((t.strong.len(), t.moderate.len(), t.weak.len(), std::cmp::Reverse(t.country)))
     });
@@ -481,7 +492,7 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
     let range = if lost_hidden > HIDDEN * all {
         Err(format!(
             "for {} it is not known, and that is {} of what the direct trade in all goods has lost",
-            say::list(&hidden, 5),
+            named(&hidden, &searches),
             say::percent(lost_hidden / all)
         ))
     } else {
@@ -499,14 +510,14 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
     if range.is_ok() && !unchanged.is_empty() {
         notes.push(format!(
             "The ratio is about {}. In {} the direct trade did not fall clearly.",
-            say::count(absorbed + hidden.len(), "good", "goods"),
-            say::list(&unchanged, 5)
+            named(&counted, &searches),
+            named(&unchanged, &searches)
         ));
     }
     if range.is_ok() && !hidden.is_empty() {
         notes.push(format!(
             "How much of the trade in {} came back is not known. The upper end of the range counts all of it, the ratio nothing.",
-            say::list(&hidden, 5)
+            named(&hidden, &searches)
         ));
     }
     Traced {
@@ -518,6 +529,22 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
         through,
         notes,
     }
+}
+
+/// Names some of the searches by their goods, each once. Where a shock is about several ways, the good alone does not tell which
+/// is meant.
+fn named(some: &[&Search], all: &[Search]) -> String {
+    let several = |country: fn(&Search) -> Country| all.windows(2).any(|w| country(&w[0]) != country(&w[1]));
+    let (origins, destinations) = (several(|s| s.origin), several(|s| s.destination));
+    let name = |s: &&Search| {
+        let from = if origins { format!(" from {}", s.origin) } else { String::new() };
+        let to = if destinations { format!(" to {}", s.destination) } else { String::new() };
+        format!("{}{from}{to}", s.hs_code)
+    };
+    let mut names: Vec<String> = some.iter().map(name).collect();
+    let mut told = BTreeSet::new();
+    names.retain(|n| told.insert(n.clone()));
+    say::list(&names, 5)
 }
 
 /// Knows what is stored, and asks nobody.
@@ -575,11 +602,12 @@ pub fn plan(
         missing += sources.comtrade.missing(&q)? as u64;
     }
     let releases = u64::from(new(&comtrade::RELEASES.to_string())?);
+    let goods: BTreeSet<Hs6> = items.iter().map(|i| i.hs_code).collect();
     let mut out = vec![Planned {
         source: comtrade::SOURCE.into(),
         what: format!(
             "monthly trade in {}: about twenty seconds for each question, and at most {} questions a day",
-            say::count(items.len(), "good", "goods"),
+            say::count(goods.len(), "good", "goods"),
             comtrade::DAILY
         ),
         host: "comtradeapi.un.org".into(),
