@@ -6,6 +6,7 @@
 //! 2025, the structure of the edition of 2026, and the open source parser of pymrio. What it does not know it refuses, and a
 //! table that does not add up is refused as well.
 
+use std::collections::HashSet;
 use std::io::BufRead;
 use std::path::Path;
 
@@ -98,8 +99,13 @@ fn economy(code: &str) -> Option<Economy> {
     }
 }
 
+/// A name without what stands around it.
+fn bare(text: &str) -> &str {
+    text.trim().trim_matches('"').trim()
+}
+
 fn label(text: &str) -> Option<Label> {
-    let text = text.trim().trim_matches('"').trim();
+    let text = bare(text);
     if text == OUTPUT {
         return Some(Label::Output);
     }
@@ -167,7 +173,7 @@ pub fn year_of(name: &str) -> Option<i16> {
     let stem = Path::new(name).file_name()?.to_str()?.to_ascii_lowercase();
     let stem = stem.strip_suffix(".csv")?;
     let numbers = stem.split(|c: char| !c.is_ascii_digit()).filter(|n| n.len() == 4);
-    numbers.filter_map(|n| n.parse().ok()).rfind(|y| (1990..2100).contains(y))
+    numbers.filter_map(crate::lines::year).next_back()
 }
 
 fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failure> {
@@ -178,12 +184,17 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
     let head = lines.next().map_err(bad)?.unwrap_or_default();
     let head = String::from_utf8_lossy(head).into_owned();
     let mut heads = head.trim_start_matches('\u{feff}').split(',');
-    let corner = heads.next().unwrap_or_default().trim().trim_matches('"');
+    let corner = bare(heads.next().unwrap_or_default());
     if !matches!(corner, "" | "V1") {
         return Err(Failure(format!("the table does not begin with V1, but with {:?}", short(corner))));
     }
     if heads.clone().count() > Names::MAX_ROWS + 1000 {
         return Err(Failure("the table has more columns than any that is published".into()));
+    }
+    // Which of two with the same name is the right one, nobody can know. The parts of China and Mexico have names of their own.
+    let mut there = HashSet::new();
+    if let Some(h) = heads.clone().map(bare).find(|h| !there.insert(*h)) {
+        return Err(Failure(format!("the column {} is there twice", short(h))));
     }
     let columns: Vec<Label> = heads.map(|h| label(h).ok_or_else(|| unknown(&short(h)))).collect::<Result<_, _>>()?;
 
@@ -231,13 +242,13 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
         Final(usize),
         Output,
     }
-    let mut seen = vec![0u32; n];
+    let mut seen = vec![false; n];
     let mut columns_to = Vec::with_capacity(columns.len());
     for c in &columns {
         columns_to.push(match c {
             Label::Industry(e, s) => {
                 let at = row_of(e, s).expect("the names were taken from the columns");
-                seen[at] += 1;
+                seen[at] = true;
                 Column::Industry(at)
             }
             Label::Final(e, u) => {
@@ -249,7 +260,7 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
             Label::Primary(_) | Label::Output => Column::Output,
         });
     }
-    if let Some(at) = seen.iter().position(|s| *s == 0) {
+    if let Some(at) = seen.iter().position(|s| !s) {
         return Err(Failure(format!("the table has no column {}", names.label(at))));
     }
 
@@ -257,9 +268,10 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
     let mut finals = Matrix::zeros(n, names.economies.len() * FINAL_USES.len());
     let mut primary = Matrix::zeros(PRIMARY.len(), n);
     let mut published = vec![0.0; n];
-    // How often each row was there.
-    let mut industries = vec![0u32; n];
-    let mut others = [0u32; PRIMARY.len()];
+    // Which rows were there.
+    let mut industries = vec![false; n];
+    let mut others = [false; PRIMARY.len()];
+    let mut rows = HashSet::new();
     let mut values = Vec::with_capacity(columns.len());
     loop {
         let number_of_line = lines.number + 1;
@@ -270,6 +282,9 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
         let mut fields = line.split(|b| *b == b',');
         let first = String::from_utf8_lossy(fields.next().unwrap_or_default()).into_owned();
         let row = label(&first).ok_or_else(|| unknown(&short(&first)))?;
+        if !rows.insert(bare(&first).to_owned()) {
+            return Err(Failure(format!("line {number_of_line}: the row {} is there twice", short(bare(&first)))));
+        }
         values.clear();
         for f in fields {
             let f = f.trim_ascii();
@@ -280,11 +295,11 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
             let (has, should) = (values.len(), columns.len());
             return Err(Failure(format!("line {number_of_line} has {has} values and not {should}")));
         }
-        let twice = match &row {
+        match &row {
             Label::Industry(e, s) => {
                 let at =
                     row_of(e, s).ok_or_else(|| Failure(format!("the table has a row {e}_{s} and no such column")))?;
-                industries[at] += 1;
+                industries[at] = true;
                 for (value, column) in values.iter().zip(&columns_to) {
                     match column {
                         Column::Industry(j) => inputs[(at, *j)] += value,
@@ -292,30 +307,25 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
                         Column::Output => published[at] += value,
                     }
                 }
-                industries[at] > 1 && !in_parts(e)
             }
             Label::Primary(p) => {
-                others[*p] += 1;
+                others[*p] = true;
                 for (value, column) in values.iter().zip(&columns_to) {
                     // The rest are taxes on what is bought for final use.
                     if let Column::Industry(j) = column {
                         primary[(*p, *j)] += value;
                     }
                 }
-                others[*p] > 1
             }
             // The sums of the columns. They are worked out again.
-            Label::Output => false,
+            Label::Output => {}
             Label::Final(..) => return Err(unknown(&short(&first))),
-        };
-        if twice {
-            return Err(Failure(format!("line {number_of_line}: the row {} is there twice", short(&first))));
         }
     }
-    if let Some(at) = industries.iter().position(|t| *t == 0) {
+    if let Some(at) = industries.iter().position(|t| !t) {
         return Err(Failure(format!("the table has no row {}", names.label(at))));
     }
-    if let Some(p) = others.iter().position(|t| *t == 0) {
+    if let Some(p) = others.iter().position(|t| !t) {
         return Err(Failure(format!("the table has no row {}", PRIMARY[p].0)));
     }
     let table = Table::new(names, inputs, finals, primary, vec![file.provenance.clone()], TOLERANCE)?;
@@ -328,11 +338,6 @@ fn parse(text: impl BufRead, year: i16, file: &Document) -> Result<Table, Failur
         }
     }
     Ok(table)
-}
-
-/// China and Mexico, which some editions split: they have several rows for an industry, which are added up.
-fn in_parts(e: &Economy) -> bool {
-    e.country().is_some_and(|c| matches!(c.iso3(), "CHN" | "MEX"))
 }
 
 #[cfg(test)]
@@ -464,6 +469,13 @@ mod tests {
         assert!(why(&good.replacen(line, &wrong, 1)).contains("and the table says"));
         let twice = good.replace("_C24", "_C24A").replace("_C26", "_C24");
         assert!(why(&twice).contains("not apart"), "{}", why(&twice));
+        // A column that is there twice changes no sum if one of them is empty, but nobody knows which one is right.
+        for column in ["USA_C26", "USA_HFCE", "OUT"] {
+            let more = |(i, l): (usize, &str)| format!("{l},{}", if i == 0 { column } else { "0" });
+            let twice = good.lines().enumerate().map(more).collect::<Vec<_>>().join("\n");
+            let e = why(&twice);
+            assert!(e.contains(&format!("the column {column} is there twice")), "{e}");
+        }
     }
 
     #[test]

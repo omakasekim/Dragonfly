@@ -92,6 +92,12 @@ pub fn number(text: &[u8]) -> Option<f64> {
     if plain { text.parse().ok().filter(|v: &f64| v.is_finite()) } else { None }
 }
 
+/// A year of which there can be data. The bounds also see to it that nobody has to think of the difference between two years
+/// that a broken file made up.
+pub fn year(text: &str) -> Option<i16> {
+    text.trim().parse().ok().filter(|y| (1990..2100).contains(y))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

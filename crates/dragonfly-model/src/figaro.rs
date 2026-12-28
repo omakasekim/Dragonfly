@@ -43,7 +43,7 @@ pub fn years(file: &Document) -> Result<Vec<i16>, Failure> {
     let mut lines = Lines::new(text, 4096);
     let head = lines.next().map_err(|e| fail(e.to_string()))?.unwrap_or_default();
     let head = String::from_utf8_lossy(head).into_owned();
-    let mut years: Vec<i16> = head.split('\t').skip(1).filter_map(|y| y.trim().parse().ok()).collect();
+    let mut years: Vec<i16> = head.split('\t').skip(1).filter_map(crate::lines::year).collect();
     years.sort_unstable();
     Ok(years)
 }
@@ -435,6 +435,8 @@ mod tests {
         assert!(neighbours(2009).is_err());
         assert_eq!(years(&document(world::FIGARO.as_bytes())).unwrap(), [2024]);
         assert!(years(&document(b"")).unwrap().is_empty());
+        let odd = "freq,ind_use,ind_ava,c_dest,unit,c_orig\\TIME_PERIOD\t-32768\t0\t2024 \t32767\n";
+        assert_eq!(years(&document(odd.as_bytes())).unwrap(), [2024]);
     }
 
     #[test]

@@ -121,7 +121,7 @@ fn about(name: &str) -> Option<(HsRevision, i16)> {
     let edition: i16 = edition.parse().ok().filter(|_| edition.len() == 2)?;
     let edition = if edition > 80 { 1900 + edition } else { 2000 + edition };
     let revision = HsRevision::ALL.into_iter().find(|r| r.year() == edition)?;
-    Some((revision, year.parse().ok()?))
+    Some((revision, crate::lines::year(year)?))
 }
 
 /// The years that an archive of BACI has.
@@ -428,7 +428,14 @@ mod tests {
         assert_eq!(usd("99999999999999999999"), None);
         assert_eq!(about("BACI_HS22_Y2024_V202601.csv"), Some((HsRevision::Hs2022, 2024)));
         assert_eq!(about("BACI_HS92_Y1996_V202601.csv"), Some((HsRevision::Hs1992, 1996)));
-        for other in ["Readme.txt", "country_codes_V202601.csv", "BACI_HS22.csv", "BACI_HS2_Y2024_V1.csv"] {
+        for other in [
+            "Readme.txt",
+            "country_codes_V202601.csv",
+            "BACI_HS22.csv",
+            "BACI_HS2_Y2024_V1.csv",
+            "BACI_HS22_Y-32768_V1.csv",
+            "BACI_HS22_Y32767_V1.csv",
+        ] {
             assert_eq!(about(other), None, "{other}");
         }
     }
