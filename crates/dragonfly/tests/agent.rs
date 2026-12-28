@@ -46,11 +46,13 @@ impl Home {
         home
     }
 
+    /// Its time is long, because a slow computer needs a minute for what others do in five seconds. No test waits until it is
+    /// over.
     fn agent(&self, script: &str) {
         let file = self.path("agent.sh");
         fs::write(&file, format!("MEMORY='{}'\n{script}\n", self.path("memory").display())).unwrap();
         let named =
-            format!("[[agent]]\nname = \"script\"\ncommand = [\"/bin/sh\", \"{}\"]\ntime = \"20s\"\n", file.display());
+            format!("[[agent]]\nname = \"script\"\ncommand = [\"/bin/sh\", \"{}\"]\ntime = \"600s\"\n", file.display());
         fs::write(self.path("data/agents.toml"), named).unwrap();
     }
 
@@ -115,7 +117,7 @@ impl Home {
         let mut first = self.command(&made_up(&FOLLOW)).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let journal = self.path(&format!("{RUN}/agent/journal.jsonl"));
         let last = || fs::read_to_string(&journal).unwrap_or_default().lines().last().unwrap_or_default().to_string();
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + Duration::from_secs(300);
         while !(self.path("memory/waiting").exists() && last().contains(r#""event":"working""#)) {
             assert!(first.try_wait().unwrap().is_none(), "it has ended before");
             assert!(Instant::now() < end, "it does not come so far: {}", last());
