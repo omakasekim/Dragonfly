@@ -1,20 +1,21 @@
 //! Names of countries, goods and measures as they stand in a sentence.
 
 use dragonfly_core::{
-    AlertKind, Channel, Country, Date, Economy, Instrument, Magnitude, PolicyShock, Registry, Sector, Strength,
+    AlertKind, Channel, Date, Economy, Instrument, Magnitude, Party, PolicyShock, Registry, Sector, Strength,
     TradeDirection,
 };
 
-use crate::format::percent;
+use crate::format::number;
 
 /// The name with its article, if it has one: `the United States`, but `Tokelau`.
-pub fn the(c: Country) -> String {
+pub fn the(who: impl Into<Party>) -> String {
     const ARTICLE: [&str; 30] = [
         "ALA", "ARE", "ATF", "BHS", "CAF", "CCK", "COK", "COM", "CYM", "DOM", "FLK", "FRO", "GBR", "GMB", "HMD", "IOT",
         "MDV", "MHL", "MNP", "NLD", "PHL", "SGS", "SLB", "SYC", "TCA", "UMI", "USA", "VAT", "VGB", "VIR",
     ];
-    let with = ARTICLE.contains(&c.iso3());
-    if with { format!("the {}", c.name()) } else { c.name().into() }
+    let who = who.into();
+    let with = who.country().is_none_or(|c| ARTICLE.contains(&c.iso3()));
+    if with { format!("the {}", who.name()) } else { who.name().into() }
 }
 
 /// With a capital letter at the beginning.
@@ -38,13 +39,24 @@ pub fn who(e: &Economy, s: &Sector) -> String {
     format!("{}: {}", e.name(), s.name().unwrap_or(s.code()))
 }
 
+/// The strength of a measure as it was decided, not rounded to what is worth saying about a statistic.
+fn exact(n: f64) -> String {
+    format!("{} %", number(n, 8))
+}
+
+/// A duty that falls from 10 % by 5 % could be one of 9.5 % or one of 5 %.
+fn points(n: f64) -> String {
+    let n = number(n, 8);
+    format!("{n} percentage point{}", if n == "1" { "" } else { "s" })
+}
+
 /// What the measure is, in a few words, without the countries.
 pub fn measure(s: &PolicyShock) -> String {
     match (s.instrument, s.magnitude) {
         (Instrument::Tariff, Magnitude::AdValoremPct { value }) if value < 0.0 => {
-            format!("a duty that falls by {}", percent(-value))
+            format!("a duty that falls by {}", points(-value))
         }
-        (Instrument::Tariff, Magnitude::AdValoremPct { value }) => format!("an extra duty of {}", percent(value)),
+        (Instrument::Tariff, Magnitude::AdValoremPct { value }) => format!("an extra duty of {}", exact(value)),
         (Instrument::Tariff, _) => "a duty".into(),
         (i, m) => {
             let what = match i {
@@ -55,10 +67,10 @@ pub fn measure(s: &PolicyShock) -> String {
             match m {
                 Magnitude::Ban => format!("{what}, under which nothing may pass"),
                 Magnitude::VolumeChangePct { value } if value < 0.0 => {
-                    format!("{what}, which cut the quantity by {}", percent(-value))
+                    format!("{what}, which cut the quantity by {}", exact(-value))
                 }
                 Magnitude::VolumeChangePct { value } => {
-                    format!("{what}, which raise the quantity by {}", percent(value))
+                    format!("{what}, which raise the quantity by {}", exact(value))
                 }
                 _ => what.into(),
             }
@@ -72,9 +84,9 @@ pub fn headline(s: &PolicyShock) -> String {
     let text = match s.instrument {
         Instrument::Tariff => match s.magnitude {
             Magnitude::AdValoremPct { value } if value < 0.0 => {
-                format!("{from} lowers its duty on goods from {at} by {}", percent(-value))
+                format!("{from} lowers its duty on goods from {at} by {}", points(-value))
             }
-            Magnitude::AdValoremPct { value } => format!("{from} puts a duty of {} on goods from {at}", percent(value)),
+            Magnitude::AdValoremPct { value } => format!("{from} puts a duty of {} on goods from {at}", exact(value)),
             _ => format!("{from} puts a duty on goods from {at}"),
         },
         Instrument::ExportControl => format!("{from} controls its exports to {at}"),
@@ -152,7 +164,13 @@ mod tests {
         assert_eq!(measure(&duty), "an extra duty of 25 %");
         assert_eq!(touched(&duty), "goods from Tokelau to the United States");
         let less = shock("tariff", json!({"type": "ad_valorem_pct", "value": -7.5}));
-        assert_eq!(headline(&less), "The United States lowers its duty on goods from Tokelau by 7.5 %");
+        assert_eq!(headline(&less), "The United States lowers its duty on goods from Tokelau by 7.5 percentage points");
+        assert_eq!(
+            measure(&shock("tariff", json!({"type": "ad_valorem_pct", "value": -1}))),
+            "a duty that falls by 1 percentage point"
+        );
+        let odd = shock("tariff", json!({"type": "ad_valorem_pct", "value": 17.375}));
+        assert_eq!(measure(&odd), "an extra duty of 17.375 %", "a duty is not rounded");
         let ban = shock("export_control", json!({"type": "ban"}));
         assert_eq!(headline(&ban), "The United States controls its exports to Tokelau");
         assert_eq!(measure(&ban), "controls on exports, under which nothing may pass");
@@ -160,6 +178,9 @@ mod tests {
         let quota = shock("sanction", json!({"type": "volume_change_pct", "value": -40.0}));
         assert_eq!(measure(&quota), "sanctions, which cut the quantity by 40 %");
         assert!(touched(&quota).ends_with("both ways"));
+        let union = PolicyShock { source_country: Party::Eu, ..duty };
+        assert_eq!(headline(&union), "The European Union puts a duty of 25 % on goods from Tokelau");
+        assert_eq!(touched(&union), "goods from Tokelau to the European Union");
         assert_eq!(
             measure(&shock("chokepoint", json!({"type": "not_stated"}))),
             "a way of transport that is closed or in danger"
@@ -168,7 +189,7 @@ mod tests {
 
     #[test]
     fn every_name_with_an_article_is_a_country() {
-        let with: Vec<String> = Country::all().map(the).filter(|n| n.starts_with("the ")).collect();
+        let with: Vec<String> = dragonfly_core::Country::all().map(the).filter(|n| n.starts_with("the ")).collect();
         assert_eq!(with.len(), 30);
         assert!(with.iter().any(|n| n == "the Netherlands") && !with.iter().any(|n| n.contains("Tokelau")));
         assert_eq!(industry(&"C26".parse().unwrap()), "computers and electronics (C26)");

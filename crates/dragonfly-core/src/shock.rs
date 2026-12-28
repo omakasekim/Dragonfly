@@ -6,7 +6,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ContentHash, Country, Failure, Hs6, HsRevision, Timestamp, as_text};
+use crate::{ContentHash, Country, Failure, Hs6, HsRevision, Party, Timestamp, as_text};
 
 /// `shk_` and up to 56 small letters, digits and `_`. It is also the name of a folder.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -258,9 +258,9 @@ pub struct PolicyShock {
     /// When it takes effect; midnight if only the day is known.
     pub timestamp_utc: Timestamp,
     /// Who has taken the measure.
-    pub source_country: Country,
+    pub source_country: Party,
     /// At whom it is aimed.
-    pub target_country: Country,
+    pub target_country: Party,
     pub channel: Channel,
     pub instrument: Instrument,
     /// Which trade is touched, if it is another than [`Instrument::usual_direction`]. Not in the specification.
@@ -301,14 +301,18 @@ impl PolicyShock {
         self.direction.unwrap_or(self.instrument.usual_direction())
     }
 
-    /// The trade that it touches: from where to where the goods go. All stages take it from here.
+    /// The trade that it touches: from where to where the goods go. All stages take it from here. A measure of the European
+    /// Union, or against it, touches the trade of every member of that day.
     pub fn flows(&self) -> Vec<Flow> {
-        let imports = Flow { origin: self.target_country, destination: self.source_country };
-        let exports = Flow { origin: self.source_country, destination: self.target_country };
+        let on = crate::day(self.timestamp_utc);
+        let (here, there) = (self.source_country.members(on), self.target_country.members(on));
+        let ways = |from: &[Country], to: &[Country]| -> Vec<Flow> {
+            from.iter().flat_map(|o| to.iter().map(|d| Flow { origin: *o, destination: *d })).collect()
+        };
         match self.touched() {
-            TradeDirection::Imports => vec![imports],
-            TradeDirection::Exports => vec![exports],
-            TradeDirection::Both => vec![exports, imports],
+            TradeDirection::Imports => ways(&there, &here),
+            TradeDirection::Exports => ways(&here, &there),
+            TradeDirection::Both => [ways(&here, &there), ways(&there, &here)].concat(),
         }
     }
 
@@ -321,7 +325,13 @@ impl PolicyShock {
                 out.push(what.to_string());
             }
         };
-        no(self.source_country == self.target_country, "source_country and target_country are the same");
+        let (here, there) = (self.source_country, self.target_country);
+        no(here == there, "source_country and target_country are the same");
+        let on = crate::day(self.timestamp_utc);
+        no(
+            here != there && here.members(on).iter().any(|c| there.members(on).contains(c)),
+            "one side of the measure is a member of the European Union, and the other is the Union itself",
+        );
         no(!(0.0..=1.0).contains(&self.confidence), "confidence is not a number from 0 to 1");
         no(self.hs_codes.is_empty(), "hs_codes is empty: without goods there is no trade to look at");
         no(self.hs_codes.len() > PolicyShock::MAX_CODES, "hs_codes has more than 2000 codes");
@@ -432,6 +442,14 @@ mod tests {
         assert_eq!(s.flows(), [flow("USA", "CHN"), flow("CHN", "USA")]);
         s.direction = Some(TradeDirection::Imports);
         assert_eq!(s.flows(), [flow("CHN", "USA")]);
+        // The Union is all of its members.
+        s.source_country = Party::Eu;
+        let all = s.flows();
+        assert_eq!((all.len(), all[0], all[26]), (27, flow("CHN", "AUT"), flow("CHN", "SWE")));
+        (s.source_country, s.target_country) = ("USA".parse().unwrap(), Party::Eu);
+        assert_eq!(s.flows()[4], flow("CZE", "USA"));
+        s.direction = None;
+        assert_eq!(s.flows().len(), 54, "a sanction touches both ways");
     }
 
     #[test]
@@ -443,6 +461,10 @@ mod tests {
             assert!(p.iter().any(|p| p.contains(says)), "{says}: {p:?}");
         };
         wrong(&|s| s.target_country = s.source_country, "the same");
+        wrong(
+            &|s| (s.source_country, s.target_country) = (Party::Eu, "DEU".parse().unwrap()),
+            "a member of the European Union, and the other is the Union itself",
+        );
         wrong(&|s| s.confidence = f64::NAN, "confidence");
         wrong(&|s| s.confidence = 1.01, "confidence");
         wrong(&|s| s.hs_codes.clear(), "hs_codes is empty");

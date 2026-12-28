@@ -102,8 +102,8 @@ pub fn policy_shock() -> Value {
         json!({
             "shock_id": pattern("A new name for it: small letters, digits and _, such as shk_2026_001", "^[a-z0-9_]{1,64}$"),
             "timestamp_utc": text("When it takes effect, such as 2026-12-28T00:00:00Z", 40),
-            "source_country": country("Who has taken the measure"),
-            "target_country": country("At whom it is aimed"),
+            "source_country": party("Who has taken the measure"),
+            "target_country": party("At whom it is aimed"),
             "channel": one_of("The kind of tension that it belongs to", &Channel::ALL.map(Channel::as_str)),
             "instrument": one_of("What kind of measure it is", &Instrument::ALL.map(Instrument::as_str)),
             "direction": one_of(

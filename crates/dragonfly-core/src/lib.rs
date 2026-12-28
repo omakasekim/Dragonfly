@@ -15,6 +15,7 @@ mod fetch;
 mod goods;
 mod industry;
 mod number;
+mod party;
 mod provenance;
 mod shock;
 mod store;
@@ -35,6 +36,7 @@ pub use goods::{Hs6, HsRevision};
 pub use industry::Sector;
 pub use jiff::{Timestamp, civil::Date};
 pub use number::{Maybe, Range};
+pub use party::Party;
 pub use provenance::{ContentHash, Provenance};
 pub use shock::{
     Channel, Evidence, Flow, Instrument, Magnitude, PolicyShock, Registry, ShockId, TradeDirection, safe_name,
