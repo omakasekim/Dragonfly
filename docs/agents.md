@@ -74,8 +74,9 @@ With `dragonfly run SHOCK --agent`, and after an investigation, the agent is ask
 - **What the numbers mean.** It writes a few sentences, and picks industries that are hit far down the chain. A number can stand
   in them only as the name of a number of this run, such as `{{demand.total}}`, and the program puts it there. A digit, a number
   in words, a percent sign, a date, a country or firm that the run does not have, an accusation or advice to investors sends the
-  text back with the reason. So does a sentence with more than 35 words or two numbers. After four answers the brief goes out
-  without it and says so.
+  text back with the reason. So does what makes another number of a right one: "more than", "nearly", "up to" or "minus" before
+  it, "or more" after it, a second number that touches it, and "a month" for a loss that takes a year. And so does a sentence with
+  more than 35 words or two numbers. After four answers the brief goes out without it and says so.
 
 In the brief this part comes after everything that was found, has its own heading and says who has written it. Below it stands
 what Dragonfly itself calls each number in it, in case the sentences take one for something else. Whether they draw the right

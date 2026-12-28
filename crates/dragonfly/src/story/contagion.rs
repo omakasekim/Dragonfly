@@ -73,27 +73,30 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
         facts.add(&format!("{step}.{id}"), &what, at, pointer, show);
     };
     let money = way.show(unit);
-    add("total", format!("{noun} of all industries {mode} together"), "/total/output_delta", &money);
+    // The table is that of a year, so every amount is one for a year, and its name says so.
+    add("total", format!("{noun} of all industries {mode} together, a year"), "/total/output_delta", &money);
     add(
         "total_once",
         format!(
-            "{noun} of all industries {mode} together, with the lost deliveries taken out so that nothing counts twice"
+            "{noun} of all industries {mode} together, a year, with the lost deliveries taken out so that nothing counts \
+             twice"
         ),
         "/total/without_double_counting",
         &money,
     );
     add(
         "value_added",
-        format!("wages, profits and taxes on production in the {noun} of all industries {mode}"),
+        format!("wages, profits and taxes on production in the {noun} of all industries {mode}, a year"),
         "/total/value_added_delta",
         &money,
     );
     for (i, e) in r.economies.iter().take(ROWS).enumerate() {
         let (id, name) = (e.economy.to_string(), words::economy(&e.economy));
-        add(&format!("{id}.output"), format!("{noun} of {name}"), &format!("/economies/{i}/output_delta"), &money);
+        let whole = format!("{noun} of {name}, a year");
+        add(&format!("{id}.output"), whole, &format!("/economies/{i}/output_delta"), &money);
         add(
             &format!("{id}.value_added"),
-            format!("wages, profits and taxes on production in the {noun} of {name}"),
+            format!("wages, profits and taxes on production in the {noun} of {name}, a year"),
             &format!("/economies/{i}/value_added_delta"),
             &money,
         );
@@ -107,7 +110,8 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
     for (i, x) in r.ranking.iter().take(ROWS).enumerate() {
         let id = format!("{}_{}", x.economy, x.sector.code().replace('-', "_"));
         let who = words::who(&x.economy, &x.sector);
-        add(&format!("{id}.output"), format!("{noun}, {who}"), &format!("/ranking/{i}/total_output_delta"), &money);
+        let whole = format!("{noun} a year, {who}");
+        add(&format!("{id}.output"), whole, &format!("/ranking/{i}/total_output_delta"), &money);
         for (part, what) in [("direct", "the first step"), ("indirect", "all further steps")] {
             add(
                 &format!("{id}.{part}"),
@@ -160,14 +164,14 @@ pub fn feedback_facts(facts: &mut Facts, step: &str, f: &Feedback, at: (&str, &s
         facts.add(&format!("left.{step}.{id}"), &format!("{what}, without what went around"), at, pointer, &money);
     };
     let whom = if f.report.mode == Mode::Demand { "of the suppliers" } else { "of those who use the goods" };
-    add("total", format!("{noun} of all industries {whom} together"), "/after/output_delta");
-    let once = format!("{noun} of all industries {whom} together, so that nothing counts twice");
+    add("total", format!("{noun} of all industries {whom} together, a year"), "/after/output_delta");
+    let once = format!("{noun} of all industries {whom} together, a year, so that nothing counts twice");
     add("total_once", once, "/after/without_double_counting");
-    let added = format!("wages, profits and taxes on production in the {noun} of all industries {whom}");
+    let added = format!("wages, profits and taxes on production in the {noun} of all industries {whom}, a year");
     add("value_added", added, "/after/value_added_delta");
     for (i, x) in f.report.ranking.iter().take(ROWS).enumerate() {
         let id = format!("{}_{}.output", x.economy, x.sector.code().replace('-', "_"));
-        let what = format!("{noun}, {}", words::who(&x.economy, &x.sector));
+        let what = format!("{noun} a year, {}", words::who(&x.economy, &x.sector));
         add(&id, what, &format!("/report/ranking/{i}/dampened/total_output_delta"));
     }
 }
@@ -219,7 +223,7 @@ pub fn feedback(demand: Option<&Feedback>, supply: Option<&Feedback>, facts: &Fa
 
 fn ranking(r: &ContagionReport, way: &Way) -> Block {
     let unit = unit(&r.table.unit);
-    let title = format!("{}, {unit}", way.noun());
+    let title = format!("{} a year, {unit}", way.noun());
     let share = |v: &Maybe<Range>| maybe(v, |v| number(way.amount(v).central, 3));
     let bar = |x: &Impact| {
         let a = way.amount(&x.total_output_delta);
@@ -366,7 +370,7 @@ pub fn demand(r: &ContagionReport, facts: &Facts, goods: &Goods) -> Vec<Block> {
                 format!("Value added, {}", unit(&r.table.unit)),
                 "Lowest to highest".into(),
                 "% of all its value added".into(),
-                format!("{}, {}", way.noun(), unit(&r.table.unit)),
+                format!("{} a year, {}", way.noun(), unit(&r.table.unit)),
             ],
             rows: economies,
             left: 1,

@@ -143,7 +143,7 @@ impl Findings {
                     (Reading::Exposure, _) => vec![
                         text("How strong the measure is, nobody has said. Output of "),
                         self.fact("demand.total"),
-                        text(" hangs on the trade that it could stop."),
+                        text(" a year hangs on the trade that it could stop."),
                     ],
                     (Reading::Loss, _) => vec![
                         text("By the model, the suppliers of these goods and all who supply them "),
@@ -165,7 +165,7 @@ impl Findings {
                     out.push(vec![
                         text(&format!("{most}: {industry} in {}, ", words::economy(&first.economy))),
                         self.fact(&id),
-                        text("."),
+                        text(" a year."),
                     ]);
                 }
             }
@@ -208,7 +208,7 @@ impl Findings {
             out.push(vec![
                 text(&format!("Without what came back, {what} is ")),
                 self.fact("left.demand.total"),
-                text("."),
+                text(" a year."),
             ]);
         }
         out
@@ -246,10 +246,8 @@ impl Findings {
             )));
         }
         out.extend(story::conditions(&self.shock));
-        let mut tiles = vec![
-            ("demand.total", self.demand.known().map_or("Lost output", story::noun)),
-            ("demand.value_added", "Value added in it"),
-        ];
+        let output = format!("{} a year", self.demand.known().map_or("Lost output", story::noun));
+        let mut tiles = vec![("demand.total", output.as_str()), ("demand.value_added", "Value added in it")];
         if self.told_what_came_back() {
             tiles.extend([("trace.absorption", "Came back another way"), ("left.demand.total", "Left of it")]);
         }

@@ -386,11 +386,12 @@ fn question(facts: &Facts, deep: &[(String, &Impact)], brief: &str) -> String {
          embeds less domestic value added relative to gross output.\n\n\
          # What a program checks in every text\n\n\
          - Numbers stand only as {{{{name}}}}, with a name from the list below. The program puts the number there, with its unit \
-         and its range. Write: The suppliers lose {{{{demand.total}}}} of output.\n\
-         - A sentence has at most {WORDS} words and {NUMBERS_AT_ONCE} numbers.\n\
+         and its range. Write: The suppliers lose {{{{demand.total}}}} of output a year.\n\
+         - A sentence has at most {WORDS} words and {NUMBERS_AT_ONCE} numbers, with a word between the two.\n\
          - Every text has at least one number. No digit, no number in words (three, half, twice, doubled), no percent, \
-         no sign such as % or $, no month and no year, also not in words. Do not write a unit after a number, nor over, \
-         under, than, nearly or up to before one.\n\
+         no sign such as % or $, no date in words (in May, last year).\n\
+         - A number is what it is. No unit after it. Not more than, over, nearly, up to, at least, another, minus or as much as \
+         before it, and not or more after it. Say a year or a month only if the name of the number says so.\n\
          - Countries and industries stand as in the brief. No other names: no firms, no persons, no other countries, no sources.\n\
          - Plain English sentences without any markup, quotes from elsewhere, addresses or abbreviations with points.\n\
          - Nobody is accused: an unusual flow is no proof that anybody broke a law. No advice on investments.\n\
@@ -557,7 +558,7 @@ mod tests {
         assert!(found.contains("## What is left of the loss"), "after everything that was found");
         assert!(
             says.contains(
-                "| Lost output of all industries of the suppliers together | 118 million EUR (82.1 to 280) |"
+                "| Lost output of all industries of the suppliers together, a year | 118 million EUR (82.1 to 280) |"
             ),
             "{says}"
         );

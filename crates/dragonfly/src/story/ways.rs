@@ -53,8 +53,9 @@ pub fn trace_facts(facts: &mut Facts, traced: &Traced, at: (&str, &Value)) {
         let mut add = |name: &str, about: String, pointer: String, show: Show| {
             facts.add(&format!("{id}.{name}"), &about, at, &format!("/searches/{i}{pointer}"), &show);
         };
-        add("before", format!("{what}, a month before the measure"), "/direct/before_usd".into(), Show::Usd);
-        add("after", format!("{what}, a month after the measure"), "/direct/after_usd".into(), Show::Usd);
+        let direct = |when: &str| format!("{what}: direct trade a month, {when} the measure");
+        add("before", direct("before"), "/direct/before_usd".into(), Show::Usd);
+        add("after", direct("after"), "/direct/after_usd".into(), Show::Usd);
         let about = format!("{what}: share of the lost trade that came back through third countries");
         add("absorption", about, "/absorption_range".into(), Show::Share);
         add("tested", format!("{what}: third countries that were looked at"), "/tested".into(), Show::Number);
@@ -62,7 +63,8 @@ pub fn trace_facts(facts: &mut Facts, traced: &Traced, at: (&str, &Value)) {
         for (j, a) in s.alerts.iter().enumerate() {
             // There can be a surge and a gap for one country: the ids keep them apart.
             let Some(c) = a.intermediary_country else {
-                let about = format!("{what}: what one of the two reports and the other does not");
+                let about =
+                    format!("{what}: what one of the two reports and the other does not, all judged months together");
                 add("gap", about, format!("/alerts/{j}/mirror_gap_usd"), Show::Usd);
                 continue;
             };
@@ -77,7 +79,9 @@ pub fn trace_facts(facts: &mut Facts, traced: &Traced, at: (&str, &Value)) {
                 let about = format!("{through}: standard deviations above what is usual");
                 add(&format!("{c}.z"), about, format!("/alerts/{j}/z_score_vs_baseline"), Show::Number);
             } else {
-                let about = format!("{} to {}: what one reports and the other does not", the(s.origin), the(c));
+                let (from, to) = (the(s.origin), the(c));
+                let about =
+                    format!("{from} to {to}: what one reports and the other does not, all judged months together");
                 add(&format!("{c}.gap"), about, format!("/alerts/{j}/mirror_gap_usd"), Show::Usd);
             }
         }
@@ -400,7 +404,10 @@ pub fn alert(a: &EvasionAlert, picture: bool) -> Vec<Block> {
     if a.kind == AlertKind::IntermediarySurge {
         rows.push(vec!["Share of the lost direct trade".into(), because(&a.absorption_range, share)]);
     }
-    rows.push(vec!["Sent and not arrived".into(), because(&a.mirror_gap_usd, |r| format::range(r, usd))]);
+    rows.push(vec![
+        "Sent and not arrived, in all these months".into(),
+        because(&a.mirror_gap_usd, |r| format::range(r, usd)),
+    ]);
     let z = |z: &f64| format!("{} standard deviations", number(*z, 3));
     rows.push(vec!["Away from the usual by".into(), because(&a.z_score_vs_baseline, z)]);
     if let Some(m) = a.first_seen.known() {
@@ -534,7 +541,7 @@ pub fn discrepancy(d: &Discrepancy, goods: &Goods) -> Vec<Block> {
     out.push(pairs(vec![
         vec!["Judged months".into(), words::months(d.period)],
         vec!["The usual gap is that of".into(), words::months(d.baseline)],
-        vec!["Sent and not arrived, freight taken off".into(), because(&d.gap_usd, gap)],
+        vec!["Sent and not arrived in all judged months, freight taken off".into(), because(&d.gap_usd, gap)],
         vec!["As a share of the larger report".into(), because(&d.gap_share, |v| percent(v * 100.0))],
         vec![
             "Away from the usual gap by".into(),

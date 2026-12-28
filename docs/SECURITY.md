@@ -15,8 +15,11 @@ to stand in the evidence, and the share that went around has to have been measur
 
 **Write into the brief what it likes.** If an agent is asked for sentences, every one of them is read by a program first.
 Digits, numbers in words, percent signs, dates, addresses, and names of countries or firms that the run does not have are
-refused, and so are accusations and advice to investors. A number gets in only by its name, and the program writes it. The part
-has a heading that says who wrote it. What no program can check is whether a sentence draws the right conclusion.
+refused, and so are accusations and advice to investors. A number gets in only by its name, and the program writes it. Words and
+signs that would make another number of it, such as "more than", a minus, "a day" for the loss of a year, or a second number right
+beside it, are refused too. The part has a heading that says who wrote it. What no program can check is whether a sentence draws
+the right conclusion. The check knows English and lists of words, so a clever sentence can still mislead: the names of the
+numbers stand below the part, for whoever wants to know what they really are.
 
 **End a search as it likes.** It cannot say that there is no measure before it has looked something up, and what the program
 writes then is what was looked at, not that there is nothing. Calls, questions, refused proposals and useless answers are
