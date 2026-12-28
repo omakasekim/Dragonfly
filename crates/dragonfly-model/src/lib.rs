@@ -4,6 +4,7 @@ pub mod baci;
 pub mod dense;
 pub mod figaro;
 mod lines;
+pub mod protee;
 mod sector;
 pub mod table;
 #[cfg(test)]
