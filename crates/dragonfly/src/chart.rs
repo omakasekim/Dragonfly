@@ -111,7 +111,7 @@ pub struct Bar {
 /// Horizontal bars from 0 to the central value, each with a line from its lowest to its highest. No value is negative.
 pub fn bars(title: &str, rows: &[Bar]) -> String {
     const ROW: f64 = 30.0;
-    const LEFT: f64 = 250.0;
+    const LEFT: f64 = 270.0;
     const RIGHT: f64 = 90.0;
     let max = rows.iter().map(|r| r.high.max(r.central)).fold(0.0, f64::max);
     let ticks = ticks(max);

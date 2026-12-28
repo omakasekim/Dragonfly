@@ -108,7 +108,7 @@ pub fn escape(s: &str) -> String {
 fn markdown_text(text: &Text, notes: &mut Vec<String>) -> String {
     let mut one = |s: &Span| match s {
         Span::Text(s) => escape_within(s),
-        Span::Strong(s) => format!("**{}**", escape_within(s)),
+        Span::Strong(s) => around(s, "**", "**"),
         Span::Link(s, url) if is_link(url) => {
             let url: String = url
                 .chars()
@@ -129,7 +129,7 @@ fn markdown_text(text: &Text, notes: &mut Vec<String>) -> String {
                 notes.push(from.clone());
                 notes.len() - 1
             });
-            format!("**{}**[^{}]", escape_within(s), n + 1)
+            around(s, "**", &format!("**[^{}]", n + 1))
         }
     };
     text.iter().map(&mut one).collect()
@@ -137,11 +137,16 @@ fn markdown_text(text: &Text, notes: &mut Vec<String>) -> String {
 
 /// `escape`, with the spaces at both ends as they were.
 fn escape_within(s: &str) -> String {
+    around(s, "", "")
+}
+
+/// The same between two marks. The spaces stay outside, because `** this **` is no emphasis.
+fn around(s: &str, open: &str, close: &str) -> String {
     let (before, after) = (s.starts_with(char::is_whitespace), s.ends_with(char::is_whitespace));
     if s.trim().is_empty() {
         return if s.is_empty() { String::new() } else { " ".into() };
     }
-    format!("{}{}{}", if before { " " } else { "" }, escape(s), if after { " " } else { "" })
+    format!("{}{open}{}{close}{}", if before { " " } else { "" }, escape(s), if after { " " } else { "" })
 }
 
 pub fn markdown(title: &str, blocks: &[Block]) -> String {
@@ -387,13 +392,13 @@ mod tests {
                 Span::Link("the notice".into(), "https://example.org/a(b)?x=1&y=2".into()),
                 Span::Text(".".into()),
             ]),
-            Block::List(vec![t("- one"), t("1. two")]),
+            Block::List(vec![t("- one"), t("1. two"), vec![Span::Strong("so: ".into()), Span::Text("three".into())]]),
         ];
         let m = markdown("A tariff of 25 %", &blocks);
         assert_eq!(
             m,
             "# A tariff of 25 %\n\nTokelau loses **219.9 million EUR**[^1], says \
-             [the notice](<https://example.org/a%28b%29?x=1&y=2>).\n\n- \\- one\n- 1\\. two\n\n\
+             [the notice](<https://example.org/a%28b%29?x=1&y=2>).\n\n- \\- one\n- 1\\. two\n- **so:** three\n\n\
              [^1]: steps/03-demand.json /total\n"
         );
         let h = html("A tariff of 25 %", &blocks);

@@ -1,7 +1,7 @@
 //! Names of countries, goods and measures as they stand in a sentence.
 
 use dragonfly_core::{
-    AlertKind, Channel, Country, Economy, Instrument, Magnitude, PolicyShock, Registry, Sector, Strength,
+    AlertKind, Channel, Country, Date, Economy, Instrument, Magnitude, PolicyShock, Registry, Sector, Strength,
     TradeDirection,
 };
 
@@ -21,6 +21,11 @@ pub fn the(c: Country) -> String {
 pub fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
+}
+
+/// `1 July 2025`.
+pub fn day(d: Date) -> String {
+    d.strftime("%-d %B %Y").to_string()
 }
 
 /// `computers and electronics (C26)`.
@@ -166,5 +171,6 @@ mod tests {
         assert!(with.iter().any(|n| n == "the Netherlands") && !with.iter().any(|n| n.contains("Tokelau")));
         assert_eq!(industry(&"C26".parse().unwrap()), "computers and electronics (C26)");
         assert_eq!(industry(&"Z9".parse().unwrap()), "Z9");
+        assert_eq!(day(Date::constant(2025, 7, 1)), "1 July 2025");
     }
 }

@@ -8,5 +8,6 @@ pub mod home;
 pub mod mcp;
 pub mod replay;
 pub mod runs;
+pub mod story;
 pub mod text;
 pub mod words;
