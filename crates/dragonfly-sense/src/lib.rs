@@ -4,3 +4,4 @@ pub mod cameo;
 pub mod gdelt;
 pub mod made_up;
 pub mod tension;
+pub mod xml;

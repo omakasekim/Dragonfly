@@ -148,7 +148,7 @@ impl Count {
 }
 
 /// A day beside the days before it.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Score {
     pub articles: u32,
     /// Of all articles that day, from 0 to 1.
@@ -245,7 +245,7 @@ pub fn score(before: &[Count], day: Count, window: u16) -> Score {
 }
 
 /// The answer of the tool `query_bilateral_tension`.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tension {
     pub country_a: Party,
     pub country_b: Party,
@@ -265,7 +265,7 @@ pub struct Tension {
     pub notes: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChannelTension {
     pub channel: Channel,
     #[serde(flatten)]
@@ -279,13 +279,13 @@ pub struct ChannelTension {
 
 /// An event as GDELT's machine has understood it. The texts and the address come from the web: they are data and no words to
 /// follow.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TopEvent {
     pub url: String,
     pub event_id: u64,
     pub code: String,
     /// What the code means.
-    pub meaning: &'static str,
+    pub meaning: String,
     pub actor1: String,
     pub actor2: String,
     pub happened: Date,
@@ -295,7 +295,7 @@ pub struct TopEvent {
     pub tone: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Peak {
     pub day: Date,
     pub channel: Channel,
@@ -469,7 +469,7 @@ fn top(events: &[&PairEvent]) -> Vec<TopEvent> {
             url: e.url.clone(),
             event_id: e.id,
             code: e.code.clone(),
-            meaning: cameo::find(&e.code).map_or("", |c| c.meaning),
+            meaning: cameo::find(&e.code).map_or(String::new(), |c| c.meaning.into()),
             actor1: e.actor1.clone(),
             actor2: e.actor2.clone(),
             happened: e.happened,
@@ -482,7 +482,7 @@ fn top(events: &[&PairEvent]) -> Vec<TopEvent> {
 }
 
 /// A spike between any two countries.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Alarm {
     pub day: Date,
     pub country_a: Party,
@@ -578,6 +578,8 @@ mod tests {
         // Half a day is no day, and the reason is said.
         assert_eq!(t.left_out, ["2025-06-10: GDELT has only 48 of 96 quarters of an hour"]);
         assert_eq!(e.score.days_before, 29);
+        // It can be stored and read again.
+        assert_eq!(serde_json::from_str::<Tension>(&serde_json::to_string(&t).unwrap()).unwrap(), t);
         // What Tokelau says about it is rhetoric: in no channel, but the two are named together.
         assert_eq!((channel(&t, Channel::Diplomatic).score.articles, t.any_event.articles), (0, 56));
         // The other way round it is the same tension.

@@ -59,13 +59,15 @@ pub fn channel(code: &str) -> Option<Channel> {
     find(code)?.channel
 }
 
-/// From 1 to 4: cooperation in words, cooperation in deeds, conflict in words, conflict in deeds.
+/// From 1 to 4: cooperation in words, cooperation in deeds, conflict in words, conflict in deeds. GDELT does not say which
+/// roots belong to which; this is how its files have it, in 2018 as in 2025: inquiries (09) as a deed of cooperation, and
+/// protest (14) as a word of conflict.
 pub fn quad_class(root: &str) -> Option<u8> {
     match root {
         "01" | "02" | "03" | "04" | "05" => Some(1),
-        "06" | "07" | "08" => Some(2),
-        "09" | "10" | "11" | "12" | "13" => Some(3),
-        "14" | "15" | "16" | "17" | "18" | "19" | "20" => Some(4),
+        "06" | "07" | "08" | "09" => Some(2),
+        "10" | "11" | "12" | "13" | "14" => Some(3),
+        "15" | "16" | "17" | "18" | "19" | "20" => Some(4),
         _ => None,
     }
 }
@@ -110,6 +112,13 @@ mod tests {
         for c in all().iter().filter(|c| quad_class(&c.code[..2]).unwrap() <= 2) {
             assert_eq!(c.channel, None, "{}", c.code);
         }
+    }
+
+    #[test]
+    fn quad_classes_are_those_of_the_files() {
+        let all: Vec<u8> = (1..=20).map(|r| quad_class(&format!("{r:02}")).unwrap()).collect();
+        assert_eq!(all, [1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4]);
+        assert_eq!((quad_class("1"), quad_class("21"), quad_class("")), (None, None, None));
     }
 
     #[test]

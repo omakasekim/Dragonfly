@@ -28,7 +28,9 @@ pub const ENOUGH_QUARTERS: u32 = 72;
 pub const OLD_DAYS: i32 = 31;
 /// The layout of the tables. When it changes, they are made again from the stored files.
 const LAYOUT: i32 = 1;
-const RECORD: &str = "gdelt_day";
+/// The kind of the records in the store that say which files belong to a day. Together with the stored files they are the
+/// input of everything here.
+pub const RECORD: &str = "gdelt_day";
 const NAMED: usize = 20;
 
 const TABLES: &str = r#"
@@ -134,7 +136,14 @@ pub struct Day {
     pub over: bool,
     /// Different articles in which GDELT found any event at all.
     pub articles: u32,
+    pub rows: u64,
+    /// Rows that could not be read. They are missing in all counts.
+    pub broken: u64,
 }
+
+/// One broken row in so many is an accident. More of them mean that the files are not what this program takes them for, and
+/// then no count can be trusted.
+const ACCIDENTS: u64 = 200;
 
 impl Day {
     /// Why its numbers cannot be used, if they cannot.
@@ -148,6 +157,8 @@ impl Day {
             Some(format!("{d}: GDELT has only {} of {QUARTERS} quarters of an hour", self.listed))
         } else if self.articles == 0 {
             Some(format!("{d}: GDELT has no articles"))
+        } else if self.broken * ACCIDENTS > self.rows + self.broken {
+            Some(format!("{d}: {} of {} rows cannot be read", self.broken, self.rows + self.broken))
         } else {
             None
         }
@@ -515,6 +526,8 @@ pub fn days(store: &Store, stream: Stream, first: Date, last: Date) -> Result<Ve
         .prepare(
             "select d.day, d.listed, d.over,
                 (select count(*) from sense_gdelt_file f where f.stream = d.stream and f.day = d.day),
+                (select coalesce(sum(rows), 0)::bigint from sense_gdelt_file f where f.stream = d.stream and f.day = d.day),
+                (select coalesce(sum(broken), 0)::bigint from sense_gdelt_file f where f.stream = d.stream and f.day = d.day),
                 (select count(distinct article) from sense_gdelt_article a where a.stream = d.stream and a.day = d.day)
              from sense_gdelt_day d where d.stream = ? and d.day between ? and ? order by d.day",
         )
@@ -527,7 +540,9 @@ pub fn days(store: &Store, stream: Stream, first: Date, last: Date) -> Result<Ve
                 listed: r.get(1)?,
                 over: r.get(2)?,
                 loaded: r.get::<_, i64>(3)? as u32,
-                articles: r.get::<_, i64>(4)? as u32,
+                rows: r.get::<_, i64>(4)? as u64,
+                broken: r.get::<_, i64>(5)? as u64,
+                articles: r.get::<_, i64>(6)? as u32,
             })
         })
         .map_err(say)?;
@@ -719,7 +734,7 @@ mod tests {
         let r = go(&store, &fetch, DAY, DAY);
         assert_eq!((r.files, r.rows, r.broken, r.repeated, r.missing, r.stopped), (96, 7, 0, 0, 0, None));
         // Five addresses, one of them written in three ways.
-        let day = Day { day: d(DAY), listed: 96, loaded: 96, over: true, articles: 5 };
+        let day = Day { day: d(DAY), listed: 96, loaded: 96, over: true, articles: 5, rows: 7, broken: 0 };
         assert_eq!(day.problem(), None);
         assert_eq!(days(&store, Stream::English, d("2025-01-01"), d("2025-12-31")).unwrap(), [day]);
         assert_eq!(pair(&store), [1, 2, 6]);
@@ -839,7 +854,9 @@ mod tests {
 
     #[test]
     fn a_day_with_holes_is_no_day() {
-        let day = |listed, loaded, over, articles| Day { day: d(DAY), listed, loaded, over, articles }.problem();
+        let day = |listed, loaded, over, articles| {
+            Day { day: d(DAY), listed, loaded, over, articles, rows: 1990, broken: 10 }.problem()
+        };
         assert_eq!(day(96, 96, true, 1), None);
         assert_eq!(day(72, 72, true, 1), None);
         assert!(day(71, 71, true, 1).unwrap().contains("71 of 96"));
@@ -847,6 +864,9 @@ mod tests {
         assert!(day(96, 96, true, 0).unwrap().contains("no articles"));
         assert!(day(96, 95, true, 1).unwrap().contains("missing"));
         assert!(day(96, 96, false, 1).unwrap().contains("not over"));
+        // If the files change, there is no number, and not one that is a little too small.
+        let changed = Day { day: d(DAY), listed: 96, loaded: 96, over: true, articles: 9, rows: 1989, broken: 11 };
+        assert_eq!(changed.problem().unwrap(), "2025-05-22: 11 of 2000 rows cannot be read");
     }
 
     #[test]

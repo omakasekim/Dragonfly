@@ -19,8 +19,8 @@ use crate::cameo;
 
 pub use files::{ExportFile, Listing, list};
 pub use tables::{
-    Bare, Day, ENOUGH_QUARTERS, LoadReport, OLD_DAYS, PairEvent, QUARTERS, SOURCE, between, days, each_between_two,
-    last_day, load, mentioned, plan, rebuild, sync,
+    Bare, Day, ENOUGH_QUARTERS, LoadReport, OLD_DAYS, PairEvent, QUARTERS, RECORD, SOURCE, between, days,
+    each_between_two, last_day, load, mentioned, plan, rebuild, sync,
 };
 
 /// Of a row in an export file.
