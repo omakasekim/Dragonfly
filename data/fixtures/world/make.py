@@ -10,6 +10,8 @@ import csv
 import io
 import json
 import sys
+import zipfile
+from datetime import date, timedelta
 from fractions import Fraction as F
 from pathlib import Path
 
@@ -35,7 +37,7 @@ A = {
     (("TKL", "C26"), ("TKL", "C24")): "0.05", (("TKL", "C26"), ("TKL", "C26")): "0.10",
     (("TKL", "C26"), ("NFK", "C24")): "0.20", (("TKL", "C26"), ("USA", "C26")): "0.05",
     (("USA", "C24"), ("USA", "C24")): "0.10", (("USA", "C24"), ("NFK", "C24")): "0.20",
-    (("USA", "C26"), ("TKL", "C26")): "0.20", (("USA", "C26"), ("USA", "C24")): "0.10",
+    (("USA", "C26"), ("TKL", "C26")): "0.45", (("USA", "C26"), ("USA", "C24")): "0.10",
     (("USA", "C26"), ("USA", "C26")): "0.10", (("USA", "C26"), ("NFK", "C24")): "0.05",
     (("NIU", "C26"), ("TKL", "C26")): "0.10", (("NIU", "C26"), ("NFK", "C24")): "0.10",
     (("NIU", "C26"), ("USA", "C26")): "0.05",
@@ -49,7 +51,7 @@ A = {
 # Who buys the rest for its own use: seller, buying country, amount. Half of the electronics is an investment.
 FINAL = {
     ("TKL", "C24"): {"TKL": 40},
-    ("TKL", "C26"): {"TKL": 280, "USA": 240, "NIU": 30, "NFK": 20, "SPM": 100},
+    ("TKL", "C26"): {"TKL": 280, "USA": 40, "NIU": 30, "NFK": 20, "SPM": 100},
     ("USA", "C24"): {"USA": 100},
     ("USA", "C26"): {"USA": 500, "TKL": 50, "NIU": 20, "NFK": 10, "SPM": 30},
     ("NIU", "C24"): {},
@@ -89,12 +91,17 @@ def wages(cell):
 # --- The shock ---------------------------------------------------------------------------------------------------------
 TARIFF = F(1, 4)
 IN_FORCE = (2025, 7)
-# Millions of US dollars in a year before it, and how the trade reacts: change = (1 + tariff) ** elasticity - 1. With whole numbers
-# as elasticities the results stay fractions. A US dollar is 0.8 euros all year.
+# Millions of US dollars in the year before it. The elasticity is the one of the trade with the duty in its value, as CEPII
+# gives it; without the duty, which is what the seller gets and what stands in the table, the exponent is one less:
+# change = (1 + tariff) ** (elasticity - 1) - 1. With whole numbers as elasticities the results stay fractions.
 GOODS = {"854231": {"usd": 300, "elasticity": -4}, "854232": {"usd": 150, "elasticity": -2}}
-OTHER_USD = 50  # goods of the same industry on which there is no tariff
-EUR_PER_USD = F(4, 5)
-assert (sum(g["usd"] for g in GOODS.values()) + OTHER_USD) * EUR_PER_USD == Z[("TKL", "C26"), ("USA", "C26")] + 240
+# Smartphones: made by the same industry, on the same way, and no tariff on them.
+OTHERS = {"851713": 50}
+# A euro is 1.25 US dollars, every day.
+USD_PER_EUR = F(5, 4)
+# Chips are only ever bought to build something of them, and smartphones to be used.
+assert sum(g["usd"] for g in GOODS.values()) / USD_PER_EUR == Z[("TKL", "C26"), ("USA", "C26")]
+assert sum(OTHERS.values()) / USD_PER_EUR == FINAL[("TKL", "C26")]["USA"]
 
 # --- The trade ---------------------------------------------------------------------------------------------------------
 FIRST, LAST = (2023, 7), (2026, 6)
@@ -231,16 +238,15 @@ def expected():
     goods = {}
     lost = F(0)
     for code, g in GOODS.items():
-        base = g["usd"] * EUR_PER_USD
-        change = base * ((1 + TARIFF) ** g["elasticity"] - 1)
+        base = g["usd"] / USD_PER_EUR
+        change = base * ((1 + TARIFF) ** (g["elasticity"] - 1) - 1)
         goods[code] = {"base_mio_eur": text(base), "elasticity": g["elasticity"], "change_mio_eur": text(change)}
         lost += change
     df = [lost if i == chips else F(0) for i in range(len(x))]
     orders = spread(z, x, df)
     named = lambda v: dict(zip(names, map(text, v)))
-    # Of the chips that go to the USA, 160 of 400 are used up by its industry and 240 are bought to be kept.
-    used_up = -lost * z[chips][america] / 400
-    without = extracted(z, final, x, chips, {america: used_up}, -lost - used_up)
+    # All of it is lost by those who build something of the chips.
+    without = extracted(z, final, x, chips, {america: -lost}, 0)
 
     # The same table with the two industries of a country added up: five by five, small enough for paper.
     n = len(COUNTRIES)
@@ -354,6 +360,37 @@ def elasticities():
     return "HS6,zero,positive,sigma\n" + "".join(f"{c},0,0,{g['elasticity']}\n" for c, g in GOODS.items())
 
 
+def baci():
+    """As CEPII's BACI comes: a zip with a file for each year, here only one. Thousands of dollars and tons."""
+    lines = ["t,i,j,k,v,q"]
+    year = {f: sum(fob(f, (YEAR, m)) for m in range(1, 13)) for f in FLOWS}
+    year |= {("TKL", "USA", code): usd * 1000 for code, usd in OTHERS.items()}
+    for (origin, to, good), value in sorted(year.items(), key=lambda f: (COMTRADE[f[0][0]], COMTRADE[f[0][1]], f[0][2])):
+        lines.append(f"{YEAR},{COMTRADE[origin]},{COMTRADE[to]},{good},{value:.3f},{value / USD_PER_KG:.3f}")
+    return {f"BACI_HS22_Y{YEAR}_V202601.csv": "\n".join(lines) + "\n"}
+
+
+def ecb():
+    """As the European Central Bank's reference rates come: every working day, the last one first."""
+    first, last = date(FIRST[0], FIRST[1], 1), date(LAST[0], LAST[1], 30)
+    days = [first + timedelta(n) for n in range((last - first).days + 1)]
+    rows = [f"{d},{float(USD_PER_EUR)},150,0.8," for d in reversed(days) if d.weekday() < 5]
+    return {"eurofxref-hist.csv": "Date,USD,JPY,GBP,\n" + "\n".join(rows) + "\n"}
+
+
+def packed(files):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, content in files.items():
+            z.writestr(zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0)), content, zipfile.ZIP_DEFLATED)
+    return out.getvalue()
+
+
+def unpacked(path):
+    with zipfile.ZipFile(path) as z:
+        return {name: z.read(name).decode("utf-8") for name in z.namelist()}
+
+
 def main():
     files = {
         "figaro.tsv": figaro(),
@@ -361,16 +398,22 @@ def main():
         "oecd-5x5.csv": oecd(True),
         "trade.csv": trade(),
         "elasticities.csv": elasticities(),
+        "baci.zip": baci(),
+        "ecb.zip": ecb(),
         "expected.json": json.dumps(expected(), indent=1) + "\n",
     }
     wrong = []
     for name, content in files.items():
         path = HERE / name
+        # What a zip holds is compared, not its bytes: not every Python packs in the same way.
+        zipped = name.endswith(".zip")
+        there = (unpacked(path) if zipped else path.read_text(encoding="utf-8")) if path.is_file() else None
+        if there == content:
+            continue
         if "--check" in sys.argv[1:]:
-            if not path.is_file() or path.read_text(encoding="utf-8") != content:
-                wrong.append(name)
+            wrong.append(name)
         else:
-            path.write_text(content, encoding="utf-8")
+            path.write_bytes(packed(content) if zipped else content.encode("utf-8"))
     if wrong:
         sys.exit("not what make.py writes: " + ", ".join(wrong))
 

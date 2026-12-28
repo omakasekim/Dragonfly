@@ -11,16 +11,19 @@ One line for each of the 249 countries and territories of ISO 3166-1, and Kosovo
 | `iso3`, `iso2` | The codes of ISO 3166-1. `XKX` and `XK` for Kosovo are not part of the standard, but usual | ISO 3166-1 |
 | `m49` | The number in the list M49 of the United Nations. For Taiwan, which M49 does not have, the number of ISO 3166-1 | UN Statistics Division |
 | `comtrade` | The number with which UN Comtrade publishes the country as a reporter. Not always the one of M49 | the reference list `Reporters.json` of UN Comtrade |
-| `cameo` | The code in the events of GDELT. Empty: there is none | the list of countries in the CAMEO manual 1.1b3, which has all of them but `TWN` and `SSD`; these two stand in the files of GDELT |
+| `cameo` | The code in the events of GDELT. Empty: there is none | the CAMEO manual 1.1b3; `SSD`, which is younger, stands in the files of GDELT |
 | `eurostat` | The code of Eurostat | Eurostat |
 | `figaro` | 1 if Eurostat's FIGARO tables have it as a country of its own | the data set `naio_10_fcp_ii4` |
-| `icio` | 1 if the OECD's inter-country tables have it as a country of its own | the edition of 2025 |
+| `icio` | 1 if the OECD's inter-country tables have it as a country of its own: 83 in the edition of 2026. The one of 2025 did not have `KEN`, `MUS` and `ZMB` | the OECD's description of the TiVA database 2026, which is made from these tables |
 | `name` | A short English name | |
 
 The CAMEO codes were compared with 4.5 million events of GDELT 2 (days of 2018 and 2025). Every code that occurs and is not in
 the table is a group of countries: `EUR`, `AFR`, `WST`, `SEA`, `NMR`, `SAS`, `WAF`, `MEA`, `SAF`, `ASA`, `PGS`, `CRB`, `EAF`,
 `CAS`, `SCN`, `LAM`, `SAM`. Romania never occurs with its code `ROM`: GDELT leaves the country code of its actors empty, and
 their actor code begins with `ROU`. Bosnia and Herzegovina, Montenegro and Slovenia do not occur as actors at all.
+
+`scripts/check-countries.py` compares the table with the lists of all these sources: every code of every list is in it, or is
+named as one that is no country.
 
 Taiwan is not in the statistics of the United Nations under its name: UN Comtrade publishes it as 490, "Other Asia, nes".
 

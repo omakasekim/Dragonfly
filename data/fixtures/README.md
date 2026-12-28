@@ -19,8 +19,8 @@ What happens, and where it can be seen:
 
 1. **The measure.** From 2025-07-01 the United States take a duty of 25 percent on the chips 854231 and 854232 from Tokelau.
    The events and the notice are in `sense/`.
-2. **What the tables say.** Before, the two goods were worth 360 million euros a year. With elasticities of -4 and -2 the
-   trade falls by 184.896 million, and with it the output of whoever delivers to Tokelau, Norfolk Island most of all.
+2. **What the tables say.** In the year before, the two goods were worth 360 million euros. With elasticities of -4 and -2
+   they lose 219.9168 million, and with them whoever delivers to Tokelau, Norfolk Island most of all.
 3. **What the trade shows.** 854231 falls from 25 to 10 million dollars a month. Niue buys 6 million more in Tokelau and, from
    the month after, sells 6 million more to the United States: 2/5 of the drop goes around. Its customs reports only 3/8 of
    what Tokelau says it has sent there. Of 854232 nothing goes around, and there must be no alarm. All of it is lumpy, as
@@ -32,6 +32,8 @@ What happens, and where it can be seen:
 | `figaro.tsv` | as Eurostat gives out FIGARO, `naio_10_fcp_ii4` |
 | `oecd.csv`, `oecd-5x5.csv` | as the OECD gives out its inter-country tables; the second with one industry for each country |
 | `elasticities.csv` | as CEPII gives out ProTEE |
+| `baci.zip` | as CEPII gives out BACI: the trade of 2024, with a third good on which there is no tariff |
+| `ecb.zip` | as the European Central Bank gives out its reference rates: a euro is always 1.25 dollars |
 | `trade.csv` | what each side reports, month by month, July 2023 to June 2026 |
 | `expected.json` | what has to come out, as exact fractions |
 

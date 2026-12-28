@@ -24,6 +24,12 @@ pub const OECD_5X5: &str = include_str!("../../../data/fixtures/world/oecd-5x5.c
 /// In the form in which CEPII gives out ProTEE.
 pub const ELASTICITIES: &str = include_str!("../../../data/fixtures/world/elasticities.csv");
 pub const ELASTICITIES_URL: &str = "https://www.cepii.fr/DATA_DOWNLOAD/ProTEE/ProTEE_0_1.csv";
+/// What was traded in 2024, in the form in which CEPII gives out BACI.
+pub const BACI: &[u8] = include_bytes!("../../../data/fixtures/world/baci.zip");
+pub const BACI_URL: &str = "https://www.cepii.fr/DATA_DOWNLOAD/baci/data/BACI_HS22_V202601.zip";
+/// A euro is 1.25 dollars on every day, in the form of the European Central Bank.
+pub const RATES: &[u8] = include_bytes!("../../../data/fixtures/world/ecb.zip");
+pub const RATES_URL: &str = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip";
 /// What has to come out, as fractions: worked out by `make.py`, which shares nothing with this program.
 pub const EXPECTED: &str = include_str!("../../../data/fixtures/world/expected.json");
 
@@ -110,12 +116,14 @@ impl Fetch for World<'_> {
                     .to_string()
                     .into_bytes(),
             )
-        } else if request.url.starts_with(FIGARO_URL) {
-            Some(FIGARO.as_bytes().to_vec())
-        } else if request.url == ELASTICITIES_URL {
-            Some(ELASTICITIES.as_bytes().to_vec())
         } else {
-            None
+            let files = [
+                (FIGARO_URL, FIGARO.as_bytes()),
+                (ELASTICITIES_URL, ELASTICITIES.as_bytes()),
+                (BACI_URL, BACI),
+                (RATES_URL, RATES),
+            ];
+            files.iter().find(|(address, _)| request.url.starts_with(address)).map(|(_, bytes)| bytes.to_vec())
         };
         let (bytes, at, licence) = match own {
             Some(bytes) if request.range.is_some() => {
