@@ -1,6 +1,7 @@
 //! Stage 3: what trade really did.
 
 pub mod alerts;
+pub mod baseline;
 pub mod chance;
 pub mod comext;
 pub mod comtrade;
@@ -52,7 +53,10 @@ impl From<Stop> for Failure {
 mod tests {
     use std::io::Write;
 
-    use dragonfly_core::{ContentHash, Document, Provenance, Store, Timestamp};
+    use dragonfly_core::{
+        ContentHash, Document, Maybe, Month, Period, Provenance, Side, Store, Timestamp, TradeMonth, TradeSeries,
+        Valuation,
+    };
 
     pub fn day(day: &str) -> Timestamp {
         format!("{day}T00:00:00Z").parse().unwrap()
@@ -67,6 +71,39 @@ mod tests {
             sha256: ContentHash::of(bytes),
             bytes: bytes.len() as u64,
             licence: "made up".into(),
+        }
+    }
+
+    pub const BASELINE: &str = "2021-01..2021-12";
+
+    pub fn months(period: &str) -> Period {
+        period.parse().unwrap()
+    }
+
+    /// A year and some months after it: dollars, and dollars for a kilogram.
+    pub fn series(
+        side: Side,
+        before: impl Fn(usize) -> f64,
+        after: &[f64],
+        price: impl Fn(usize) -> f64,
+    ) -> TradeSeries {
+        let first: Month = "2021-01".parse().unwrap();
+        let usd = (0..12).map(before).chain(after.iter().copied());
+        let months = usd.enumerate().map(|(i, usd)| TradeMonth {
+            month: first.plus(i as i32).unwrap(),
+            usd: Maybe::Known(usd),
+            kg: Maybe::Known(usd / price(i)),
+            kg_estimated: false,
+        });
+        let (reporter, partner) = if side == Side::Exporter { ("DEU", "ARM") } else { ("ARM", "DEU") };
+        TradeSeries {
+            reporter: reporter.parse().unwrap(),
+            side,
+            partner: partner.parse().unwrap(),
+            hs_code: "870324".parse().unwrap(),
+            valuation: if side == Side::Exporter { Valuation::Fob } else { Valuation::Cif },
+            publisher: "nobody".into(),
+            months: months.collect(),
         }
     }
 

@@ -14,6 +14,9 @@ const RUN: usize = 3;
 const LAG: usize = 2;
 /// The part of the trade that has to be missing on one side: less is usual between honest customs.
 const SIZE: f64 = 0.1;
+/// Less than this in a month, in dollars, is no gap. The statistics do not count everything: members of the EU may leave out
+/// goods up to 1,000 euros that were declared orally (Regulation (EU) 2020/1197, Annex V).
+const LEAST: f64 = 1000.0;
 /// Of the twelve months of the baseline so many have to show trade on one of the two sides.
 const KNOWN_BEFORE: usize = 6;
 
@@ -180,15 +183,20 @@ impl Mirror {
         Checks {
             lasting: self.run >= RUN,
             lag: self.lag,
-            size: self.size * side >= SIZE,
+            size: self.size * side >= SIZE && self.is_large(),
             weight: self.weight.map(|w| w * side >= SIZE),
             unusual: self.unusual,
         }
     }
 
-    /// The whole range lies outside for several months: the least that an alert needs.
+    /// Whether the end of the range that is nearer to zero is worth mentioning.
+    fn is_large(&self) -> bool {
+        self.gap.low.abs().min(self.gap.high.abs()) >= LEAST * self.pairs.len() as f64
+    }
+
+    /// The whole range lies outside for several months, and by more than a trifle: the least that an alert needs.
     pub fn is_flagged(&self) -> bool {
-        sign(self.gap) != 0 && self.run >= RUN
+        sign(self.gap) != 0 && self.run >= RUN && self.is_large()
     }
 }
 
@@ -212,4 +220,124 @@ fn deviation(before: &[f64], now: &[f64], side: f64) -> (Maybe<f64>, Option<bool
     }
     let z = (n - b) / spread;
     (Maybe::finite(z, "the deviation of the baseline is too small"), Some(z * side > THRESHOLD))
+}
+
+#[cfg(test)]
+mod tests {
+    use dragonfly_core::Side;
+
+    use super::*;
+    use crate::tests::{BASELINE, months, series};
+
+    const FREIGHT: Range = Range { low: 0.02, central: 0.06, high: 0.12 };
+    const JUDGED: &str = "2022-01..2022-06";
+
+    /// Two reports of about a million a month, which differ by the usual freight, a little more or less every month.
+    fn usual(i: usize) -> f64 {
+        1e6 * [1.05, 1.06, 1.07][i % 3]
+    }
+
+    /// What is found if so much was sent and so much arrived, by value and with a price for a kilogram on arrival.
+    fn mirror(sent: &[f64], arrived: &[f64], before: impl Fn(usize) -> f64, price: impl Fn(usize) -> f64) -> Mirror {
+        let s = series(Side::Exporter, |_| 1e6, sent, |_| 10.0);
+        let a = series(Side::Importer, before, arrived, price);
+        Mirror::of(&s, &a, months(BASELINE), months(JUDGED), FREIGHT).unwrap()
+    }
+
+    fn failed(m: &Mirror) -> Vec<&'static str> {
+        let c = m.checks();
+        let all = [
+            ("lasting", Some(c.lasting)),
+            ("lag", c.lag),
+            ("size", Some(c.size)),
+            ("weight", c.weight),
+            ("unusual", c.unusual),
+        ];
+        all.into_iter().filter(|(_, a)| *a == Some(false)).map(|(n, _)| n).collect()
+    }
+
+    #[test]
+    fn every_check_catches_its_own_trick_and_no_other_does() {
+        let price = |_: usize| 10.6;
+        let gone = mirror(&[1e6; 6], &[4e5; 6], usual, price);
+        assert!(gone.is_flagged() && failed(&gone).is_empty(), "{gone:?}");
+        assert_eq!(gone.checks().strength(), Strength::Strong);
+        assert!((gone.gap.central - 6.0 * (1e6 - 4e5 / 1.06)).abs() < 1e-6 && gone.run == 6);
+
+        // More and more is sent, and all of it arrives two months later.
+        let sent = [1e6, 1e6, 4e6, 5e6, 6e6, 7e6];
+        let later = mirror(&sent, &[1.06e6, 1.06e6, 1.06e6, 1.06e6, 4.24e6, 5.3e6], usual, price);
+        assert!(later.is_flagged());
+        assert_eq!(failed(&later), ["lag"], "it is still on its way: {later:?}");
+        let little = mirror(&[1e6; 6], &[0.97e6; 6], |i| 1e6 * [1.0599, 1.06, 1.0601][i % 3], price);
+        assert!(little.is_flagged());
+        assert_eq!(failed(&little), ["size", "weight"], "less than a tenth, in dollars and in kilograms: {little:?}");
+        let cheap = mirror(&[1e6; 6], &[4e5; 6], usual, |i| if i < 12 { 10.6 } else { 4.0 });
+        assert_eq!(failed(&cheap), ["weight"], "all of it arrives, and is declared at less than half of its value");
+        let always = mirror(&[1e6; 6], &[4e5; 6], |i| 1e6 * [0.35, 0.4, 0.45][i % 3], price);
+        assert!(always.is_flagged());
+        assert_eq!(failed(&always), ["unusual"], "these two never agreed");
+    }
+
+    #[test]
+    fn what_freight_can_explain_is_no_gap() {
+        let price = |_: usize| 10.6;
+        for arrived in [1.02e6, 1.06e6, 1.12e6] {
+            assert!(!mirror(&[1e6; 6], &[arrived; 6], usual, price).is_flagged(), "{arrived}");
+        }
+        let two = mirror(&[1e6; 6], &[4e5, 4e5, 1.06e6, 4e5, 4e5, 1.06e6], usual, price);
+        assert!(!two.is_flagged() && two.run == 2, "never three months in a row");
+        // More arrives than was sent: a gap to the other side.
+        let more = mirror(&[1e6; 6], &[3e6; 6], usual, price);
+        assert!(more.is_flagged() && more.gap.high < 0.0 && failed(&more).is_empty(), "{more:?}");
+        // Whoever counts without freight has no margin that could explain anything.
+        let s = series(Side::Exporter, |_| 1e6, &[1e6; 6], |_| 10.0);
+        let mut a = series(Side::Importer, |_| 1e6, &[0.95e6; 6], |_| 10.0);
+        a.valuation = Valuation::Fob;
+        let m = Mirror::of(&s, &a, months(BASELINE), months(JUDGED), FREIGHT).unwrap();
+        assert_eq!((m.gap.low, m.gap.high), (m.gap.central, m.gap.central));
+        assert!((m.gap.central - 3e5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_trifle_is_no_gap() {
+        let of = |usd: f64| {
+            let s = series(Side::Exporter, |_| usd, &[usd; 6], |_| 10.0);
+            let a = series(Side::Importer, |i| usd * [1.05, 1.06, 1.07][i % 3], &[0.0; 6], |_| 10.0);
+            Mirror::of(&s, &a, months(BASELINE), months(JUDGED), FREIGHT).unwrap()
+        };
+        assert!(of(1000.0).is_flagged() && of(1000.0).checks().size);
+        assert!(
+            !of(999.0).is_flagged() && !of(999.0).checks().size,
+            "nothing of it arrived, but it was hardly anything"
+        );
+    }
+
+    #[test]
+    fn a_month_that_one_side_has_not_published_is_left_out() {
+        let sent = series(Side::Exporter, |_| 1e6, &[1e6; 6], |_| 10.0);
+        let mut arrived = series(Side::Importer, usual, &[4e5; 6], |_| 10.6);
+        for at in [13, 15] {
+            arrived.months[at].usd = Maybe::unknown("not published");
+        }
+        let m = Mirror::of(&sent, &arrived, months(BASELINE), months(JUDGED), FREIGHT).unwrap();
+        assert_eq!((m.pairs.len(), m.run, m.lag), (4, 2, None), "January, March, May and June");
+        assert!(!m.is_flagged());
+        arrived.months.iter_mut().for_each(|m| m.usd = Maybe::unknown("not published"));
+        let why = Mirror::of(&sent, &arrived, months(BASELINE), months(JUDGED), FREIGHT).unwrap_err();
+        assert_eq!(why, "no month is known from both sides: not published");
+    }
+
+    #[test]
+    fn where_two_always_agreed_every_gap_is_unusual() {
+        let flat = mirror(&[1e6; 6], &[4e5; 6], |_| 1.06e6, |_| 10.6);
+        assert_eq!((flat.unusual, flat.z.known()), (Some(true), None));
+        let gaps = mirror(&[1e6; 6], &[4e5; 6], |i| if i < 7 { 0.0 } else { 1.06e6 }, |_| 10.6);
+        assert_eq!(gaps.unusual, Some(false), "in seven months of the year before nothing had arrived at all");
+        let sent = series(Side::Exporter, |_| 1e6, &[1e6; 6], |_| 10.0);
+        let mut arrived = series(Side::Importer, usual, &[4e5; 6], |_| 10.6);
+        arrived.months.iter_mut().take(7).for_each(|m| m.usd = Maybe::unknown("not published"));
+        let m = Mirror::of(&sent, &arrived, months(BASELINE), months(JUDGED), FREIGHT).unwrap();
+        assert_eq!((m.unusual, m.checks().strength()), (None, Strength::Moderate), "five months tell nothing");
+    }
 }

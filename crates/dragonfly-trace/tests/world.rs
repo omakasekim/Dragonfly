@@ -323,6 +323,34 @@ fn what_is_sent_on_elsewhere_or_is_only_dearer_is_weak() {
 }
 
 #[test]
+fn without_a_fall_nothing_goes_around() {
+    let code = |iso3: &str| json!(c(iso3).comtrade().unwrap());
+    // Tokelau sells the United States ten times as much as it did, and Niue still gets more than ever.
+    let more = |list: bool, r: &mut Value| {
+        let direct = [(&r["reporterCode"], &r["partnerCode"]), (&r["partnerCode"], &r["reporterCode"])]
+            .contains(&(&code("TKL"), &code("USA")));
+        if !list && direct && r["period"].to_string().trim_matches('"') > "202506" {
+            for v in ["primaryValue", "cifvalue", "fobvalue", "netWgt"] {
+                r[v] = r[v].as_f64().map_or(Value::Null, |x| json!(x * 10.0));
+            }
+        }
+        true
+    };
+    let (_dir, store) = store();
+    let t = watch(&store, &changed(&store, &more));
+    let s = &t.searches[0];
+    assert!(!s.direct.fell && s.direct.after_usd > s.direct.before_usd);
+    assert_eq!(surges(s), []);
+    assert!(s.rerouting_absorption_ratio.why().unwrap().contains("did not fall"), "{:?}", s.rerouting_absorption_ratio);
+    assert_eq!((s.by_chance.known(), t.absorption_ratio.known()), (None, None));
+    assert!(
+        s.notes.iter().any(|n| n == "The direct trade did not fall, so no country could be flagged."),
+        "{:?}",
+        s.notes
+    );
+}
+
+#[test]
 fn both_sides_of_a_corridor() {
     let (_dir, store) = store();
     let world = World::new(&store);
@@ -357,6 +385,31 @@ fn both_sides_of_a_corridor() {
     // Nobody has published 2030.
     let k = ask("854231", "TKL", "NIU", "2030-01").unwrap();
     assert!(k.series.iter().all(|s| s.months[0].usd.why().is_some_and(|w| w.contains("has not published"))));
+}
+
+#[test]
+fn the_year_before_a_corridor() {
+    let (_dir, store) = store();
+    let world = World::new(&store);
+    let ask = |a: &str, b: &str, when: &str| {
+        trace::corridor(&store, &world, "854231".parse().unwrap(), c(a), c(b), p(when)).unwrap()
+    };
+    let k = ask("TKL", "NIU", "2025-01..2025-06");
+    assert!(k.year_before.why().unwrap().contains("`dragonfly sync`"), "{:?}", k.year_before);
+    let archive = world.fetch(&dragonfly_model::baci::request()).unwrap();
+    let k = ask("TKL", "NIU", "2025-01..2025-06");
+    let y = k.year_before.known().unwrap();
+    // 24 of 384 million; and nothing comes back.
+    assert_eq!((y.year, y.exports_usd, y.imports_usd), (2024, 24e6, 0.0));
+    assert_eq!((&y.share_of_exports, y.share_of_imports.known()), (&Maybe::Known(24.0 / 384.0), None));
+    assert!(k.sources.contains(&archive.provenance));
+    let y = ask("NIU", "TKL", "2025-01").year_before.into_known().unwrap();
+    assert_eq!((y.exports_usd, y.imports_usd, y.share_of_imports), (0.0, 24e6, Maybe::Known(1.0)));
+    let k = ask("TKL", "NIU", "2024-07..2025-06");
+    assert!(k.year_before.why().unwrap().contains("begins in 2024"), "{:?}", k.year_before);
+    // BACI has nothing under this number, because all oil products stand under another one there.
+    let oil = trace::corridor(&store, &world, "271019".parse().unwrap(), c("TKL"), c("NIU"), p("2025-01")).unwrap();
+    assert!(oil.year_before.why().unwrap().contains("only together with other goods"), "{:?}", oil.year_before);
 }
 
 #[test]

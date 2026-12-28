@@ -9,7 +9,7 @@ use dragonfly_core::{
 };
 
 use crate::comext::{self, Comext, is_member};
-use crate::comtrade::{self, Answer, Question, Releases, When};
+use crate::comtrade::{self, Answer, Releases, When};
 use crate::rates::Rates;
 
 /// Which country a number of UN Comtrade means. `None` for the world, groups, and areas that are not named.
@@ -348,11 +348,6 @@ impl Table {
         }
         sums.into_iter().map(|(c, (cif, fob))| (c, cif / fob - 1.0)).collect()
     }
-
-    /// The questions that have been answered.
-    pub fn questions(&self) -> impl Iterator<Item = &Question> {
-        self.asked.values().flatten().map(|a| &a.question)
-    }
 }
 
 /// The number of a country at UN Comtrade.
@@ -366,7 +361,7 @@ mod tests {
 
     use super::*;
     use crate::comext::tests::{stat, totals};
-    use crate::comtrade::Row;
+    use crate::comtrade::{Question, Row};
     use crate::rates;
     use crate::tests::{day, provenance};
 

@@ -1,8 +1,8 @@
 //! Alerts: the numbers behind a finding, its checks in sentences, and everything that is needed to compute it again.
 
 use dragonfly_core::{
-    AlertKind, Basis, Check, ContentHash, Country, EvasionAlert, HsRevision, Maybe, Month, Provenance, Range, ShockId,
-    Side, Strength, TradeSeries,
+    AlertKind, Basis, Check, ContentHash, Country, EvasionAlert, HsRevision, Maybe, Month, Provenance, ShockId, Side,
+    Strength, TradeSeries,
 };
 use serde_json::Value;
 
@@ -155,6 +155,10 @@ pub fn surge(context: Context, basis: Basis) -> Result<EvasionAlert, String> {
             "second_leg",
             match (&l.second, c.second_leg) {
                 (Err(why), _) => Err(why.clone()),
+                (Ok(_), None) => Err(format!(
+                    "little was reported, but goods go from {country} to {destination} without a customs declaration, so \
+                     this does not show that they stayed"
+                )),
                 (_, passed) => Ok(passed == Some(true)),
             },
             match (&l.second, f.second) {
@@ -204,7 +208,9 @@ pub fn gap(context: Context, basis: Basis) -> Result<EvasionAlert, String> {
     let freight = *basis.freight.known().ok_or("freight is not known")?;
     let m = Mirror::of(sent, arrived, basis.baseline, basis.judged, freight)?;
     if !m.is_flagged() {
-        return Err("freight can explain the difference, or it does not last".into());
+        return Err(
+            "freight can explain the difference, or it does not last, or it is less than 1,000 dollars a month".into(),
+        );
     }
     let checks = gap_checks(&m, sent, arrived);
     let strength = m.checks().strength();
@@ -336,9 +342,4 @@ fn alike(a: &Value, b: &Value) -> bool {
         }
         _ => a == b,
     }
-}
-
-/// The range in one sentence.
-pub fn between(r: Range) -> String {
-    format!("{} ({} to {})", usd(r.central), usd(r.low), usd(r.high))
 }

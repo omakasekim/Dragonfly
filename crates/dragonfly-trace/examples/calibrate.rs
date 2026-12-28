@@ -1,19 +1,25 @@
-//! How often does the detector find something where nothing is known to have happened?
+//! How often does the detector find something where nothing is known to have happened? And how often does it find something
+//! that has?
 //!
 //! It lets the detector judge eighty goods drawn by lot, for three countries that export them, at every third month from
-//! 2011 to 2021, as if a measure had come into force there. The data are from Eurostat and need no key:
+//! 2011 to 2021, as if a measure had come into force there. Then it does so again with a part of the trade made to go
+//! through a member state of the EU. The data are from Eurostat and need no key:
 //!
 //! ```text
 //! cargo run --release -p dragonfly-trace --example calibrate -- FOLDER
 //! ```
 //!
-//! FOLDER keeps the answers of Eurostat: about 400 questions and an hour the first time, none after that. The two tables
-//! that it writes there are the ones that the program is built with: src/chance.csv and src/chance_gaps.csv.
+//! FOLDER keeps the answers of Eurostat: about 400 questions and an hour the first time, none after that. Three tables are
+//! written there. The program is built with two of them, src/chance.csv and src/chance_gaps.csv; the third one is in
+//! docs/calibration.md.
 
 use std::io::Write;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
-use dragonfly_core::{Country, Hs6, HsRevision, Month, Period, Side, Store, Strength, Web};
+use dragonfly_core::{
+    Country, Failure, Hs6, HsRevision, Maybe, Month, Period, Side, Store, Strength, TradeSeries, Web,
+};
 use dragonfly_trace::Stop;
 use dragonfly_trace::chance::spans;
 use dragonfly_trace::comext::{Comext, Question, is_member};
@@ -31,6 +37,11 @@ const TARGETS: [&str; 8] = ["USA", "CHN", "RUS", "CHE", "TUR", "UKR", "NOR", "AR
 /// Months from one date to the next.
 const STEP: usize = 3;
 const LONGEST: usize = 12;
+/// In so many months of the baseline the origin has to have sold the good to the destination.
+const SOLD_IN: usize = 6;
+/// How much of what the direct trade has lost is made to go through one country, and how many months are judged then.
+const SHARES: [f64; 5] = [0.05, 0.1, 0.2, 0.5, 1.0];
+const WATCHED: [usize; 4] = [1, 3, 6, 12];
 
 /// What came out at all dates together.
 #[derive(Clone, Copy, Default)]
@@ -55,7 +66,7 @@ impl Tally {
     /// One date for one destination. Nothing if the direct trade is not there, or did not fall.
     fn judge(&mut self, field: &Field, baseline: Period, judged: Period) {
         let traded = |m: &Month| field.direct.at(*m).is_some_and(|m| m.usd.known().is_some_and(|v| *v > 0.0));
-        if baseline.months().filter(traded).count() < 6 {
+        if baseline.months().filter(traded).count() < SOLD_IN {
             return;
         }
         let Ok(j) = field.judge(baseline, judged) else { return };
@@ -80,134 +91,285 @@ impl Tally {
     }
 }
 
+/// How often goods are found that were made to go through a member state of the EU, drawn by lot.
+#[derive(Clone, Copy, Default)]
+struct Planted {
+    ways: f64,
+    /// How many of them were flagged, passed the first leg, passed both.
+    found: [f64; 3],
+}
+
+impl Planted {
+    fn add(&mut self, o: &Planted) {
+        self.ways += o.ways;
+        self.found.iter_mut().zip(o.found).for_each(|(a, b)| *a += b);
+    }
+
+    fn judge(&mut self, field: &Field, lot: usize, share: f64, baseline: Period, judged: Period) {
+        let Some(field) = planted(field, lot % field.ways.len().max(1), share, baseline, judged) else { return };
+        let Ok(j) = field.judge(baseline, judged) else { return };
+        // A tenth of one very large month can still be more than the mean of the year.
+        if j.direct.rise() >= 0.0 {
+            return;
+        }
+        self.ways += 1.0;
+        let there = field.ways[lot % field.ways.len()].country;
+        if let Some(f) = j.findings.iter().find(|f| f.country == there) {
+            let passed = !f.checks.first_leg().contains(&Some(false));
+            for (sum, yes) in self.found.iter_mut().zip([true, passed, f.strength() == Strength::Strong]) {
+                *sum += f64::from(u8::from(yes));
+            }
+        }
+    }
+}
+
+/// The same trade, but from the first judged month on the origin sells the destination a tenth of what it sold a year
+/// before, and this share of the rest goes through one of the ways: half as much in the second month, all from the third on,
+/// and a month later it is sent on. `None` where the direct trade was too small or is not known.
+fn planted(field: &Field, way: usize, share: f64, baseline: Period, judged: Period) -> Option<Field> {
+    let year: Vec<(f64, f64)> = baseline
+        .months()
+        .map(|m| field.direct.at(m).and_then(|t| Some((*t.usd.known()?, *t.kg.known()?))))
+        .collect::<Option<_>>()?;
+    if year.iter().filter(|(usd, _)| *usd > 0.0).count() < SOLD_IN || field.ways.is_empty() {
+        return None;
+    }
+    let mut field = field.clone();
+    let add = |s: &mut TradeSeries, month: Month, usd: f64, kg: f64| {
+        for t in s.months.iter_mut().filter(|t| t.month == month) {
+            t.usd = t.usd.clone().map(|v| v + usd);
+            t.kg = t.kg.clone().map(|v| v + kg);
+        }
+    };
+    let mut before = (0.0, 0.0);
+    for (i, month) in judged.months().enumerate() {
+        let (usd, kg) = year[i % year.len()];
+        for t in field.direct.months.iter_mut().filter(|t| t.month == month) {
+            (t.usd, t.kg) = (Maybe::Known(usd * 0.1), Maybe::Known(kg * 0.1));
+        }
+        let part = if judged.len() > 2 { share * 0.9 * (i as f64 / 2.0).min(1.0) } else { share * 0.9 };
+        add(&mut field.ways[way].first, month, usd * part, kg * part);
+        add(&mut field.ways[way].second[0], month, before.0, before.1);
+        before = (usd * part, kg * part);
+    }
+    Some(field)
+}
+
 /// How often two reports of the same trade differ by more than freight explains.
 #[derive(Clone, Copy, Default)]
 struct Gaps {
     pairs: f64,
     flagged: f64,
+    /// These two always differed that much.
+    usual: f64,
     /// Every check passed or could not be made.
     moderate: f64,
     strong: f64,
 }
 
-struct Ask<'a> {
-    web: &'a Web<'a>,
-    rates: Rates,
+impl Gaps {
+    fn add(&mut self, o: &Gaps) {
+        self.pairs += o.pairs;
+        self.flagged += o.flagged;
+        self.usual += o.usual;
+        self.moderate += o.moderate;
+        self.strong += o.strong;
+    }
+
+    fn judge(&mut self, m: &Mirror) {
+        self.pairs += 1.0;
+        if m.is_flagged() {
+            self.flagged += 1.0;
+            self.usual += f64::from(u8::from(m.unusual == Some(false)));
+            let s = m.checks().strength();
+            self.moderate += f64::from(u8::from(s >= Strength::Moderate));
+            self.strong += f64::from(u8::from(s == Strength::Strong));
+        }
+    }
 }
 
-impl Ask<'_> {
-    fn table(&self, good: Hs6, questions: &[Question]) -> Result<Table, Stop> {
-        // All eighty codes mean the same goods in HS 2012, 2017 and 2022. Before that some of them are not known.
-        let mut table = Table::new(good, HsRevision::Hs2017);
-        for q in questions {
-            table.add_comext(Comext::fetch(self.web, q)?, &self.rates);
+/// Months between the baseline and the judged ones, and how many are judged.
+type Row = (usize, usize);
+
+/// What came out for one good, or for all of them.
+struct Found {
+    /// By row: ways through all countries, of which only the first leg is known here.
+    first_leg: Vec<Tally>,
+    /// By row: ways through member states of the EU, of which both legs are.
+    both_legs: Vec<Tally>,
+    /// The two again for each origin, for six judged months right after the baseline.
+    by_origin: Vec<[Tally; 2]>,
+    /// By the number of judged months.
+    gaps: Vec<Gaps>,
+    /// By `WATCHED` and `SHARES`.
+    planted: [[Planted; SHARES.len()]; WATCHED.len()],
+}
+
+impl Found {
+    fn new() -> Found {
+        Found {
+            first_leg: vec![Tally::default(); rows().len()],
+            both_legs: vec![Tally::default(); rows().len()],
+            by_origin: vec![[Tally::default(); 2]; ORIGINS.len()],
+            gaps: vec![Gaps::default(); LONGEST],
+            planted: Default::default(),
         }
-        Ok(table)
     }
+
+    fn add(&mut self, o: &Found) {
+        self.first_leg.iter_mut().zip(&o.first_leg).for_each(|(a, b)| a.add(b));
+        self.both_legs.iter_mut().zip(&o.both_legs).for_each(|(a, b)| a.add(b));
+        self.by_origin.iter_mut().flatten().zip(o.by_origin.iter().flatten()).for_each(|(a, b)| a.add(b));
+        self.gaps.iter_mut().zip(&o.gaps).for_each(|(a, b)| a.add(b));
+        self.planted.iter_mut().flatten().zip(o.planted.iter().flatten()).for_each(|(a, b)| a.add(b));
+    }
+}
+
+fn rows() -> Vec<Row> {
+    (0..=LONGEST).flat_map(|gap| (1..=LONGEST).map(move |months| (gap, months))).collect()
+}
+
+fn whole() -> Period {
+    "2010..2021".parse().expect("twelve years")
+}
+
+/// Every date for these rows: the number of the row, the baseline and the judged months.
+fn dates(rows: &[Row]) -> Vec<(usize, Period, Period)> {
+    let first: Month = "2010-12".parse().expect("a month");
+    let ends: Vec<Month> =
+        (0..).map_while(|n| first.plus(n * STEP as i32)).take_while(|m| whole().contains(*m)).collect();
+    let all = rows.iter().enumerate().flat_map(|(i, &(gap, months))| {
+        ends.iter().filter_map(move |e| spans(*e, gap, months).map(|(b, j)| (i, b, j)))
+    });
+    all.filter(|(_, _, j)| whole().contains(j.last())).collect()
 }
 
 fn country(iso3: &str) -> Country {
     iso3.parse().expect("a country")
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let folder = std::env::args().nth(1).ok_or("name a folder for the answers of Eurostat")?;
-    let folder = Path::new(&folder);
-    let store = Store::open(folder)?;
-    let web = Web::new(&store);
-    let ask = Ask { rates: Rates::fetch(&web).map_err(dragonfly_core::Failure::from)?, web: &web };
-    let goods: Vec<Hs6> = GOODS.lines().filter(|l| !l.starts_with('#')).map(|l| l.parse()).collect::<Result<_, _>>()?;
-    let whole: Period = "2010..2021".parse()?;
-    let ends: Vec<Month> = (0..)
-        .map_while(|n| "2010-12".parse::<Month>().ok()?.plus(n * STEP as i32))
-        .take_while(|m| whole.contains(*m))
-        .collect();
-    let all_rows: Vec<(usize, usize)> =
-        (0..=LONGEST).flat_map(|gap| (1..=LONGEST).map(move |months| (gap, months))).collect();
-    let (mut one, mut two) = (vec![Tally::default(); all_rows.len()], vec![Tally::default(); all_rows.len()]);
-    let mut by_origin = vec![[Tally::default(); 2]; ORIGINS.len()];
-    let mut gaps = vec![Gaps::default(); LONGEST];
-    for (n, good) in goods.iter().enumerate() {
-        eprintln!("{good}, {} of {}", n + 1, goods.len());
-        let q = |side, reporter, partners: &[&str]| Question {
-            good: *good,
-            side,
-            reporter,
-            partners: partners.iter().map(|c| country(c)).collect(),
-        };
-        let mut questions = vec![q(Side::Exporter, None, &TARGETS), q(Side::Importer, None, &["DEU"])];
-        questions.extend(ORIGINS.map(|o| q(Side::Exporter, Some(country(o)), &[])));
-        let table = ask.table(*good, &questions).map_err(dragonfly_core::Failure::from)?;
-        let spans_of = |rows: &[(usize, usize)]| -> Vec<(usize, Period, Period)> {
-            let spans = rows.iter().enumerate().flat_map(|(i, &(gap, months))| {
-                ends.iter().filter_map(move |e| spans(*e, gap, months).map(|(b, j)| (i, b, j)))
-            });
-            spans.filter(|(_, _, j)| whole.contains(j.last())).collect()
-        };
-        let all_spans = spans_of(&all_rows);
-        for (o, origin) in ORIGINS.map(country).into_iter().enumerate() {
-            // To every destination that is ever among the six largest.
-            let mut largest: Vec<(f64, Country)> = table
-                .receivers(origin, Side::Exporter, whole)
-                .into_iter()
-                .map(|c| {
-                    let s = table.flow(origin, c, Side::Exporter, whole);
-                    (s.months.iter().filter_map(|m| m.usd.known()).sum(), c)
-                })
-                .collect();
-            largest.sort_by(|a, b| b.0.total_cmp(&a.0));
-            for (_, destination) in largest.iter().take(6) {
-                let field = Field::of(&table, origin, *destination, Side::Exporter, whole);
-                for (i, b, j) in &all_spans {
-                    let mut t = Tally::default();
-                    t.judge(&field, *b, *j);
-                    one[*i].add(&t);
-                    if all_rows[*i] == (0, 6) {
-                        by_origin[o][0].add(&t);
-                    }
+fn table(web: &Web, rates: &Rates, good: Hs6) -> Result<Table, Stop> {
+    let q = |side, reporter, partners: &[&str]| Question {
+        good,
+        side,
+        reporter,
+        partners: partners.iter().map(|c| country(c)).collect(),
+    };
+    let mut questions = vec![q(Side::Exporter, None, &TARGETS), q(Side::Importer, None, &["DEU"])];
+    questions.extend(ORIGINS.map(|o| q(Side::Exporter, Some(country(o)), &[])));
+    // All eighty codes hold the same goods in HS 2012 and 2017. Six of them held others before, and those months are unknown.
+    let mut table = Table::new(good, HsRevision::Hs2017);
+    for q in &questions {
+        table.add_comext(Comext::fetch(web, q)?, rates);
+    }
+    Ok(table)
+}
+
+/// The six countries to which most of the good went in all years together.
+fn largest(table: &Table, origin: Country) -> Vec<Country> {
+    let sold = |c: &Country| -> f64 {
+        table.flow(origin, *c, Side::Exporter, whole()).months.iter().filter_map(|m| m.usd.known()).sum()
+    };
+    let mut all: Vec<(f64, Country)> =
+        table.receivers(origin, Side::Exporter, whole()).into_iter().map(|c| (sold(&c), c)).collect();
+    all.sort_by(|a, b| b.0.total_cmp(&a.0));
+    all.into_iter().take(6).map(|(_, c)| c).collect()
+}
+
+/// Judges one good at all dates.
+fn judge(table: &Table) -> Found {
+    let mut found = Found::new();
+    let rows = rows();
+    let dates_of_all = dates(&rows);
+    // A small generator of numbers that starts anew for every good, so that everybody draws the same lots.
+    let mut lot = table.good().to_string().parse::<usize>().unwrap_or(1);
+    for (o, origin) in ORIGINS.map(country).into_iter().enumerate() {
+        let judge = |field: &Field, sums: &mut [Tally], six: &mut Tally| {
+            for (i, b, j) in &dates_of_all {
+                let mut t = Tally::default();
+                t.judge(field, *b, *j);
+                sums[*i].add(&t);
+                if rows[*i] == (0, 6) {
+                    six.add(&t);
                 }
             }
-            // Through member states only, because both legs of the way are known there.
-            for destination in TARGETS.map(country) {
-                let mut field = Field::of(&table, origin, destination, Side::Exporter, whole);
-                field.ways.retain(|w| is_member(w.country));
-                for (i, b, j) in &all_spans {
-                    let mut t = Tally::default();
-                    t.judge(&field, *b, *j);
-                    two[*i].add(&t);
-                    if all_rows[*i] == (0, 6) {
-                        by_origin[o][1].add(&t);
-                    }
-                }
-            }
+        };
+        for destination in largest(table, origin) {
+            let field = Field::of(table, origin, destination, Side::Exporter, whole());
+            judge(&field, &mut found.first_leg, &mut found.by_origin[o][0]);
         }
-        let origin = country("DEU");
-        for importer in table.receivers(origin, Side::Importer, whole) {
-            let sent = table.flow(origin, importer, Side::Exporter, whole);
-            let arrived = table.flow(origin, importer, Side::Importer, whole);
-            let freight = Freight::of(&table.freight_by_importer(), importer).range;
-            for months in 1..=LONGEST {
-                for (_, b, j) in spans_of(&[(0, months)]) {
-                    let Ok(m) = Mirror::of(&sent, &arrived, b, j, freight) else { continue };
-                    let g = &mut gaps[months - 1];
-                    g.pairs += 1.0;
-                    if m.is_flagged() {
-                        g.flagged += 1.0;
-                        let s = m.checks().strength();
-                        g.moderate += f64::from(u8::from(s >= Strength::Moderate));
-                        g.strong += f64::from(u8::from(s == Strength::Strong));
+        for destination in TARGETS.map(country) {
+            let mut field = Field::of(table, origin, destination, Side::Exporter, whole());
+            field.ways.retain(|w| is_member(w.country));
+            judge(&field, &mut found.both_legs, &mut found.by_origin[o][1]);
+            for (months, planted) in WATCHED.into_iter().zip(&mut found.planted) {
+                for (_, b, j) in dates(&[(0, months)]) {
+                    lot = lot.wrapping_mul(1_103_515_245).wrapping_add(12_345) % (1 << 31);
+                    for (share, sum) in SHARES.into_iter().zip(planted.iter_mut()) {
+                        sum.judge(&field, lot >> 8, share, b, j);
                     }
                 }
             }
         }
     }
+    let origin = country("DEU");
+    for importer in table.receivers(origin, Side::Importer, whole()) {
+        let sent = table.flow(origin, importer, Side::Exporter, whole());
+        let arrived = table.flow(origin, importer, Side::Importer, whole());
+        let freight = Freight::of(&table.freight_by_importer(), importer).range;
+        for (months, gaps) in (1..).zip(&mut found.gaps) {
+            for (_, b, j) in dates(&[(0, months)]) {
+                if let Ok(m) = Mirror::of(&sent, &arrived, b, j, freight) {
+                    gaps.judge(&m);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// All goods, a few at a time. What came out is added up in their order, so that the last digit is the same every time.
+fn all(folder: &Path, goods: &[Hs6]) -> Result<Found, Failure> {
+    let next = AtomicUsize::new(0);
+    let work = || -> Result<Vec<(usize, Found)>, Failure> {
+        let store = Store::open(folder)?;
+        let web = Web::new(&store);
+        let rates = Rates::fetch(&web)?;
+        let mut out = Vec::new();
+        loop {
+            let n = next.fetch_add(1, Ordering::Relaxed);
+            let Some(good) = goods.get(n) else { return Ok(out) };
+            eprintln!("{good}, {} of {}", n + 1, goods.len());
+            out.push((n, judge(&table(&web, &rates, *good)?)));
+        }
+    };
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    let mut parts = std::thread::scope(|s| {
+        let started: Vec<_> = (0..threads).map(|_| s.spawn(work)).collect();
+        let mut parts = Vec::new();
+        for t in started {
+            parts.extend(t.join().map_err(|_| Failure::from("a thread has ended by an error of the program"))??);
+        }
+        Ok::<_, Failure>(parts)
+    })?;
+    parts.sort_by_key(|(n, _)| *n);
+    let mut sum = Found::new();
+    parts.iter().for_each(|(_, f)| sum.add(f));
+    Ok(sum)
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let folder = std::env::args().nth(1).ok_or("name a folder for the answers of Eurostat")?;
+    let folder = Path::new(&folder);
+    let goods: Vec<Hs6> = GOODS.lines().filter(|l| !l.starts_with('#')).map(|l| l.parse()).collect::<Result<_, _>>()?;
+    let found = all(folder, &goods)?;
     let mut out = std::fs::File::create(folder.join("chance.csv"))?;
     writeln!(
         out,
         "gap,months,dates,tested,flagged,passed,new_tested,new_flagged,new_passed,ratio_flagged,ratio_passed,\
          both_dates,both_tested,both_passed,both_new_tested,both_new_passed,both_ratio"
     )?;
-    for (((gap, months), a), b) in all_rows.iter().zip(&one).zip(&two) {
+    for (((gap, months), a), b) in rows().iter().zip(&found.first_leg).zip(&found.both_legs) {
         let mean = |sum: f64, dates: f64| format!("{:.5}", sum / dates.max(1.0));
         let row = [
             gap.to_string(),
@@ -231,11 +393,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         writeln!(out, "{}", row.join(","))?;
     }
     let mut out = std::fs::File::create(folder.join("chance_gaps.csv"))?;
-    writeln!(out, "months,pairs,flagged,moderate,strong")?;
-    for (i, g) in gaps.iter().enumerate() {
-        writeln!(out, "{},{},{},{},{}", i + 1, g.pairs, g.flagged, g.moderate, g.strong)?;
+    writeln!(out, "months,pairs,flagged,usual,moderate,strong")?;
+    for (i, g) in found.gaps.iter().enumerate() {
+        writeln!(out, "{},{},{},{},{},{}", i + 1, g.pairs, g.flagged, g.usual, g.moderate, g.strong)?;
     }
-    for (o, [a, b]) in ORIGINS.iter().zip(&by_origin) {
+    let mut out = std::fs::File::create(folder.join("chance_found.csv"))?;
+    writeln!(out, "months,share,ways,flagged,passed,both")?;
+    for (months, of_months) in WATCHED.iter().zip(&found.planted) {
+        for (share, p) in SHARES.iter().zip(of_months) {
+            writeln!(out, "{months},{share},{},{},{},{}", p.ways, p.found[0], p.found[1], p.found[2])?;
+        }
+    }
+    for (o, [a, b]) in ORIGINS.iter().zip(&found.by_origin) {
         let per_hundred = |n: f64, of: f64| 100.0 * n / of.max(1.0);
         println!(
             "{o}, six judged months: {} dates, of 100 tested {:.2} flagged, {:.2} passed; through member states {} dates, {:.4} passed both",

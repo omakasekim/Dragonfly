@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::Stop;
 use crate::alerts::{self, Context};
+use crate::baseline::YearBefore;
+use crate::chance;
 use crate::comext::{self, is_member};
 use crate::comtrade::{self, Question, When};
 use crate::freight::Freight;
@@ -95,6 +97,8 @@ pub struct Corridor {
     pub series: Vec<TradeSeries>,
     /// Every whole year of the period for each of these series.
     pub years: Vec<YearTotal>,
+    /// The last whole year before the period, for scale: by CEPII's BACI, which makes one number of both reports.
+    pub year_before: Maybe<YearBefore>,
     pub notes: Vec<String>,
     pub sources: Vec<Provenance>,
 }
@@ -237,6 +241,12 @@ impl<'a> Trace<'a> {
         }
         let series: Vec<TradeSeries> = sides.map(|(a, side, b)| table.series(a, side, b, period)).collect();
         let totals = years.iter().flat_map(|y| series.iter().filter_map(|s| total(&table, s, *y))).collect();
+        let mut sources = table.sources();
+        let year_before =
+            YearBefore::of(self.store, good, revision, reporter, partner, period)?.map(|(found, source)| {
+                sources.push(source);
+                found
+            });
         Ok(Corridor {
             hs_code: good,
             hs_revision: revision,
@@ -246,7 +256,8 @@ impl<'a> Trace<'a> {
             notes: vec![],
             series,
             years: totals,
-            sources: table.sources(),
+            year_before,
+            sources,
         })
     }
 
@@ -327,7 +338,13 @@ fn total(table: &Table, s: &TradeSeries, year: i16) -> Option<YearTotal> {
     })
 }
 
-fn discrepancy(table: &Table, a: Country, b: Country, baseline: Period, period: Period) -> Result<Discrepancy, String> {
+pub(crate) fn discrepancy(
+    table: &Table,
+    a: Country,
+    b: Country,
+    baseline: Period,
+    period: Period,
+) -> Result<Discrepancy, String> {
     let whole = Period::new(baseline.first(), period.last()).ok_or("the period ends before it begins")?;
     let (sent, arrived) = (table.flow(a, b, Side::Exporter, whole), table.flow(a, b, Side::Importer, whole));
     let freight = Freight::of(&table.freight_by_importer(), b);
@@ -340,7 +357,7 @@ fn discrepancy(table: &Table, a: Country, b: Country, baseline: Period, period: 
         destination: b,
         intermediary: None,
         tested: 1,
-        by_chance: Maybe::unknown("it was not measured"),
+        by_chance: chance::gaps(1, period),
         first_seen: Maybe::unknown("only one span of months was looked at"),
         notes: vec![],
         sources: table.sources(),

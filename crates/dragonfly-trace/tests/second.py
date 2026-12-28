@@ -144,11 +144,12 @@ def gap(case):
         moved, variance = statistics.mean(now) - statistics.mean(before), statistics.variance(before)
         z = float(moved) / root(variance) if variance > 0 else None
         unusual = above(moved * side, variance, 3)
-    flagged = longest >= 3 and outside(sent, arrived)
+    large = min(abs(d) for d in (whole[0], whole[2])) >= 1000 * len(known)
+    flagged = longest >= 3 and outside(sent, arrived) and large
     checks = {
         "lasting": longest >= 3,
         "travel_time": lag,
-        "size": size * side >= F(1, 10),
+        "size": size * side >= F(1, 10) and large,
         "weight": None if weight is None else weight * side >= F(1, 10),
         "unusual": unusual,
     }

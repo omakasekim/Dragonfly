@@ -250,7 +250,12 @@ pub fn again(search: &Search, table: &Table) -> Result<Search, String> {
 fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
     let field = Field::of(table, case.origin, case.destination, span.seen_by, span.all());
     let found = field.judge(span.baseline, span.judged)?;
-    let by_chance = chance::expected(found.tested, found.without_trade, span.baseline, span.judged);
+    // It was measured where the direct trade had fallen. Without that no country can be flagged, by chance or otherwise.
+    let by_chance = if found.direct.rise() < 0.0 {
+        chance::expected(found.tested, found.without_trade, span.baseline, span.judged)
+    } else {
+        Maybe::unknown("the direct trade did not fall, so no country could be flagged")
+    };
     let margins = table.freight_by_importer();
     let judge = Judge { case, span, field: &field, found: &found, by_chance: &by_chance, table };
     let mut alerts = Vec::new();
@@ -376,6 +381,7 @@ impl Judge<'_> {
     fn gap(&self, way: Option<&Way>, tested: usize, freight: &Freight) -> Option<EvasionAlert> {
         let series = self.field.mirrored(way).map(TradeSeries::clone).to_vec();
         let mut context = self.context(way.map(|w| w.country), tested);
+        context.by_chance = chance::gaps(tested, self.span.judged);
         context.notes.push(freight.says());
         alerts::gap(context, self.basis(freight, Maybe::unknown("a gap is not compared with other countries"), series))
             .ok()
@@ -430,7 +436,9 @@ impl Judge<'_> {
                 percent(share)
             ));
         }
-        if let Some(why) = self.by_chance.why() {
+        if self.found.direct.rise() >= 0.0 {
+            out.push("The direct trade did not fall, so no country could be flagged.".into());
+        } else if let Some(why) = self.by_chance.why() {
             out.push(format!("How many alerts chance alone would give is not known: {why}."));
         }
         out

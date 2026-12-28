@@ -39,7 +39,11 @@ impl Way {
             (Err(e), Err(_)) => (None, Err(e)),
         };
         let legs = Legs { first, weight: Change::of_kg(&self.first, baseline, judged), second };
-        let checks = surge::check(direct, &legs, Some(others));
+        let mut checks = surge::check(direct, &legs, Some(others));
+        // What is not declared at a border can be missing in the report. What is in it did cross.
+        if checks.second_leg == Some(false) && surge::is_open(self.country, self.second[0].partner) {
+            checks.second_leg = None;
+        }
         let absorption = surge::absorption(direct, &legs)?;
         Some(Finding { way: 0, country: self.country, legs, second: side, checks, absorption })
     }
@@ -199,5 +203,88 @@ impl Field {
             since = Some(last);
         }
         since
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use dragonfly_core::{Maybe, TradeMonth, Valuation};
+
+    use super::*;
+
+    /// A year at one level and half a year at another, with small ups and downs.
+    fn flow(from: &str, to: &str, side: Side, before: f64, after: f64) -> TradeSeries {
+        let first: Month = "2021-03".parse().unwrap();
+        let months = (0..18).map(|i| {
+            let usd = if i < 12 { before } else { after } * (1.0 + 0.05 * f64::from(i % 3));
+            TradeMonth {
+                month: first.plus(i).unwrap(),
+                usd: Maybe::Known(usd),
+                kg: Maybe::Known(usd / 20.0),
+                kg_estimated: false,
+            }
+        });
+        let (reporter, partner) = if side == Side::Exporter { (from, to) } else { (to, from) };
+        TradeSeries {
+            reporter: reporter.parse().unwrap(),
+            side,
+            partner: partner.parse().unwrap(),
+            hs_code: "870324".parse().unwrap(),
+            valuation: if side == Side::Exporter { Valuation::Fob } else { Valuation::Cif },
+            publisher: "nobody".into(),
+            months: months.collect(),
+        }
+    }
+
+    /// Germany no longer sells to Russia, and a third country buys more. It sends on what is given here.
+    fn through(third: &str, onward: f64) -> Finding {
+        let way = Way {
+            country: third.parse().unwrap(),
+            first: flow("DEU", third, Side::Exporter, 1e5, 5e6),
+            second: [
+                flow(third, "RUS", Side::Exporter, 1e4, onward),
+                TradeSeries { months: vec![], ..flow(third, "RUS", Side::Importer, 0.0, 0.0) },
+            ],
+            first_mirrored: flow("DEU", third, Side::Importer, 1e5, 5e6),
+        };
+        let other = Way {
+            country: "CHE".parse().unwrap(),
+            first: flow("DEU", "CHE", Side::Exporter, 1e7, 1e7),
+            second: [Side::Exporter, Side::Importer].map(|s| flow("CHE", "RUS", s, 1e3, 1e3)),
+            first_mirrored: flow("DEU", "CHE", Side::Importer, 1e7, 1e7),
+        };
+        let field = Field {
+            good: "870324".parse().unwrap(),
+            revision: HsRevision::Hs2022,
+            origin: "DEU".parse().unwrap(),
+            destination: "RUS".parse().unwrap(),
+            seen_by: Side::Exporter,
+            direct: flow("DEU", "RUS", Side::Exporter, 2e7, 1e5),
+            direct_mirrored: flow("DEU", "RUS", Side::Importer, 2e7, 1e5),
+            ways: vec![way, other],
+        };
+        let j = field.judge("2021-03..2022-02".parse().unwrap(), "2022-03..2022-08".parse().unwrap()).unwrap();
+        assert_eq!(j.findings.len(), 1);
+        j.findings[0].clone()
+    }
+
+    #[test]
+    fn where_nothing_is_declared_silence_is_no_evidence() {
+        // The Kyrgyz Republic reports next to nothing that goes on to Russia. Turkey would have had to declare it.
+        assert_eq!(
+            (through("KGZ", 1.1e4).checks.second_leg, through("KGZ", 1.1e4).strength()),
+            (None, Strength::Moderate)
+        );
+        assert_eq!(
+            (through("TUR", 1.1e4).checks.second_leg, through("TUR", 1.1e4).strength()),
+            (Some(false), Strength::Weak)
+        );
+        // What is reported counts in both, and the ratio takes no more than that.
+        for third in ["KGZ", "TUR"] {
+            let f = through(third, 2e6);
+            assert_eq!((f.checks.second_leg, f.strength()), (Some(true), Strength::Strong));
+            assert!((f.absorption.central - 0.1).abs() < 0.001, "{:?}", f.absorption);
+            assert!(through(third, 1.1e4).absorption.central < 1e-3);
+        }
     }
 }

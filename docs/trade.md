@@ -1,0 +1,174 @@
+# Trade: ways around a shock, and two reports of the same goods
+
+Stage 3 asks what trade really did after a tariff, a ban or a sanction. It answers three questions:
+
+- **Did the goods find a way around?** The direct trade falls, and a third country suddenly gets much more of the same goods.
+- **Do two countries report the same trade differently?** One says it has sent the goods, the other does not see them arrive.
+- **How much of the shock was routed around?** The answer goes back to stage 2, which dampens the loss with it.
+
+Every number is computed by code from public statistics, and every alert holds what is needed to compute it again.
+
+## Sources
+
+None of them needs a key.
+
+| Source | What it gives | Terms |
+| --- | --- | --- |
+| [UN Comtrade](https://comtradeplus.un.org/), public preview | What almost every country reports, by month, good and partner | "UN Comtrade data are provided for internal use only and may not be re-disseminated in any form without UNSD's permission." No permission is needed for "publication of limited amounts of UN Comtrade data in a few tables, graphs". Name it as "Source: UN Comtrade." ([policy](https://uncomtrade.org/docs/policy-on-comtrade-data-use/), [passing on](https://uncomtrade.org/docs/re-dissemination-of-data/)) |
+| [Eurostat Comext](https://ec.europa.eu/eurostat/web/international-trade-in-goods), data set DS-045409 | What the 27 members of the EU report, by month, good and partner, in euros and kilograms | [CC BY 4.0](https://ec.europa.eu/eurostat/web/main/help/copyright-notice) |
+| [ECB](https://data.ecb.europa.eu/), monthly mean of the reference rate | Dollars for a euro | ["Source: ECB statistics."](https://www.ecb.europa.eu/stats/ecb_statistics/governance_and_quality_framework/html/usage_policy.en.html), numbers unchanged |
+| [CEPII BACI](https://www.cepii.fr/CEPII/en/bdd_modele/bdd_modele_item.asp?id=37) | One number for each pair of countries, good and year | Etalab Open Licence 2.0 |
+
+For you this means: what Dragonfly stores from UN Comtrade is for you. Do not pass the documents on. A chart or a small table with
+the source under it is fine.
+
+**The preview of UN Comtrade is slow and short.** It takes about twenty seconds for an answer, and gives at most 500 records. When
+there were more it does not say so. An answer with 500 records therefore counts as cut, and the question is asked again in halves.
+Between two questions the program waits, and it stops after 500 questions in 24 hours: "users are expected to consider others by
+avoiding excessive usage". What is stored is not asked for again. A search takes 18 to 48 questions for each good, so six to sixteen
+minutes the first time.
+
+**If you have a key** of a free account at UN Comtrade, answers can be longer. Everything works without one.
+
+**BACI is only used for scale.** Its authors have made one number of what seller and buyer report. So it cannot show a gap between
+the two, and no gap is ever computed from it. The corridor tool gives the last whole year before the asked months from it, if
+`dragonfly sync` has brought the file.
+
+## Unknown is not zero
+
+This is the easiest way to be wrong with trade data, so it comes first.
+
+- **A month that a country has not published is unknown.** UN Comtrade has a list of what every country has published, and the
+  program reads it. Zero means: the country has published the month, was asked for this partner, and shows no trade.
+- The same for Eurostat: the totals of a member tell which months it has delivered. Trade inside the EU is published later than
+  trade with everybody else.
+- **An answer from before a month was published** says nothing about that month.
+- **Another edition of the Harmonized System.** A code can mean other goods in the edition in which a country reports. Then the
+  month is unknown, and the reason is given. Whether a code still means the same is looked up in Eurostat's tables of the European
+  nomenclature, whose first six digits are the Harmonized System.
+- **Goods that would count several times.** UN Comtrade also splits the same trade by customs procedure, means of transport and
+  second partner, and has rows for the world and for groups such as the EU. Only the totals are read. If the partners of a country
+  do not add up to its own total, the month is unknown.
+- **Goods without a partner.** Secret trade and "areas, not elsewhere specified" stand under no country. If they are more than 1 %
+  of what the reporter shows, the result says how much.
+- **Weights** that UN Comtrade has estimated from the value are not used. They would only confirm the value.
+- **Dollars and euros.** Eurostat's euros become dollars by the monthly mean of the ECB. UN Comtrade does the same: for cars from
+  Germany to Russia both agreed to six digits in 20 of 28 months. In the other eight Germany has corrected its data since.
+
+Exports are free on board. Imports have freight and insurance in them, except for a few countries (Canada and Mexico among them).
+Exports of UN Comtrade include re-exports.
+
+## Who is silent
+
+UN Comtrade gets nothing from some countries, and little from others. This is what its list of publications said in December 2026:
+
+- 98 countries were publishing months. Half of them had come to September 2026.
+- **China** had published no month after December 2024, and **Vietnam** none after December 2023. For a measure of 2025 or later
+  nobody can see here what went from China to Vietnam. What the United States bought from either can be seen, because they report
+  it.
+- Russia had published nothing after December 2021, Belarus nothing after March 2022, and the United Arab Emirates no month after
+  December 2019. Taiwan does not report to the United Nations.
+
+A search names every country that it could not look at. If the origin itself is silent, the importers are asked instead.
+
+## The search for ways around
+
+It is given a good, an origin, a destination and the day of the measure.
+
+- **Baseline:** the twelve months before the month of the measure.
+- **Judged:** the last six published months, at most a year after the measure, or the months that you name. The month of the measure
+  itself counts for neither side, unless the measure began on its first day.
+- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, the importers are. Then
+  countries that have not published them either cannot be seen, and the result says so.
+
+The rule of the specification flags a third country if the direct trade fell and the mean of its judged months lies more than
+**three standard deviations** above the mean of its baseline. A country that got nothing in the baseline has no deviation. It is
+flagged if it got the good in two of three judged months.
+
+Trade is lumpy, and this rule alone finds something at most dates where nothing has happened: see [calibration.md](calibration.md).
+So every flagged country is put to seven more questions:
+
+| Check | Passed if |
+| --- | --- |
+| `direct_drop` | The direct trade fell by more than its own ups and downs explain (1.645 standard errors) |
+| `lasting` | Two of three judged months lie above the highest month of the baseline |
+| `season` | It is still above three deviations when compared with the same months of the year before |
+| `weight` | The kilograms rose by more than three deviations too, so it is not only dearer |
+| `size` | The rise is at least 1 % of what the direct trade has lost |
+| `other_countries` | It is still above three deviations if the country had grown like all other third countries |
+| `second_leg` | The third country sends more on to the destination: more than two deviations, and at least a tenth of the rise |
+
+A check is passed, failed or unknown, and the alert says why.
+
+- **strong:** every check that could be made is passed, and the goods can be seen on both legs of the way.
+- **moderate:** every check that could be made is passed, but what the third country sent on is not known.
+- **weak:** above the threshold, but at least one check has failed.
+
+**Where nothing is declared at the border, silence is no evidence.** Inside the Eurasian Economic Union (Armenia, Belarus,
+Kazakhstan, Kyrgyzstan, Russia) goods move "without the use of customs declarations and state control" (Article 25 of [its
+treaty](https://www.un.org/en/ga/sixth/70/docs/treaty_on_eeu.pdf)). If one of these countries reports little that it sent on to
+another one, the check counts as unknown, not as failed. What it does report counts as everywhere.
+
+The second leg is what the third country reports to UN Comtrade, for members of the EU too, or what the destination reports if the
+third country is silent. Importers go by the country of origin: goods that were only passed on may stand under the origin there.
+Then the second leg looks smaller than it is.
+
+Each search also says how many countries were tested, how many alerts of this kind chance alone would give, since which month the
+alert could have been seen, who could not be tested and why, and through which countries much could pass without an alert, because
+their trade goes up and down so much.
+
+## The gap between two reports
+
+What A says it has sent to B, against what B says has arrived from A. The two never agree. B counts freight and insurance, so B's
+value is first brought back to the border of A:
+
+`gap = sent - arrived / (1 + margin)`
+
+**The margin is a range**, so the gap is one too. Some importers report both values. If eight of them do so for the good, the margin
+goes from the one that a tenth of them stays under to the one that nine tenths stay under, with that of the importer itself in the
+middle if it is among them. If fewer do, it goes from 0 to 21 % with 6 % in the middle. The 6 % are the mean of the OECD's estimates
+that the [IMF uses](https://www.imf.org/en/publications/wp/issues/2018/01/24/new-estimates-for-direction-of-trade-statistics-45582).
+The rest was measured for this program: of 80 goods drawn by lot, nine tenths of the importers stayed under 21 % in the middle good.
+
+There is an alert only if the whole range lies on one side of zero for **three months in a row**, and over all judged months by at
+least 1,000 dollars a month. Less than that the statistics themselves may leave out: members of the EU need not count goods up to
+1,000 euros that were declared orally (Annex V of [Regulation (EU) 2020/1197](https://eur-lex.europa.eu/eli/reg_impl/2020/1197)).
+Then five checks follow:
+
+| Check | Passed if |
+| --- | --- |
+| `lasting` | Three months in a row lie outside of what freight explains |
+| `travel_time` | It remains if the goods were on their way for none, one or two months |
+| `size` | At least a tenth of the larger report is missing in the other |
+| `weight` | The same holds for the kilograms, which have no prices, freight or exchange rate in them |
+| `unusual` | It lies more than three deviations from the gap that these two always had |
+
+A gap has many innocent reasons, and the numbers cannot tell them apart. The result names those that remain: the goods were sold on
+while they travelled, or only passed through; the importer goes by the country of origin; the two put them under different codes,
+keep some of it secret, or value them differently; the goods were still on their way.
+
+## The share that was routed around
+
+`rerouting_absorption_ratio = rise into the third country / fall of the direct trade`
+
+It lies between 0 and 1, and is unknown if the direct trade did not fall clearly. A country cannot have passed on more than it sent
+on. So where the second leg is known, the smaller of the two rises counts.
+
+It has a range. The low end takes only what both legs show beyond their usual ups and downs, set against the largest fall that the
+numbers allow. The high end takes all of the first leg against the smallest fall: a country may not report everything that it sends
+on.
+
+For a whole search the ratio adds up all strong and moderate alerts. The range goes from the strong ones alone to everything above
+the threshold. For a whole shock the goods are weighted by what the direct trade has lost.
+
+## What it cannot see
+
+- Goods that cross a border under another code, or inside other goods.
+- Goods that the third country has worked on. They have another origin afterwards, and mostly another code.
+- Trade that nobody reports: smuggling, or goods between two silent countries.
+- What passes through a country that always trades much of the good, up to the rise that the result names under `unseen`.
+- Yesterday. Most countries publish a month two to four months after its end, and some much later.
+- Why. Something unusual in trade statistics is no proof that anybody broke a law: a new factory, a new price or a new free trade
+  agreement look the same.
+
+An example with real data and with published numbers beside it is in [roundabout.md](roundabout.md).

@@ -14,9 +14,10 @@ workspace = true
 
 [dependencies]
 dragonfly-core = { path = "../dragonfly-core" }
+dragonfly-model = { path = "../dragonfly-model" }
 serde = { version = "1", features = ["derive"] }
 # An alert is computed again from its JSON: a number has to come back as the very same one.
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 
 [dev-dependencies]
 tempfile = "3"

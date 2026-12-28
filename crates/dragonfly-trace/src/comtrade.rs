@@ -18,6 +18,7 @@ use dragonfly_core::{
     Valuation, now,
 };
 use serde::Deserialize;
+use serde_json::value::RawValue;
 
 use crate::Stop;
 
@@ -459,6 +460,17 @@ impl Kept {
 /// A record has about 900 bytes.
 fn max_bytes(cap: usize) -> u64 {
     cap as u64 * 4096
+}
+
+/// The records of an answer, byte by byte as they stand in it. All else in it is how many there are, and how long it took to
+/// find them, which is never the same twice.
+pub fn records(answer: &[u8]) -> Option<&[u8]> {
+    #[derive(Deserialize)]
+    struct Records<'a> {
+        #[serde(borrow)]
+        data: &'a RawValue,
+    }
+    serde_json::from_slice::<Records>(answer).ok().map(|r| r.data.get().as_bytes())
 }
 
 /// Reads the answers among stored documents again, without asking anybody.

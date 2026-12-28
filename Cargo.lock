@@ -648,6 +648,7 @@ name = "dragonfly-trace"
 version = "0.1.0"
 dependencies = [
  "dragonfly-core",
+ "dragonfly-model",
  "serde",
  "serde_json",
  "tempfile",
