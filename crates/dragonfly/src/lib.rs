@@ -2,6 +2,7 @@
 
 pub mod chart;
 pub mod cli;
+pub mod demo;
 pub mod doc;
 pub mod doctor;
 pub mod engine;
@@ -18,4 +19,5 @@ pub mod story;
 pub mod sync;
 pub mod terminal;
 pub mod text;
+pub mod tools;
 pub mod words;

@@ -50,7 +50,7 @@ pub fn day(about: &str) -> Value {
 pub fn period() -> Value {
     pattern(
         "A year such as 2025, a month such as 2025-07, or the first and the last month such as 2025-01..2025-06",
-        "^[0-9]{4}(-[0-9]{2})?(\\.\\.[0-9]{4}-[0-9]{2})?$",
+        "^[0-9]{4}(-[0-9]{2})?(\\.\\.[0-9]{4}(-[0-9]{2})?)?$",
     )
 }
 
