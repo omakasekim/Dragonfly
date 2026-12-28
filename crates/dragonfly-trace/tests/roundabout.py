@@ -34,6 +34,15 @@ NEIGHBOURS = ["ARM", "KAZ", "KGZ"]
 PARTS = {"870830": "brakes", "840999": "parts of diesel engines"}
 # The paper leaves them out where it looks at the parts.
 LEFT_OUT = {"AUT", "FRA", "MLT"}
+# Consumer prices in the United States from May to December: BLS, CUUR0000SA0.
+PRICES = {
+    2017: [244.733, 244.955, 244.786, 245.519, 246.819, 246.663, 246.669, 246.524],
+    2018: [251.588, 251.989, 252.006, 252.146, 252.439, 252.885, 252.038, 251.233],
+    2019: [256.092, 256.143, 256.571, 256.558, 256.759, 257.346, 257.208, 256.974],
+    2020: [256.394, 257.797, 259.101, 259.918, 260.28, 260.388, 260.229, 260.474],
+    2021: [269.195, 271.696, 273.003, 273.567, 274.31, 276.589, 277.948, 278.802],
+    2022: [292.296, 296.311, 296.276, 296.171, 296.808, 298.012, 297.711, 296.797],
+}
 BASELINE_OF_CARS, FIRST_AFTER, JUDGED_OF_CARS = "2021-03", "2022-04", ("2022-05", "2022-12")
 
 
@@ -169,12 +178,12 @@ def mean(values):
     return sum(known) / len(known) if known else None
 
 
-def search(t, first, last):
+def search(t, first, last, good=CARS, seller=SELLER):
     """All third countries, judged from the first to the last month: what second.py has to say about each that stands out."""
     before, now = months(BASELINE_OF_CARS, plus(BASELINE_OF_CARS, 11)), months(first, last)
-    of = lambda flow, a, b, what=t.usd, **more: [what(CARS, flow, a, b, when, **more) for when in (before, now)]
-    partners = {p for g, m, f, r, p in t.eurostat if (g, f, r) == (CARS, "X", SELLER) and m in before + now}
-    ways = {p: of("X", SELLER, p) for p in partners - {SELLER, BUYER}}
+    of = lambda flow, a, b, what=t.usd, **more: [what(good, flow, a, b, when, **more) for when in (before, now)]
+    partners = {p for g, m, f, r, p in t.eurostat if (g, f, r) == (good, "X", seller) and m in before + now}
+    ways = {p: of("X", seller, p) for p in partners - {seller, BUYER}}
     ways = {p: w for p, w in ways.items() if any(w[0]) or any(w[1])}
     sums = [sum(mean(w[i]) for w in ways.values()) for i in (0, 1)]
     found = {}
@@ -182,9 +191,9 @@ def search(t, first, last):
         onward = of("X", country, BUYER, publisher="UN Comtrade")
         case = {
             "gap": index(first) - index(before[-1]) - 1,
-            "direct": of("X", SELLER, BUYER),
+            "direct": of("X", seller, BUYER),
             "first": way,
-            "kg": of("X", SELLER, country, t.kg),
+            "kg": of("X", seller, country, t.kg),
             "estimated": False,
             "second": onward,
             "others": [second.F(sums[i] - mean(way[i])) for i in (0, 1)],
@@ -319,13 +328,16 @@ def search_direct(t):
     return [float(mean(t.usd(CARS, "X", SELLER, BUYER, m))) for m in of]
 
 
+def before_and_now(t, good, sellers, buyers):
+    """What was sold from May to December in the mean of 2017 to 2021, in dollars of 2022, and in 2022."""
+    in_year = lambda year: t.sum(good, "X", sellers, buyers, months(f"{year}-05", f"{year}-12"))
+    return sum(in_year(y) * sum(PRICES[2022]) / sum(PRICES[y]) for y in range(2017, 2022)) / 5, in_year(2022)
+
+
 def check_beside(t, page):
     rows = [row[3] for row in page.table("", "Paper")[0]]
-    in_year = lambda buyers, year: t.sum(CARS, "X", SELLERS, buyers, months(f"{year}-05", f"{year}-12"))
-    usual = lambda buyers: sum(in_year(buyers, y) for y in range(2017, 2022)) / 5
-    more = in_year(NEIGHBOURS, 2022) - usual(NEIGHBOURS)
-    less = usual([BUYER]) - in_year([BUYER], 2022)
-    here = [in_year(NEIGHBOURS, 2022), usual(NEIGHBOURS), less, in_year([BUYER], 2021) - in_year([BUYER], 2022), more / less]
+    (near, near_now), (russia, russia_now) = (before_and_now(t, CARS, SELLERS, to) for to in (NEIGHBOURS, [BUYER]))
+    here = [near_now, near, russia - russia_now, (near_now - near) / (russia - russia_now)]
     compared = [s for s in SELLERS if s not in LEFT_OUT]
     for good in PARTS:
         for year in (2021, 2022):
@@ -361,6 +373,38 @@ def check_parts(t, page):
             page.same(f"{good} {pair}, deviations", row[6], "the same all year before" if still else says["z"])
 
 
+def check_further(t, page):
+    """Six goods, of which only the first leg is judged, for the member of the EU whose sales to Russia fell the most."""
+    rows, all_three, any_of_them, elsewhere, all_passed = page.table("Good")[0], 0, 0, 0, 0
+    before, now = months(BASELINE_OF_CARS, plus(BASELINE_OF_CARS, 11)), months(*JUDGED_OF_CARS)
+    for row in rows:
+        good = row[0][:6]
+        (near, near_now), (russia, russia_now) = (before_and_now(t, good, EU, to) for to in (NEIGHBOURS, [BUYER]))
+        less = russia - russia_now
+        page.same(f"{good}, share", row[2], (near_now - near) / less if less > 0 else None)
+        sold = {s: [float(mean(t.usd(good, "X", s, BUYER, of))) for of in (before, now)] for s in EU}
+        seller = min(sold, key=lambda s: sold[s][1] - sold[s][0])
+        page.same(f"{good}, seller", row[3], t.name[seller])
+        for text, value in zip(row[4].split(" to "), sold[seller]):
+            page.same(f"{good}, sales to Russia", text, value)
+        found = search(t, *JUDGED_OF_CARS, good, seller)[1]
+        first_leg = lambda says: [passed for name, passed in says["checks"].items() if name != "second_leg"]
+        passed = [c for c, says in found.items() if False not in first_leg(says)]
+        passed.sort(key=lambda c: mean(found[c]["way"][0]) - mean(found[c]["way"][1]))
+        named = [] if row[5] == "nobody" else re.split(", | and ", row[5])
+        page.same(f"{good}, who passed", str(named), str([t.name[c] for c in passed]))
+        rise_of = lambda s: sum(float(mean(t.usd(good, "X", s, n, now)) - mean(t.usd(good, "X", s, n, before))) for n in NEIGHBOURS)
+        most = max(EU, key=rise_of)
+        page.same(f"{good}, the largest rise", row[6], f"from {t.name[most]}")
+        elsewhere += most != seller
+        all_passed += len(passed)
+        all_three += set(NEIGHBOURS) <= set(passed)
+        any_of_them += bool(set(NEIGHBOURS) & set(passed))
+    page.sentence(r"all three among them in (\d+) of (\d+) goods, and at least one of them in (\d+)", all_three, len(rows), any_of_them)
+    page.sentence(r"In all these searches together (\d+) countries passed", all_passed)
+    page.sentence(r"In (\d+) goods the largest rise to the three came from another one", elsewhere)
+
+
 def check_years(t, page):
     rows, years = page.table("Sold these cars to Russia")[0], ("2021", "2022", "2023")
     for row in rows:
@@ -387,7 +431,7 @@ def main():
     t = Trade(sys.argv[1], listed)
     page = Page(path.read_text(encoding="utf-8"), t.failures)
     page.sentence(r"\. (\d+) answers were used", len({url for *_, url in listed}))
-    for check in (check_cars, check_beside, check_parts, check_years):
+    for check in (check_cars, check_beside, check_parts, check_further, check_years):
         check(t, page)
     for line in page.failures:
         print(line)

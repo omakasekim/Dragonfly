@@ -166,6 +166,7 @@ the threshold. For a whole shock the goods are weighted by what the direct trade
 - Goods that cross a border under another code, or inside other goods.
 - Goods that the third country has worked on. They have another origin afterwards, and mostly another code.
 - Trade that nobody reports: smuggling, or goods between two silent countries.
+- A detour that begins at another seller. A search looks at one origin, but inside the EU the goods can go to another member first.
 - What passes through a country that always trades much of the good, up to the rise that the result names under `unseen`.
 - Yesterday. Most countries publish a month two to four months after its end, and some much later.
 - Why. Something unusual in trade statistics is no proof that anybody broke a law: a new factory, a new price or a new free trade

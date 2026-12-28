@@ -6,3 +6,4 @@ dist/
 /runs/
 *.duckdb
 *.duckdb.wal
+__pycache__/

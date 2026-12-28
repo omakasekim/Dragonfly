@@ -41,6 +41,15 @@ const CAR_TRADE: [(&str, &str, f64, f64); 11] = [
     // The Emirates publish no months.
     ("ARE", "RUS", 1e5, 2e7),
 ];
+/// One of the further goods. Of the others nothing goes to Russia here.
+const COMPUTERS: &str = "847130";
+const COMPUTER_TRADE: [(&str, &str, f64, f64); 5] = [
+    ("DEU", "RUS", 5e6, 0.0),
+    ("FRA", "RUS", 1e6, 0.0),
+    ("DEU", "KAZ", 1e5, 4e6),
+    ("FRA", "KGZ", 1e5, 1e6),
+    ("DEU", "CHE", 3e7, 3e7),
+];
 /// What leaves, and which part of it arrives before and after the turn.
 const PARTS_TRADE: [(&str, &str, f64, f64); 3] =
     [("DEU", "ARM", 1e6, 0.3), ("FRA", "ARM", 2e5, 0.0), ("GBR", "KGZ", 5e5, 0.3)];
@@ -52,8 +61,9 @@ fn sent(good: &str, from: Country, to: Country, month: Month) -> f64 {
     let wave = if month.month() % 2 == 0 { 1.05 } else { 0.95 };
     let is = |a: &str, b: &str| (c(a), c(b)) == (from, to);
     match good {
-        CARS => {
-            let row = CAR_TRADE.iter().find(|(a, b, ..)| is(a, b));
+        CARS | COMPUTERS => {
+            let trade = if good == CARS { &CAR_TRADE[..] } else { &COMPUTER_TRADE[..] };
+            let row = trade.iter().find(|(a, b, ..)| is(a, b));
             row.map_or(0.0, |(_, _, before, after)| wave * if month < m("2022-04") { *before } else { *after })
         }
         _ => PARTS_TRADE.iter().find(|(a, b, ..)| is(a, b)).map_or(0.0, |(_, _, usd, _)| wave * usd),
@@ -250,13 +260,12 @@ fn the_case_with_numbers_that_can_be_added_up_by_hand() {
         [
             // Eight months of 8 + 3 million from Germany, 1 from France, 2 from the United Kingdom.
             "112 million USD",
-            // Eight months of 100 + 10 + 50 + 20 thousand.
-            "1.4 million USD",
-            // Eight months of 20 + 2 + 3 million, of which nothing was left. The last year was like the others.
-            "200 million USD",
-            "200 million USD",
-            // (112 - 1.44) / 200
-            "55 %",
+            // Eight months of 100 + 10 + 50 + 20 thousand, and 15.15 % for the inflation.
+            "1.7 million USD",
+            // Eight months of 20 + 2 + 3 million and the inflation, of which nothing was left.
+            "230 million USD",
+            // (112 - 1.66) / 230.3
+            "48 %",
             // Brakes: with the freight, then three tenths of it. What France sold is not in it, as in the paper.
             "106 %",
             "32 %",
@@ -270,6 +279,17 @@ fn the_case_with_numbers_that_can_be_added_up_by_hand() {
     assert_eq!((brakes.year_before.pairs, brakes.year_before.gaps), (3, [0, 0, 0]));
     assert_eq!(r.parts[1].counted.gaps, [0, 0, 0]);
     assert!(brakes.gaps.iter().all(|g| g.kind == dragonfly_core::AlertKind::MirrorGap && g.tested == 3));
+
+    // 5 million less 0.2 million with the inflation, of 6 million with the inflation. Germany lost more than France, and Kazakhstan got more from it.
+    let computers = r.further.iter().find(|f| f.hs_code.as_str() == COMPUTERS).unwrap();
+    assert_eq!(computers.share.here, Maybe::Known("69 %".into()));
+    let leg = computers.first_leg.known().unwrap();
+    assert_eq!((leg.seller, &leg.passed[..], leg.tested), (c("DEU"), &[c("KAZ")][..], 2));
+    assert!((leg.direct.before - 5e6).abs() < 1.0 && leg.direct.after == 0.0);
+    assert_eq!(computers.rose_most, Maybe::Known(c("DEU")));
+    let others: Vec<_> = r.further.iter().filter(|f| f.hs_code.as_str() != COMPUTERS).collect();
+    assert_eq!(others.len(), 5);
+    assert!(others.iter().all(|f| f.first_leg.why().unwrap().contains("no member of the EU sold less")));
 
     // By the last year; the made-up trade ends with 2022, so 2023 is as it was from the turn on.
     let sellers: Vec<(&str, bool)> = r.sellers.iter().map(|s| (s.country.iso3(), s.has_months)).collect();
@@ -285,6 +305,10 @@ fn the_case_with_numbers_that_can_be_added_up_by_hand() {
         "- Kyrgyzstan reports little that went on to Russia.",
         "| 286 million USD | 17 | 112 million USD |",
         "| 30 % | 16 | 32 % |",
+        "| 847130, portable computers | more than 100 % | 69 % | Germany | 5.0 million USD to 0 USD | Kazakhstan | \
+         from Germany |",
+        "are all three among them in 0 of 1 good, and at least one of them in 1. In all these searches together 1 country \
+         passed.",
         "| United Arab Emirates | 1.2 million USD |",
         "[roundabout.csv](roundabout.csv)",
         "Source",
@@ -314,8 +338,8 @@ fn the_case_with_numbers_that_can_be_added_up_by_hand() {
 #[test]
 fn a_sum_with_a_hole_is_not_known() {
     let (_dir, _store, r) = run(Some(("GBR", m("2019-07"))));
-    let known: Vec<bool> = r.beside.iter().take(5).map(|b| b.here.known().is_some()).collect();
-    assert_eq!(known, [true, false, false, true, false], "a month of 2019 is in the mean of the years before");
+    let known: Vec<bool> = r.beside.iter().take(4).map(|b| b.here.known().is_some()).collect();
+    assert_eq!(known, [true, false, false, false], "a month of 2019 is in the mean of the years before");
     let why = r.beside[1].here.why().unwrap();
     assert!(why.contains("GBR has not published 2019-07"), "{why}");
     assert!(r.markdown().contains("| less than 20 million USD | 17 | not known |"));

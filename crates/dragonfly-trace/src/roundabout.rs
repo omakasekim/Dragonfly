@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 use dragonfly_core::{
-    AlertKind, ContentHash, Country, EvasionAlert, Failure, Fetch, Hs6, HsRevision, Maybe, Month, Period, Provenance,
-    Side, Store, Strength,
+    AlertKind, BeforeAfter, ContentHash, Country, EvasionAlert, Failure, Fetch, Hs6, HsRevision, Maybe, Month, Period,
+    Provenance, Side, Store, Strength,
 };
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,7 @@ use crate::Stop;
 use crate::chance;
 use crate::comext::{self, Comext, is_member};
 use crate::comtrade::{self, Comtrade, Question, When};
+use crate::field::{Field, Finding};
 use crate::mirror::Mirror;
 use crate::rates::Rates;
 use crate::say::{count, list, percent, usd};
@@ -34,6 +35,10 @@ const CARS: &str = "870324";
 const SINCE: &str = "2022-03-16";
 /// The months that the paper looks at for this good.
 const JUDGED: &str = "2022-05..2022-12";
+/// Consumer prices in the United States, in the mean of these months of each year: U.S. Bureau of Labor Statistics,
+/// CUUR0000SA0, all items, 1982 to 1984 = 100, retrieved on 28 December 2026. These are not corrected later.
+const PRICES: [(i16, f64); 6] =
+    [(2017, 245.834), (2018, 252.041), (2019, 256.706), (2020, 259.323), (2021, 274.389), (2022, 296.298)];
 /// `CCA3` of the paper.
 const NEIGHBOURS: [&str; 3] = ["ARM", "KAZ", "KGZ"];
 /// Those of them that had published what they buy when the paper was written.
@@ -43,6 +48,17 @@ const LEFT_OUT: [&str; 3] = ["AUT", "FRA", "MLT"];
 const PARTS: [(&str, &str, &str, &str); 2] = [
     ("870830", "brakes for cars and their parts", "89 to 110 % in 2017 to 2021", "30 %"),
     ("840999", "parts of diesel engines", "95 %", "17 %"),
+];
+/// Further goods for which the paper says, on page 17, how much of what Russia lost the three neighbours got more. The rules of
+/// the detector were finished before any of them was looked at. It also names cellular phones, 851712, but the edition of
+/// 2022 has other codes for them.
+const FURTHER: [(&str, &str, &str); 6] = [
+    ("691110", "porcelain tableware", "around 55 %"),
+    ("844331", "printers that also copy or fax", "around 60 %"),
+    ("950629", "equipment for water sports", "more than 80 %"),
+    ("847130", "portable computers", "more than 100 %"),
+    ("870380", "electric cars", "more than 100 %"),
+    ("843351", "combine harvesters", "more than 100 %"),
 ];
 /// How many sellers are named in the table of the yearly data.
 const SELLERS: usize = 12;
@@ -81,6 +97,33 @@ pub struct Parts {
     pub gaps: Vec<EvasionAlert>,
 }
 
+/// A further good of the paper, of which only the first leg is looked at.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Further {
+    pub hs_code: Hs6,
+    /// How much of what Russia lost the three neighbours got more. Here without the United Kingdom.
+    pub share: Beside,
+    pub first_leg: Maybe<FirstLeg>,
+    /// The member of the EU whose sales to the three neighbours rose the most.
+    pub rose_most: Maybe<Country>,
+}
+
+/// Who got more from the member of the EU whose sales to Russia fell the most.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FirstLeg {
+    pub seller: Country,
+    /// Its sales to Russia, a month.
+    pub direct: BeforeAfter,
+    /// All third countries that were put to the test.
+    pub tested: u32,
+    /// Those that pass every check about the first leg, the largest rise first.
+    pub passed: Vec<Country>,
+    /// How many would pass where nothing has happened.
+    pub by_chance: Maybe<f64>,
+}
+
 /// Who sold these cars to Russia, by the yearly data.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +142,7 @@ pub struct Roundabout {
     pub cars: Search,
     pub beside: Vec<Beside>,
     pub parts: Vec<Parts>,
+    pub further: Vec<Further>,
     pub years: Vec<i16>,
     /// The largest first, by the last year.
     pub sellers: Vec<Seller>,
@@ -148,6 +192,27 @@ fn sum(table: &Table, from: &[Country], to: &[Country], seen_by: Side, months: P
     Maybe::Known(total)
 }
 
+/// What these sellers sold in the judged months of 2017 to 2021, in the mean, and in dollars of 2022, as in the paper.
+fn usual(table: &Table, from: &[Country], to: &[Country], judged: Period) -> Maybe<f64> {
+    let (last, before) = PRICES.split_last().expect("six years");
+    before.iter().fold(Maybe::Known(0.0), |all, (year, price)| {
+        let then = sum(table, from, to, Side::Exporter, moved(judged, *year));
+        both(all, then, |a, b| a + b * last.1 / price / before.len() as f64)
+    })
+}
+
+/// How much more these sellers sold to the three neighbours than before, as a share of what they sold less to Russia.
+fn made_up(table: &Table, from: &[Country], judged: Period) -> Maybe<f64> {
+    let rise = |to: &[Country]| {
+        both(sum(table, from, to, Side::Exporter, judged), usual(table, from, to, judged), |now, before| now - before)
+    };
+    match both(rise(&all_of(&NEIGHBOURS)), rise(&[c("RUS")]), |more, fall| (more, -fall)) {
+        Maybe::Known((more, less)) if less > 0.0 => Maybe::Known(more / less),
+        Maybe::Known(_) => Maybe::unknown("Russia did not get less"),
+        Maybe::Unknown(why) => Maybe::Unknown(why),
+    }
+}
+
 fn both<T>(a: Maybe<f64>, b: Maybe<f64>, f: impl FnOnce(f64, f64) -> T) -> Maybe<T> {
     match (a, b) {
         (Maybe::Known(a), Maybe::Known(b)) => Maybe::Known(f(a, b)),
@@ -164,6 +229,14 @@ struct Work<'a> {
 }
 
 impl Work<'_> {
+    /// What the members of the EU sold to these countries.
+    fn members(&self, good: Hs6, to: &[Country]) -> Result<Table, Stop> {
+        let mut table = Table::new(good, HsRevision::Hs2022);
+        let members = comext::Question { good, side: Side::Exporter, reporter: None, partners: to.to_vec() };
+        table.add_comext(Comext::fetch(self.fetch, &members)?, &self.rates);
+        Ok(table)
+    }
+
     /// What the members of the EU sold to these countries, and what these reporters tell about these partners.
     fn table(
         &self,
@@ -172,9 +245,7 @@ impl Work<'_> {
         months: impl Iterator<Item = Month>,
         question: impl Fn(Month) -> Question,
     ) -> Result<Table, Stop> {
-        let mut table = Table::new(good, HsRevision::Hs2022);
-        let members = comext::Question { good, side: Side::Exporter, reporter: None, partners: to.to_vec() };
-        table.add_comext(Comext::fetch(self.fetch, &members)?, &self.rates);
+        let mut table = self.members(good, to)?;
         let mut answers = Vec::new();
         for month in months {
             (self.tell)(&format!("{good} in {month}"));
@@ -188,20 +259,13 @@ impl Work<'_> {
     fn cars(&self, good: Hs6, judged: Period) -> Result<(Vec<Beside>, Vec<Provenance>), Stop> {
         let (neighbours, russia) = (all_of(&NEIGHBOURS), vec![c("RUS")]);
         let to: Vec<Country> = neighbours.iter().chain(&russia).copied().collect();
-        let years = 2017..=2022;
-        let table = self.table(good, &to, years.clone().flat_map(|y| moved(judged, y).months()), |month| Question {
+        let months = (2017..=2022).flat_map(|y| moved(judged, y).months());
+        let table = self.table(good, &to, months, |month| Question {
             side: Some(Side::Exporter),
             ..ask(month, good, &[c("GBR")], &to)
         })?;
         let from: Vec<Country> = sellers().collect();
         let year = |to: &[Country], y: i16| sum(&table, &from, to, Side::Exporter, moved(judged, y));
-        let usual = |to: &[Country]| {
-            let zero = Maybe::Known(0.0);
-            years.clone().filter(|y| *y < 2022).fold(zero, |all, y| both(all, year(to, y), |a, b| a + b / 5.0))
-        };
-        let more = both(year(&neighbours, 2022), usual(&neighbours), |now, before| now - before);
-        let less_than = |before| both(before, year(&russia, 2022), |before, now| before - now);
-        let less = less_than(usual(&russia));
         let beside = |what: &str, paper: &str, here: Maybe<String>| Beside {
             what: what.into(),
             paper: paper.into(),
@@ -217,20 +281,19 @@ impl Work<'_> {
                     year(&neighbours, 2022).map(usd),
                 ),
                 beside(
-                    "The same months of 2017 to 2021, in the mean",
+                    "The same months of 2017 to 2021, in the mean and in dollars of 2022",
                     "less than 20 million USD",
-                    usual(&neighbours).map(usd),
+                    usual(&table, &from, &neighbours, judged).map(usd),
                 ),
                 beside(
                     &format!("How much less went {who} to Russia than in the mean of these years"),
                     "424 million USD",
-                    less.clone().map(usd),
+                    both(usual(&table, &from, &russia, judged), year(&russia, 2022), |before, now| usd(before - now)),
                 ),
-                beside("How much less than in 2021 alone", "not said", less_than(year(&russia, 2021)).map(usd)),
                 beside(
                     "How much of what Russia lost these three got more",
                     "more than 60 %",
-                    both(more, less, |more, less| percent(more / less)),
+                    made_up(&table, &from, judged).map(percent),
                 ),
             ],
             table.sources(),
@@ -297,6 +360,59 @@ impl Work<'_> {
         };
         let found = Parts { hs_code: good, what: what.into(), counted, year_before, gaps };
         Ok((found, [beside(2021, before), beside(2022, now)], table.sources()))
+    }
+
+    fn further(
+        &self,
+        (good, what, paper): (&str, &str, &str),
+        baseline: Period,
+        judged: Period,
+    ) -> Result<(Further, Vec<Provenance>), Stop> {
+        let (good, russia): (Hs6, Country) = (good.parse()?, c("RUS"));
+        (self.tell)(&format!("{good}, {what}"));
+        let to: Vec<Country> = all_of(&NEIGHBOURS).into_iter().chain([russia]).collect();
+        let mut table = self.members(good, &to)?;
+        let from: Vec<Country> = Country::all().filter(|x| is_member(*x)).collect();
+        let share = Beside {
+            what: what.into(),
+            paper: paper.into(),
+            page: 17,
+            here: made_up(&table, &from, judged).map(percent),
+        };
+        let whole = Period::new(baseline.first(), judged.last()).expect("the baseline comes first");
+        // How much more each member sold to some countries, a month.
+        let rises = |to: &[Country]| -> Vec<(Country, f64)> {
+            let rise = |a: Country, b: Country| {
+                Change::of_usd(&table.flow(a, b, Side::Exporter, whole), baseline, judged).ok().map(|c| c.rise())
+            };
+            from.iter().filter_map(|a| Some((*a, to.iter().map(|b| rise(*a, *b)).sum::<Option<f64>>()?))).collect()
+        };
+        let most = |all: Vec<(Country, f64)>, sign: f64| {
+            let most = all.into_iter().max_by(|a, b| (sign * a.1).total_cmp(&(sign * b.1)));
+            most.filter(|(_, rise)| sign * rise > 0.0).map(|(country, _)| country)
+        };
+        let nobody = || Maybe::unknown("no member of the EU sold more of it to them");
+        let rose_most = most(rises(&all_of(&NEIGHBOURS)), 1.0).map_or_else(nobody, Maybe::Known);
+        let first_leg = match most(rises(&[russia]), -1.0) {
+            None => Maybe::unknown("no member of the EU sold less of it to Russia"),
+            Some(seller) => {
+                let all = comext::Question::of(seller, Side::Exporter, good);
+                table.add_comext(Comext::fetch(self.fetch, &all)?, &self.rates);
+                let field = Field::of(&table, seller, russia, Side::Exporter, whole);
+                let j = field.judge(baseline, judged).map_err(Stop::Unknown)?;
+                let mut passed: Vec<&Finding> =
+                    j.findings.iter().filter(|f| !f.checks.first_leg().contains(&Some(false))).collect();
+                passed.sort_by(|a, b| b.legs.first.rise().total_cmp(&a.legs.first.rise()));
+                Maybe::Known(FirstLeg {
+                    seller,
+                    direct: BeforeAfter { before: j.direct.before, after: j.direct.after },
+                    tested: (j.tested + j.without_trade) as u32,
+                    passed: passed.into_iter().map(|f| f.country).collect(),
+                    by_chance: chance::expected(j.tested, j.without_trade, baseline, judged).map(|by| by.moderate),
+                })
+            }
+        };
+        Ok((Further { hs_code: good, share, first_leg, rose_most }, table.sources()))
     }
 
     /// Who sold the cars to Russia in whole years, by the reports of the sellers.
@@ -370,12 +486,18 @@ pub fn roundabout(store: &Store, fetch: &dyn Fetch, tell: &dyn Fn(&str)) -> Resu
         beside.extend(numbers);
         sources.extend(used);
     }
+    let mut further = Vec::new();
+    for good in FURTHER {
+        let (found, used) = work.further(good, cars.baseline, judged)?;
+        further.push(found);
+        sources.extend(used);
+    }
     let years = vec![2021, 2022, 2023];
     let (sellers, used) = work.years(good, &years, judged)?;
     sources.extend(used);
     sources.sort_by(|a, b| (&a.url, a.fetched_at).cmp(&(&b.url, b.fetched_at)));
     sources.dedup();
-    Ok(Roundabout { cars, beside, parts, years, sellers, sources })
+    Ok(Roundabout { cars, beside, parts, further, years, sellers, sources })
 }
 
 fn tick(m: &Maybe<String>) -> String {
@@ -543,10 +665,10 @@ impl Roundabout {
         }
         say(t.trim_end());
         say(
-            "The numbers cannot be the same to the digit. The paper took everything from UN Comtrade as it was in 2023, and \
-             made older dollars larger by the inflation since. Here the members of the EU come from Eurostat, in the dollars of \
-             each month, with all corrections since then. The paper also does not say from which years it counts what went to \
-             Russia before, so both are given here. For the parts Austria, France and Malta are left out, as in the paper.",
+            "The numbers cannot be the same to the digit. The paper took everything from UN Comtrade as it was in 2023. Here \
+             the members of the EU come from Eurostat, with all corrections since then. Older dollars are made larger by the \
+             inflation in the United States since, as in the paper, which does not say of which month its dollars are. For \
+             the parts Austria, France and Malta are left out, as in the paper.",
         );
         say("## Parts that did not arrive");
         for p in &self.parts {
@@ -607,23 +729,96 @@ impl Roundabout {
              in Germany and sent by a dealer in Latvia arrive as German ones, and seem to be missing under Latvia. And goods \
              that only pass through Armenia or Kyrgyzstan do not count as imports there at all.",
         );
+        self.not_seen_before(&mut say);
         self.missed(&mut say);
         say("## From nothing");
         say(&format!(
-            "`cargo run --release -p dragonfly-trace --example roundabout -- FOLDER` fetches all of it, without a key, and \
-             writes this page. That takes an hour the first time, because UN Comtrade needs about twenty seconds for each \
-             answer; what is in FOLDER is not asked for again. {} were used. Their addresses are in \
-             [roundabout.csv](roundabout.csv) with their hashes. The statistics are corrected all the time, so an answer that \
+            "`dragonfly example FOLDER` fetches all of it, without a key, and writes this page. From the sources of the program \
+             the same is done by `cargo run --release -p dragonfly-trace --example roundabout -- FOLDER`. It takes an hour the \
+             first time, because UN Comtrade needs about twenty seconds for each answer; what is in FOLDER is not asked for \
+             again. {} were used. Their addresses are in [roundabout.csv](roundabout.csv) with their hashes. The statistics are corrected all the time, so an answer that \
              differs from the one listed there has been changed by its publisher.",
             count(self.sources.iter().map(|p| &p.url).collect::<BTreeSet<_>>().len(), "answer", "answers")
         ));
         say(
             "Sources: UN Comtrade. Eurostat, Comext (DS-045409), (c) European Union, CC BY 4.0. ECB statistics, exchange \
-             rates.",
+             rates. U.S. Bureau of Labor Statistics, consumer prices (CUUR0000SA0), retrieved on 28 December 2026: BLS.gov \
+             cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
         );
         out.truncate(out.trim_end().len());
         out.push('\n');
         out
+    }
+
+    /// The first leg of goods on which no rule was tried while it was written.
+    fn not_seen_before(&self, say: &mut dyn FnMut(&str)) {
+        say("## Goods that it had not seen before");
+        say(&format!(
+            "The rules of the detector were finished with the cars in view, so the cars prove little about them. The paper names \
+             more goods, and says how much of what Russia lost the three neighbours got more. These {} were looked at when the \
+             rules were finished, and no rule was changed for them. Only the first leg is judged, by Eurostat alone: who got \
+             more from the member of the EU whose sales to Russia fell the most?",
+            self.further.len()
+        ));
+        let mut t = table(
+            &[
+                "Good",
+                "Share of the loss that the three got: paper, page 17",
+                "Here, without the United Kingdom",
+                "Seller",
+                "Its sales to Russia, a month",
+                "Passed every check of the first leg",
+                "Largest rise to the three",
+            ],
+            &[1, 2, 4],
+        );
+        let names = |of: &[Country]| list(&of.iter().map(|x| x.name()).collect::<Vec<_>>(), usize::MAX);
+        let mut found = Vec::new();
+        for f in &self.further {
+            let mut cells =
+                vec![format!("{}, {}", f.hs_code, f.share.what), f.share.paper.clone(), tick(&f.share.here)];
+            match &f.first_leg {
+                Maybe::Known(l) => {
+                    cells.push(l.seller.name().into());
+                    cells.push(format!("{} to {}", usd(l.direct.before), usd(l.direct.after)));
+                    cells.push(if l.passed.is_empty() { "nobody".into() } else { names(&l.passed) });
+                    found.push(l);
+                }
+                Maybe::Unknown(why) => {
+                    cells.extend(["not known", "not known", why.unknown.as_str()].map(String::from));
+                }
+            }
+            cells.push(f.rose_most.known().map_or_else(|| "none".into(), |x| format!("from {}", x.name())));
+            row(&mut t, &cells);
+        }
+        say(t.trim_end());
+        let near = all_of(&NEIGHBOURS);
+        let with = |least: usize| {
+            found.iter().filter(|l| near.iter().filter(|x| l.passed.contains(x)).count() >= least).count()
+        };
+        let elsewhere = self.further.iter().filter(|f| match (f.first_leg.known(), f.rose_most.known()) {
+            (Some(l), Some(from)) => l.seller != *from,
+            _ => false,
+        });
+        let elsewhere = elsewhere.count();
+        let by_chance: Option<f64> = found.iter().map(|l| l.by_chance.known().copied()).sum();
+        say(&format!(
+            "{}, {} and {} are all three among them in {} of {}, and at least one of them in {}.{} The paper also names \
+             cellular phones. They have had other codes since 2022, so their months cannot be compared.\n\nThe EU is one market, \
+             and a way around can begin in another member than the one that has lost the most. In {} the largest rise to the \
+             three came from another one. A search looks at one seller, and misses that.",
+            near[0].name(),
+            near[1].name(),
+            near[2].name(),
+            with(near.len()),
+            count(found.len(), "good", "goods"),
+            with(1),
+            by_chance.filter(|_| !found.is_empty()).map_or_else(String::new, |n| format!(
+                " In all these searches together {} passed. Where nothing has happened, it would be {n:.1}.",
+                count(found.iter().map(|l| l.passed.len()).sum(), "country", "countries"),
+            )),
+            count(elsewhere, "good", "goods")
+        ));
     }
 
     /// What the search cannot see, with the numbers that show it.

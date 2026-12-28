@@ -39,16 +39,15 @@ Taken together, the countries with a moderate or strong alert make up for 47 % o
 |  | Paper | Page | Here |
 | --- | ---: | ---: | ---: |
 | Such cars from the EU and the United Kingdom to Armenia, Kazakhstan and Kyrgyzstan, May to December 2022 | 286 million USD | 17 | 276 million USD |
-| The same months of 2017 to 2021, in the mean | less than 20 million USD | 17 | 13.0 million USD |
-| How much less went from the EU and the United Kingdom to Russia than in the mean of these years | 424 million USD | 17 | 335 million USD |
-| How much less than in 2021 alone | not said | 17 | 386 million USD |
-| How much of what Russia lost these three got more | more than 60 % | 17 | 79 % |
+| The same months of 2017 to 2021, in the mean and in dollars of 2022 | less than 20 million USD | 17 | 15.0 million USD |
+| How much less went from the EU and the United Kingdom to Russia than in the mean of these years | 424 million USD | 17 | 385 million USD |
+| How much of what Russia lost these three got more | more than 60 % | 17 | 68 % |
 | 870830, brakes for cars and their parts: how much of what the EU and the United Kingdom sent to Armenia and Kyrgyzstan did arrive there by their own reports, March to December 2021 | 89 to 110 % in 2017 to 2021 | 16 | 109 % |
 | 870830, brakes for cars and their parts: how much of what the EU and the United Kingdom sent to Armenia and Kyrgyzstan did arrive there by their own reports, March to December 2022 | 30 % | 16 | 28 % |
 | 840999, parts of diesel engines: how much of what the EU and the United Kingdom sent to Armenia and Kyrgyzstan did arrive there by their own reports, March to December 2021 | 95 % | 16 | 103 % |
 | 840999, parts of diesel engines: how much of what the EU and the United Kingdom sent to Armenia and Kyrgyzstan did arrive there by their own reports, March to December 2022 | 17 % | 16 | 17 % |
 
-The numbers cannot be the same to the digit. The paper took everything from UN Comtrade as it was in 2023, and made older dollars larger by the inflation since. Here the members of the EU come from Eurostat, in the dollars of each month, with all corrections since then. The paper also does not say from which years it counts what went to Russia before, so both are given here. For the parts Austria, France and Malta are left out, as in the paper.
+The numbers cannot be the same to the digit. The paper took everything from UN Comtrade as it was in 2023. Here the members of the EU come from Eurostat, with all corrections since then. Older dollars are made larger by the inflation in the United States since, as in the paper, which does not say of which month its dollars are. For the parts Austria, France and Malta are left out, as in the paper.
 
 ## Parts that did not arrive
 
@@ -85,6 +84,23 @@ The numbers cannot be the same to the digit. The paper took everything from UN C
 
 The deviations are not known where the two had traded in fewer than six months of the year before. A single pair says less than the sums in the table above, because importers go by the country of origin: brakes that were made in Germany and sent by a dealer in Latvia arrive as German ones, and seem to be missing under Latvia. And goods that only pass through Armenia or Kyrgyzstan do not count as imports there at all.
 
+## Goods that it had not seen before
+
+The rules of the detector were finished with the cars in view, so the cars prove little about them. The paper names more goods, and says how much of what Russia lost the three neighbours got more. These 6 were looked at when the rules were finished, and no rule was changed for them. Only the first leg is judged, by Eurostat alone: who got more from the member of the EU whose sales to Russia fell the most?
+
+| Good | Share of the loss that the three got: paper, page 17 | Here, without the United Kingdom | Seller | Its sales to Russia, a month | Passed every check of the first leg | Largest rise to the three |
+| --- | ---: | ---: | --- | ---: | --- | --- |
+| 691110, porcelain tableware | around 55 % | 74 % | Czechia | 714 thousand USD to 174 thousand USD | Armenia | from Czechia |
+| 844331, printers that also copy or fax | around 60 % | 77 % | Netherlands | 4.4 million USD to 0 USD | nobody | from Germany |
+| 950629, equipment for water sports | more than 80 % | 92 % | Lithuania | 222 thousand USD to 15.1 thousand USD | Kazakhstan, Kyrgyzstan and Switzerland | from Lithuania |
+| 847130, portable computers | more than 100 % | 283 % | Netherlands | 1.7 million USD to 5731 USD | nobody | from Czechia |
+| 870380, electric cars | more than 100 % | 122 % | Germany | 8.1 million USD to 193 thousand USD | Saudi Arabia, Armenia and Ecuador | from Germany |
+| 843351, combine harvesters | more than 100 % | 2308 % | Germany | 5.1 million USD to 1.2 million USD | nobody | from Germany |
+
+Armenia, Kazakhstan and Kyrgyzstan are all three among them in 0 of 6 goods, and at least one of them in 3. In all these searches together 7 countries passed. Where nothing has happened, it would be 0.7. The paper also names cellular phones. They have had other codes since 2022, so their months cannot be compared.
+
+The EU is one market, and a way around can begin in another member than the one that has lost the most. In 2 goods the largest rise to the three came from another one. A search looks at one seller, and misses that.
+
 ## What it does not see
 
 - What Belarus, Tajikistan, Iraq and Laos sent on is not known: too few of these months were published. Russia has published nothing from January 2022 on, so that nobody else can tell either.
@@ -114,6 +130,6 @@ The deviations are not known where the two had traded in fewer than six months o
 
 ## From nothing
 
-`cargo run --release -p dragonfly-trace --example roundabout -- FOLDER` fetches all of it, without a key, and writes this page. That takes an hour the first time, because UN Comtrade needs about twenty seconds for each answer; what is in FOLDER is not asked for again. 159 answers were used. Their addresses are in [roundabout.csv](roundabout.csv) with their hashes. The statistics are corrected all the time, so an answer that differs from the one listed there has been changed by its publisher.
+`dragonfly example FOLDER` fetches all of it, without a key, and writes this page. From the sources of the program the same is done by `cargo run --release -p dragonfly-trace --example roundabout -- FOLDER`. It takes an hour the first time, because UN Comtrade needs about twenty seconds for each answer; what is in FOLDER is not asked for again. 171 answers were used. Their addresses are in [roundabout.csv](roundabout.csv) with their hashes. The statistics are corrected all the time, so an answer that differs from the one listed there has been changed by its publisher.
 
-Sources: UN Comtrade. Eurostat, Comext (DS-045409), (c) European Union, CC BY 4.0. ECB statistics, exchange rates.
+Sources: UN Comtrade. Eurostat, Comext (DS-045409), (c) European Union, CC BY 4.0. ECB statistics, exchange rates. U.S. Bureau of Labor Statistics, consumer prices (CUUR0000SA0), retrieved on 28 December 2026: BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.
