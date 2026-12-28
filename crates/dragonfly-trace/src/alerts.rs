@@ -1,14 +1,14 @@
 //! Alerts: the numbers behind a finding, its checks in sentences, and everything that is needed to compute it again.
 
 use dragonfly_core::{
-    AlertKind, Basis, Check, ContentHash, Country, EvasionAlert, HsRevision, Maybe, Month, Provenance, ShockId, Side,
-    Strength, TradeSeries,
+    AlertKind, Basis, Check, ContentHash, Country, EvasionAlert, HsRevision, Maybe, Month, Period, Provenance, ShockId,
+    Side, Strength, TradeSeries,
 };
 use serde_json::Value;
 
 use crate::field::Way;
 use crate::mirror::Mirror;
-use crate::say::{count, deviations, percent, usd, weight};
+use crate::say::{count, deviations, list, percent, usd, weight};
 use crate::surge::{Change, THRESHOLD};
 
 /// What an alert says beside the numbers that follow from its basis.
@@ -77,6 +77,19 @@ fn check(name: &str, passed: Result<bool, String>, detail: String) -> Check {
 
 fn a_month(c: &Change) -> String {
     format!("from {} to {} a month", usd(c.before), usd(c.after))
+}
+
+/// Which months of a series nobody knows. One of the baseline could have been the highest of all.
+fn left_out(series: &TradeSeries, baseline: Period, judged: Period) -> Option<String> {
+    let used = series.months.iter().filter(|m| baseline.contains(m.month) || judged.contains(m.month));
+    let unknown: Vec<Month> = used.filter(|m| m.usd.known().is_none()).map(|m| m.month).collect();
+    (!unknown.is_empty()).then(|| {
+        let (are, them) = if unknown.len() == 1 { ("is", "it") } else { ("are", "them") };
+        format!(
+            "{series}: {} {are} not known. This was computed without {them}, and what was traded then could change it.",
+            list(&unknown, 6)
+        )
+    })
 }
 
 /// An alert about a third country. An error if its basis does not flag the country at all.
@@ -175,7 +188,16 @@ pub fn surge(context: Context, basis: Basis) -> Result<EvasionAlert, String> {
         Some(freight) => Mirror::of(sent, arrived, baseline, judged, *freight).map(|m| m.gap),
         None => Err("freight is not known".into()),
     };
-    let mut notes = Vec::new();
+    let onward = match f.second {
+        Some(Side::Exporter) => Some(own),
+        Some(Side::Importer) => Some(theirs),
+        None => None,
+    };
+    let mut notes: Vec<String> = [Some(direct), Some(first), onward]
+        .into_iter()
+        .flatten()
+        .filter_map(|s| left_out(s, baseline, judged))
+        .collect();
     if f.second == Some(Side::Importer) {
         notes.push(format!(
             "{country} has not published these months, so its sales to {destination} are what {destination} says it bought. \
@@ -215,6 +237,7 @@ pub fn gap(context: Context, basis: Basis) -> Result<EvasionAlert, String> {
     let checks = gap_checks(&m, sent, arrived);
     let strength = m.checks().strength();
     let mut notes = innocent(&m, sent, arrived);
+    notes.extend([sent, arrived].into_iter().filter_map(|s| left_out(s, basis.baseline, basis.judged)));
     let mut alert = context.alert(AlertKind::MirrorGap, strength, checks, basis);
     alert.mirror_gap_usd = Maybe::Known(m.gap);
     alert.z_score_vs_baseline = m.z.clone();

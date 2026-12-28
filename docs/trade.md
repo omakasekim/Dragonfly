@@ -173,3 +173,20 @@ the threshold. For a whole shock the goods are weighted by what the direct trade
   agreement look the same.
 
 An example with real data and with published numbers beside it is in [roundabout.md](roundabout.md).
+
+## How it was checked
+
+Against things that the program did not make itself. Each of these can be run again:
+
+- **The publishers' own totals.** Eurostat and UN Comtrade print the trade with the whole world beside that with each partner. In
+  43,520 cases the partners were added up as the program had read them, and none differed
+  ([totals.rs](../crates/dragonfly-trace/examples/totals.rs)).
+- **Two publishers of the same trade.** What Germany sold to Russia is the same at Eurostat and at UN Comtrade, as said above.
+- **The rules a second time.** [second.py](../crates/dragonfly-trace/tests/second.py) was written from this page, in Python and with
+  exact fractions. It makes up 360 cases, and the tests of the program compare every number and every check.
+- **The false alarms a second time.** [calibration.md](calibration.md): 260 numbers, computed again from the stored answers.
+- **The example a second time.** Every number of [roundabout.md](roundabout.md) comes out of
+  [roundabout.py](../crates/dragonfly-trace/tests/roundabout.py) too, which reads the same answers.
+- **What must hold for any trade.** A month that nobody knows is left out, never counted as nothing, and named in the alert; twice
+  the dollars change no deviation; and never more goes around than was lost or sent on
+  ([properties.rs](../crates/dragonfly-trace/tests/properties.rs)).

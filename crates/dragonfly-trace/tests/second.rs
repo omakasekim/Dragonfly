@@ -66,6 +66,16 @@ fn strength(v: &Value) -> Strength {
     serde_json::from_value(v.clone()).unwrap()
 }
 
+/// Whether a month of the made-up list is not known.
+fn has_hole(v: &Value) -> bool {
+    v.as_array().unwrap().iter().any(|part| part.as_array().unwrap().iter().any(Value::is_null))
+}
+
+/// How many notes of an alert name months that were left out.
+fn holes_named(notes: &[String]) -> usize {
+    notes.iter().filter(|n| n.contains("not known. This was computed without")).count()
+}
+
 fn same_checks(checks: &[Check], expected: &Value, what: &str) {
     assert_eq!(checks.len(), expected.as_object().unwrap().len(), "{what}");
     for c in checks {
@@ -76,7 +86,7 @@ fn same_checks(checks: &[Check], expected: &Value, what: &str) {
 #[test]
 fn surges() {
     let cases: Value = serde_json::from_str(CASES).unwrap();
-    let (mut flagged, mut usual) = (0, 0);
+    let (mut flagged, mut usual, mut with_holes) = (0, 0, 0);
     for (n, case) in cases["surges"].as_array().unwrap().iter().enumerate() {
         let judged: Vec<Month> = serde_json::from_value(case["months"].clone()).unwrap();
         let of = |name: &str, kg| series(Side::Exporter, &case[name], kg, case["estimated"] == true, &judged);
@@ -111,10 +121,17 @@ fn surges() {
         for (i, v) in [r.low, r.central, r.high].into_iter().enumerate() {
             assert!(close(v, expected["ratio"][i].as_f64().unwrap()), "case {n}: {r:?} {}", expected["ratio"]);
         }
+        // What was computed with, and has a hole, is named. The second leg is not used if too little of it is known.
+        let used = [true, true, !expected["checks"]["second_leg"].is_null()];
+        let holes =
+            ["direct", "first", "second"].iter().zip(used).filter(|(name, used)| *used && has_hole(&case[**name]));
+        let holes = holes.count();
+        assert_eq!(holes_named(&a.notes), holes, "case {n}: {:?}", a.notes);
+        with_holes += usize::from(holes > 0);
         let read = serde_json::from_str(&serde_json::to_string(&a).unwrap()).unwrap();
         assert_eq!(differences(&read), Vec::<String>::new(), "case {n}: computed again from its own JSON");
     }
-    assert!(flagged >= 80 && usual >= 50, "{flagged} {usual}");
+    assert!(flagged >= 80 && usual >= 50 && with_holes >= 10, "{flagged} {usual} {with_holes}");
 }
 
 #[test]
@@ -170,6 +187,8 @@ fn gaps() {
         };
         if let Ok(a) = alerts::gap(context(), basis) {
             assert_eq!(differences(&a), Vec::<String>::new(), "case {n}");
+            let holes = ["sent", "arrived"].iter().filter(|name| has_hole(&case[**name])).count();
+            assert_eq!(holes_named(&a.notes), holes, "case {n}: {:?}", a.notes);
         }
     }
     assert!(seen > 100, "{seen}");
