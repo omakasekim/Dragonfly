@@ -10,6 +10,7 @@ pub mod freight;
 pub mod gather;
 pub mod mirror;
 pub mod rates;
+pub mod roundabout;
 pub mod say;
 pub mod search;
 pub mod surge;
