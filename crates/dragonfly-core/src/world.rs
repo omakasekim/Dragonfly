@@ -143,6 +143,14 @@ impl Fetch for World<'_> {
     }
 }
 
+/// What was traded, and in which months.
+#[derive(Default)]
+struct Sum {
+    usd: u64,
+    kg: u64,
+    months: BTreeSet<Month>,
+}
+
 /// The part of an address after [`COMTRADE`], answered as the public preview does. `None`: the real one would refuse it.
 fn comtrade(question: &str) -> Option<Value> {
     let (path, query) = question.split_once('?')?;
@@ -172,8 +180,8 @@ fn comtrade(question: &str) -> Option<Value> {
     let good = *query.get("cmdCode")?;
     let flows: BTreeSet<String> = query.get("flowCode")?.replace("%2C", ",").split(',').map(str::to_string).collect();
     let partners = codes("partnerCode")?;
-    // Dollars, kilograms and months by reporter, flow and partner. Partner 0 is the world.
-    let mut sums: BTreeMap<(u16, &str, u16), (u64, u64, BTreeSet<Month>)> = BTreeMap::new();
+    // By reporter, flow and partner. Partner 0 is the world.
+    let mut sums: BTreeMap<(u16, &str, u16), Sum> = BTreeMap::new();
     for l in LINES.iter() {
         let wanted = (first..=last).contains(&l.month)
             && (good == "TOTAL" || l.good.starts_with(good))
@@ -182,13 +190,15 @@ fn comtrade(question: &str) -> Option<Value> {
         for partner in [l.partner, 0] {
             if wanted && of(&partners, partner) {
                 let s = sums.entry((l.reporter, l.flow, partner)).or_default();
-                *s = (s.0 + l.usd, s.1 + l.kg, &s.2 | &BTreeSet::from([l.month]));
+                s.usd += l.usd;
+                s.kg += l.kg;
+                s.months.insert(l.month);
             }
         }
     }
     let whole = if monthly { 1 } else { 12 };
     let mut records = Vec::new();
-    for ((reporter, flow, partner), (usd, kg, months)) in sums {
+    for ((reporter, flow, partner), Sum { usd, kg, months }) in sums {
         // A year is only given out when it is whole.
         if months.len() != whole {
             continue;
