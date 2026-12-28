@@ -13,6 +13,8 @@ pub enum Span {
     Strong(String),
     /// Only `https://` and `http://` become a link, whatever else is given stays text.
     Link(String, String),
+    /// A number of the run, and where it stands in its files.
+    Fact(String, String),
 }
 
 /// Text on one line, with emphasis and links.
@@ -30,7 +32,7 @@ pub struct Tile {
 }
 
 pub struct Table {
-    pub head: Vec<&'static str>,
+    pub head: Vec<String>,
     pub rows: Vec<Vec<String>>,
     /// How many of the first columns are text and not numbers.
     pub left: usize,
@@ -102,8 +104,9 @@ pub fn escape(s: &str) -> String {
     out.replace("://", ":&#47;&#47;").replace("www.", "www&#46;").replace('@', "&#64;")
 }
 
-fn markdown_text(text: &Text) -> String {
-    let one = |s: &Span| match s {
+/// `notes` are the places of the numbers so far: each gets a footnote, and the same place gets the same one.
+fn markdown_text(text: &Text, notes: &mut Vec<String>) -> String {
+    let mut one = |s: &Span| match s {
         Span::Text(s) => escape_within(s),
         Span::Strong(s) => format!("**{}**", escape_within(s)),
         Span::Link(s, url) if is_link(url) => {
@@ -121,8 +124,15 @@ fn markdown_text(text: &Text) -> String {
             format!("[{}](<{url}>)", escape_within(s))
         }
         Span::Link(s, url) => escape_within(&format!("{s} ({url})")),
+        Span::Fact(s, from) => {
+            let n = notes.iter().position(|n| n == from).unwrap_or_else(|| {
+                notes.push(from.clone());
+                notes.len() - 1
+            });
+            format!("**{}**[^{}]", escape_within(s), n + 1)
+        }
     };
-    text.iter().map(one).collect()
+    text.iter().map(&mut one).collect()
 }
 
 /// `escape`, with the spaces at both ends as they were.
@@ -136,16 +146,16 @@ fn escape_within(s: &str) -> String {
 
 pub fn markdown(title: &str, blocks: &[Block]) -> String {
     let mut out = format!("# {}\n", escape(title));
+    let mut notes = vec![];
     for b in blocks {
+        let mut line = |t: &Text| markdown_text(t, &mut notes);
         let text = match b {
             Block::Heading(s) => format!("## {}", escape(s)),
             Block::Smaller(s) => format!("### {}", escape(s)),
-            Block::Paragraph(p) => markdown_text(p),
-            Block::Note(p) => format!("> **Note.** {}", markdown_text(p)),
-            Block::Quote(q, from) => format!("> {}\n>\n> {}", escape(q), markdown_text(from)),
-            Block::List(items) => {
-                items.iter().map(|i| format!("- {}", markdown_text(i))).collect::<Vec<_>>().join("\n")
-            }
+            Block::Paragraph(p) => line(p),
+            Block::Note(p) => format!("> **Note.** {}", line(p)),
+            Block::Quote(q, from) => format!("> {}\n>\n> {}", escape(q), line(from)),
+            Block::List(items) => items.iter().map(|i| format!("- {}", line(i))).collect::<Vec<_>>().join("\n"),
             Block::Tiles(tiles) => {
                 let one = |i: &Tile| {
                     let note = if i.note.is_empty() { String::new() } else { format!(" ({})", escape(&i.note)) };
@@ -158,6 +168,9 @@ pub fn markdown(title: &str, blocks: &[Block]) -> String {
             Block::Lines(_) | Block::More(..) => continue,
         };
         let _ = write!(out, "\n{text}\n");
+    }
+    for (i, n) in notes.iter().enumerate() {
+        let _ = write!(out, "\n[^{}]: {}\n", i + 1, escape(n));
     }
     out
 }
@@ -180,12 +193,14 @@ fn html_text(text: &Text) -> String {
             format!("<a href=\"{}\" rel=\"noopener noreferrer nofollow\">{}</a>", esc(url), esc(s))
         }
         Span::Link(s, url) => esc(&format!("{s} ({url})")),
+        Span::Fact(s, from) => format!("<strong class=\"fact\" title=\"{}\">{}</strong>", esc(from), esc(s)),
     };
     text.iter().map(one).collect()
 }
 
 fn html_table(t: &Table) -> String {
-    chart::table(&t.head, &t.rows, t.left)
+    let head: Vec<&str> = t.head.iter().map(String::as_str).collect();
+    chart::table(&head, &t.rows, t.left)
 }
 
 fn html_blocks(blocks: &[Block], out: &mut String) {
@@ -293,7 +308,7 @@ figcaption{font-weight:600}details{margin:.75rem 0}summary{cursor:pointer;color:
 .wide{overflow-x:auto;margin:.75rem 0}table{border-collapse:collapse;width:100%;font-size:.875rem}
 th,td{padding:.4rem .75rem .4rem 0;border-bottom:1px solid var(--grid);text-align:left;vertical-align:top}
 th{color:var(--soft);font-weight:500}.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-td{overflow-wrap:anywhere}
+td{overflow-wrap:anywhere}.fact{text-decoration:underline dotted var(--base);text-underline-offset:.2em}
 @media print{body{background:none}main{max-width:none}figure,.note,.tiles div{box-shadow:none;border:1px solid #ccc}}
 ";
 
@@ -304,7 +319,7 @@ mod tests {
     const EVIL: &str = "</p><script>x</script> [click](javascript:alert(1)) ![i](https://evil.example/p.png) | # `x` **b** {{id}}\n# Top";
 
     fn all_of(s: &str) -> Vec<Block> {
-        let table = || Table { head: vec!["A", "B"], rows: vec![vec![s.into(), s.into()]], left: 1 };
+        let table = || Table { head: vec!["A".into(), s.into()], rows: vec![vec![s.into(), s.into()]], left: 1 };
         let bar = || Bar {
             name: s.into(),
             low: 1.0,
@@ -316,7 +331,11 @@ mod tests {
         vec![
             Block::Heading(s.into()),
             Block::Smaller(s.into()),
-            Block::Paragraph(vec![Span::Strong(s.into()), Span::Link(s.into(), s.into())]),
+            Block::Paragraph(vec![
+                Span::Strong(s.into()),
+                Span::Link(s.into(), s.into()),
+                Span::Fact(s.into(), s.into()),
+            ]),
             Block::Note(t(s)),
             Block::Quote(s.into(), t(s)),
             Block::List(vec![t(s)]),
@@ -348,7 +367,8 @@ mod tests {
     fn hostile_text_stays_text_in_markdown() {
         let m = markdown(EVIL, &all_of(EVIL));
         // Without what has a backslash before it, nothing is left that means something.
-        let live = m.replace("\\]", "").replace("\\[", "").replace("\\!", "");
+        assert_eq!(m.matches("[^1]").count(), 2, "one number and its footnote: {m}");
+        let live = m.replace("\\]", "").replace("\\[", "").replace("\\!", "").replace("[^1]", "");
         assert!(!live.contains(['<', '[', ']', '!']) && !live.contains("://"), "{live}");
         assert_eq!(m.lines().filter(|l| l.starts_with('#')).count(), 3, "the headings that are ours: {m}");
         for row in m.lines().filter(|l| l.starts_with('|')) {
@@ -362,7 +382,7 @@ mod tests {
         let blocks = [
             Block::Paragraph(vec![
                 Span::Text("Tokelau loses ".into()),
-                Span::Strong("219.9 million EUR".into()),
+                Span::Fact("219.9 million EUR".into(), "steps/03-demand.json /total".into()),
                 Span::Text(", says ".into()),
                 Span::Link("the notice".into(), "https://example.org/a(b)?x=1&y=2".into()),
                 Span::Text(".".into()),
@@ -372,8 +392,9 @@ mod tests {
         let m = markdown("A tariff of 25 %", &blocks);
         assert_eq!(
             m,
-            "# A tariff of 25 %\n\nTokelau loses **219.9 million EUR**, says [the notice](<https://example.org/a%28b%29?x=1&y=2>).\n\n\
-             - \\- one\n- 1\\. two\n"
+            "# A tariff of 25 %\n\nTokelau loses **219.9 million EUR**[^1], says \
+             [the notice](<https://example.org/a%28b%29?x=1&y=2>).\n\n- \\- one\n- 1\\. two\n\n\
+             [^1]: steps/03-demand.json /total\n"
         );
         let h = html("A tariff of 25 %", &blocks);
         assert!(h.contains(

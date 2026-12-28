@@ -51,9 +51,20 @@ pub fn in_millions(v: f64, unit: &str) -> String {
     }
 }
 
-/// The central value with the two ends behind it, if they differ: `−220 million EUR (−260 to −180)`.
+/// The central value with the two ends behind it, if they differ: `−220 million EUR (−260 to −180)`. The ends have a unit
+/// only if it is another one.
 pub fn range(r: &Range, show: impl Fn(f64) -> String) -> String {
-    if r.low == r.high { show(r.central) } else { format!("{} ({} to {})", show(r.central), show(r.low), show(r.high)) }
+    let (central, low, high) = (show(r.central), show(r.low), show(r.high));
+    if low == high {
+        return central;
+    }
+    let unit = |s: &str| s.split_once(' ').map(|p| p.1.to_string());
+    let bare = |s: &str| s.split(' ').next().unwrap_or_default().to_string();
+    if unit(&central) == unit(&low) && unit(&low) == unit(&high) {
+        format!("{central} ({} to {})", bare(&low), bare(&high))
+    } else {
+        format!("{central} ({low} to {high})")
+    }
 }
 
 /// The value, or that it is not known. The reason stands elsewhere: it is a sentence.
@@ -90,7 +101,9 @@ mod tests {
         assert_eq!(in_millions(2.0, "k CHF"), "2 k CHF");
         assert_eq!(percent(-0.0404), "−0.0404 %");
         let r = Range::new(-3.0, -2.0, -1.0).unwrap();
-        assert_eq!(range(&r, percent), "−2 % (−3 % to −1 %)");
+        assert_eq!(range(&r, percent), "−2 % (−3 to −1)");
+        let wide = Range::new(5e5, 1e6, 2e6).unwrap();
+        assert_eq!(range(&wide, |v| money(v, "USD")), "1 million USD (500,000 USD to 2 million USD)");
         assert_eq!(range(&Range::exact(5.0).unwrap(), percent), "5 %");
         assert_eq!(maybe(&Maybe::<f64>::unknown("why"), |v| percent(*v)), "not known");
     }
