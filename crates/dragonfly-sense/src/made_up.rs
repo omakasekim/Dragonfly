@@ -1,20 +1,38 @@
-//! Made-up events for the tests here.
+//! A small world that does not exist, for tests and for trying Dragonfly without the network: the United States put a duty
+//! on chips from Tokelau, an atoll with 1,500 people.
+//!
+//! Its files have the form of the real ones and are read by the same code. Everything in them is made up.
 
+use std::collections::BTreeMap;
+use std::fs;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 
-use dragonfly_core::Timestamp;
+use dragonfly_core::jiff::ToSpan;
+use dragonfly_core::{ContentHash, Date, Failure, Folder, Timestamp};
+use md5::{Digest, Md5};
 
 use crate::cameo;
 use crate::gdelt::{ExportFile, Stream};
 
-/// One row of an export file. The columns that no test asks for say something harmless.
-#[derive(Clone)]
+/// The first and the last day of the events. They are news of the day after.
+pub const FIRST_DAY: Date = Date::constant(2025, 5, 22);
+pub const LAST_DAY: Date = Date::constant(2025, 6, 30);
+/// When the notice comes out, and with it the spike.
+pub const NOTICE_DAY: Date = Date::constant(2025, 6, 24);
+
+fn say(e: impl std::fmt::Display) -> Failure {
+    Failure(format!("the made-up world: {e}"))
+}
+
+/// One row of an export file. The columns that nobody asks for say something harmless.
+#[derive(Clone, Debug)]
 pub struct Row {
     pub id: u64,
-    /// `YYYYMMDDHHMMSS`
-    pub stamp: String,
-    /// `YYYYMMDD`
-    pub happened: String,
+    /// `DATEADDED`: the quarter of an hour of the file.
+    pub stamp: Timestamp,
+    pub happened: Date,
+    /// CAMEO codes of the two countries, or nothing.
     pub one: String,
     pub two: String,
     pub code: String,
@@ -23,38 +41,32 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(id: u64, stamp: &str, one: &str, two: &str, code: &str, url: &str) -> Row {
-        Row {
-            id,
-            stamp: stamp.into(),
-            happened: stamp[..8].into(),
-            one: one.into(),
-            two: two.into(),
-            code: code.into(),
-            url: url.into(),
-            mentions: 1,
-        }
+    pub fn new(id: u64, stamp: Timestamp, one: &str, two: &str, code: &str, url: &str) -> Row {
+        let happened = dragonfly_core::day(stamp);
+        Row { id, stamp, happened, one: one.into(), two: two.into(), code: code.into(), url: url.into(), mentions: 1 }
     }
 
     pub fn columns(&self) -> Vec<String> {
-        let mut c = vec![String::new(); 61];
+        let mut c = vec![String::new(); crate::gdelt::COLUMNS];
         let mut set = |i: usize, v: &str| c[i] = v.to_string();
+        let day = self.happened.strftime("%Y%m%d").to_string();
         set(0, &self.id.to_string());
-        set(1, &self.happened);
-        set(2, &self.happened[..6]);
-        set(3, &self.happened[..4]);
-        set(4, &format!("{}.5", &self.happened[..4]));
+        set(1, &day);
+        set(2, &day[..6]);
+        set(3, &day[..4]);
+        set(4, &format!("{}.5", &day[..4]));
         for (i, a) in [(5, &self.one), (15, &self.two)] {
             set(i, &format!("{a}GOV"));
             set(i + 1, &format!("SOMEBODY OF {a}"));
             set(i + 2, a);
             set(i + 7, "GOV");
         }
+        let root = self.code.get(..2).unwrap_or(&self.code);
         set(25, "1");
         set(26, &self.code);
         set(27, self.code.get(..3).unwrap_or(&self.code));
-        set(28, &self.code[..2]);
-        set(29, &cameo::quad_class(&self.code[..2]).unwrap_or(0).to_string());
+        set(28, root);
+        set(29, &cameo::quad_class(root).unwrap_or(0).to_string());
         set(30, "-2.0");
         set(31, &self.mentions.to_string());
         set(32, "1");
@@ -66,7 +78,7 @@ impl Row {
             set(i + 5, "-25.066667");
             set(i + 6, "-130.1");
         }
-        set(59, &self.stamp);
+        set(59, &dragonfly_core::jiff::tz::Offset::UTC.to_datetime(self.stamp).strftime("%Y%m%d%H%M%S").to_string());
         set(60, &self.url);
         c
     }
@@ -76,79 +88,70 @@ impl Row {
     }
 }
 
-pub fn text(rows: &[Row]) -> String {
-    rows.iter().map(|r| r.line() + "\n").collect()
-}
-
 /// An archive with one file.
-pub fn zipped(name: &str, content: &[u8]) -> Vec<u8> {
+pub fn zipped(name: &str, content: &[u8]) -> Result<Vec<u8>, Failure> {
     let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-    z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
-    z.write_all(content).unwrap();
-    z.finish().unwrap().into_inner()
-}
-
-/// The export file with these rows, as the list would name it.
-pub fn export(stream: Stream, stamp: &str, content: &str) -> (ExportFile, Vec<u8>) {
-    let time: Timestamp = stamp.parse().unwrap();
-    let mut f = ExportFile { stream, stamp: time, bytes: 0, md5: [0; 16] };
-    let archive = zipped(f.name().strip_suffix(".zip").unwrap(), content.as_bytes());
-    f.bytes = archive.len() as u64;
-    f.md5 = md5::Digest::finalize(<md5::Md5 as md5::Digest>::new_with_prefix(&archive)).into();
-    (f, archive)
+    // Without a time of its own, so that the same content gives the same bytes on every day.
+    let options = zip::write::SimpleFileOptions::default().last_modified_time(zip::DateTime::default());
+    z.start_file(name, options).map_err(say)?;
+    z.write_all(content).map_err(say)?;
+    Ok(z.finish().map_err(say)?.into_inner())
 }
 
 /// Export files with their list, as GDELT has them on its server.
-pub struct Server {
-    folder: tempfile::TempDir,
-    files: std::collections::BTreeMap<Timestamp, (ExportFile, std::path::PathBuf)>,
+pub struct EventServer {
+    folder: PathBuf,
     stream: Stream,
+    files: BTreeMap<Timestamp, (ExportFile, PathBuf)>,
 }
 
-impl Server {
-    pub fn new(stream: Stream) -> Server {
-        Server { folder: tempfile::tempdir().unwrap(), files: Default::default(), stream }
+impl EventServer {
+    /// Keeps its files in a folder that is there.
+    pub fn new(folder: &Path, stream: Stream) -> EventServer {
+        EventServer { folder: folder.to_path_buf(), stream, files: BTreeMap::new() }
     }
 
     /// The file of a quarter of an hour, instead of the one that was there.
-    pub fn put(&mut self, stamp: &str, rows: &[Row]) -> &mut Server {
-        self.put_text(stamp, &text(rows))
+    pub fn put(&mut self, stamp: Timestamp, rows: &[Row]) -> Result<&mut EventServer, Failure> {
+        self.put_text(stamp, &rows.iter().map(|r| r.line() + "\n").collect::<String>())
     }
 
-    pub fn put_text(&mut self, stamp: &str, content: &str) -> &mut Server {
-        let (f, archive) = export(self.stream, stamp, content);
-        let path = self.folder.path().join(crate::made_up::sum(&archive));
-        std::fs::write(&path, archive).unwrap();
-        self.files.insert(f.stamp, (f, path));
-        self
+    pub fn put_text(&mut self, stamp: Timestamp, content: &str) -> Result<&mut EventServer, Failure> {
+        // The name inside is the same for all, so that files without rows are the same file.
+        let archive = zipped("export.CSV", content.as_bytes())?;
+        let path = self.folder.join(ContentHash::of(&archive).to_string());
+        if !path.exists() {
+            fs::write(&path, &archive).map_err(say)?;
+        }
+        let md5 = Md5::digest(&archive).into();
+        self.files.insert(stamp, (ExportFile { stream: self.stream, stamp, bytes: archive.len() as u64, md5 }, path));
+        Ok(self)
     }
 
-    /// Files without rows for the first quarters of an hour of a day that has none yet.
-    pub fn fill(&mut self, day: &str, quarters: usize) -> &mut Server {
-        let first = format!("{day}T00:00:00Z").parse::<Timestamp>().unwrap().as_second();
+    /// Files without rows for those of the first quarters of an hour of a day that have none yet.
+    pub fn fill(&mut self, day: Date, quarters: i64) -> Result<&mut EventServer, Failure> {
         for q in 0..quarters {
-            let t = Timestamp::from_second(first + 900 * q as i64).unwrap();
+            let t = quarter(day, q)?;
             if !self.files.contains_key(&t) {
-                self.put(&t.to_string(), &[]);
+                self.put(t, &[])?;
             }
         }
-        self
+        Ok(self)
     }
 
-    /// The file stays in the list and is gone or damaged.
-    pub fn spoil(&mut self, stamp: &str, content: Option<&[u8]>) {
-        let path = &mut self.files.get_mut(&stamp.parse().unwrap()).unwrap().1;
-        *path = self.folder.path().join("spoilt");
+    /// The list goes on naming a file whose content is another now, or that is gone.
+    pub fn spoil(&mut self, stamp: Timestamp, content: Option<&[u8]>) -> Result<(), Failure> {
+        let (_, path) = self.files.get_mut(&stamp).ok_or_else(|| say("there is no such file"))?;
+        *path = self.folder.join("spoilt");
         match content {
-            Some(c) => std::fs::write(path, c).unwrap(),
-            None => drop(std::fs::remove_file(path)),
+            Some(c) => fs::write(path, c).map_err(say),
+            None => Ok(()),
         }
     }
 
-    pub fn open(&self) -> dragonfly_core::Folder {
+    /// Adds the files and their list to what a folder answers for.
+    pub fn open(&self, mut to: Folder, at: Timestamp) -> Result<Folder, Failure> {
         let mut list = String::new();
-        let at: Timestamp = "2030-01-01T00:00:00Z".parse().unwrap();
-        let mut folder = dragonfly_core::Folder::new();
         for (f, path) in self.files.values() {
             let url = f.url().replace("https://", "http://");
             let md5: String = f.md5.iter().map(|b| format!("{b:02x}")).collect();
@@ -156,15 +159,73 @@ impl Server {
             for other in ["mentions.CSV.zip", "gkg.csv.zip"] {
                 list += &format!("77 {md5} {}\n", url.replace("export.CSV.zip", other));
             }
-            folder = folder.with(&f.url(), path, at);
+            to = to.with(&f.url(), path, at);
         }
         let name = ["masterfilelist.txt", "masterfilelist-translation.txt"][self.stream as usize];
-        let path = self.folder.path().join(name);
-        std::fs::write(&path, list).unwrap();
-        folder.with(&format!("https://data.gdeltproject.org/gdeltv2/{name}"), path, at)
+        let path = self.folder.join(name);
+        fs::write(&path, list).map_err(say)?;
+        Ok(to.with(&format!("https://data.gdeltproject.org/gdeltv2/{name}"), path, at))
     }
 }
 
-fn sum(bytes: &[u8]) -> String {
-    dragonfly_core::ContentHash::of(bytes).to_string()
+/// The beginning of a quarter of an hour of a day, counted from 0.
+pub fn quarter(day: Date, n: i64) -> Result<Timestamp, Failure> {
+    let first = dragonfly_core::jiff::tz::Offset::UTC.to_timestamp(day.at(0, 0, 0, 0)).map_err(say)?;
+    first.checked_add((15 * n).minutes()).map_err(say)
+}
+
+/// The events: a quiet month, in which the United States and Tokelau are named together once or twice a day, and then the
+/// day of the notice with 44 articles.
+///
+/// The other pairs are there for what can go wrong. France and Spain have more articles on the 29th of June because there is
+/// more of everything on that day. Niue and Pitcairn are named for the first time on the 30th, and Niue and Tokelau in three
+/// articles only. Of the 10th of June, half of the files are missing.
+pub fn events(folder: &Path) -> Result<EventServer, Failure> {
+    let mut server = EventServer::new(folder, Stream::English);
+    let mut id = 1_000_000;
+    for (n, day) in FIRST_DAY.series(1.day()).take_while(|d| *d <= LAST_DAY).enumerate() {
+        let mut rows: Vec<(usize, Row)> = Vec::new();
+        let mut add = |one: &str, two: &str, code: &str, count: usize, what: &str| -> Result<(), Failure> {
+            for i in 0..count {
+                id += 1;
+                let quarter = (i * 7 + n) % if day == Date::constant(2025, 6, 10) { 48 } else { 96 };
+                let url = format!("https://news{}.example.org/{day}/{what}-{i}", i % 9);
+                rows.push((quarter, Row::new(id, self::quarter(day, quarter as i64)?, one, two, code, &url)));
+            }
+            Ok(())
+        };
+        let busy = if day == Date::constant(2025, 6, 29) { 4 } else { 1 };
+        // Articles about nothing that is counted, so that there is something of which the others are a share.
+        add("USA", "", "010", busy * (400 + 13 * (n % 7)), "a-day-in-the-life-of-a-town")?;
+        add("DEU", "FRA", "042", busy * (30 + n % 4), "two-ministers-meet-again")?;
+        add("FRA", "ESP", "163", busy * (20 + n % 5), "no-more-oranges-at-the-border")?;
+        if day == NOTICE_DAY {
+            add("USA", "TKL", "163", 44, "a-duty-of-25-percent-on-chips-from-tokelau")?;
+            add("TKL", "USA", "111", 12, "tokelau-is-not-amused")?;
+        } else {
+            add("USA", "TKL", "163", 1 + n % 2, "coconuts-inspected-at-the-pier")?;
+        }
+        if day == LAST_DAY {
+            add("NIU", "PCN", "152", 12, "the-canoes-of-niue-are-made-ready")?;
+            add("NIU", "TKL", "163", 3, "niue-wants-no-more-fish")?;
+        }
+        let mut files: BTreeMap<usize, Vec<Row>> = BTreeMap::new();
+        for (q, row) in rows {
+            files.entry(q).or_default().push(row);
+        }
+        for (q, rows) in files {
+            server.put(quarter(day, q as i64)?, &rows)?;
+        }
+        server.fill(day, if day == Date::constant(2025, 6, 10) { 48 } else { 96 })?;
+    }
+    // The first file of the next day: without it the last one would not be over.
+    server.fill(LAST_DAY.saturating_add(1.day()), 1)?;
+    Ok(server)
+}
+
+/// Everything that stage 1 needs, written into a folder that is there. What it returns answers for the addresses of the real
+/// sources, as if it had been fetched on the 1st of July 2025.
+pub fn world(folder: &Path) -> Result<Folder, Failure> {
+    let at = quarter(LAST_DAY.saturating_add(1.day()), 8)?;
+    events(folder)?.open(Folder::new(), at)
 }

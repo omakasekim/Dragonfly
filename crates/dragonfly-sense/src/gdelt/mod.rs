@@ -19,8 +19,8 @@ use crate::cameo;
 
 pub use files::{ExportFile, Listing, list};
 pub use tables::{
-    Day, ENOUGH_QUARTERS, LoadReport, OLD_DAYS, PairEvent, QUARTERS, SOURCE, between, days, last_day, load, mentioned,
-    plan, rebuild, sync,
+    Bare, Day, ENOUGH_QUARTERS, LoadReport, OLD_DAYS, PairEvent, QUARTERS, SOURCE, between, days, each_between_two,
+    last_day, load, mentioned, plan, rebuild, sync,
 };
 
 /// Of a row in an export file.
@@ -358,7 +358,7 @@ mod tests {
     use crate::made_up::{Row, zipped};
 
     fn good() -> Row {
-        Row::new(740_847_233, "20180322001500", "USA", "CHN", "0211", "https://example.org/a")
+        Row::new(740_847_233, "2018-03-22T00:15:00Z".parse().unwrap(), "USA", "CHN", "0211", "https://example.org/a")
     }
 
     fn with(i: usize, value: &str) -> Vec<String> {
@@ -518,14 +518,14 @@ mod tests {
 
     #[test]
     fn an_archive_has_one_file_of_a_sane_size() {
-        assert_eq!(unzip(&zipped("a.csv", "ü".as_bytes())).unwrap(), "ü");
-        assert_eq!(unzip(&zipped("a.csv", b"a\xffb")).unwrap(), "a\u{fffd}b");
+        assert_eq!(unzip(&zipped("a.csv", "ü".as_bytes()).unwrap()).unwrap(), "ü");
+        assert_eq!(unzip(&zipped("a.csv", b"a\xffb").unwrap()).unwrap(), "a\u{fffd}b");
         assert!(unzip(b"no archive").is_err());
         assert!(unzip(&[]).is_err());
-        let good = zipped("a.csv", &[b'a'; 5000]);
+        let good = zipped("a.csv", &[b'a'; 5000]).unwrap();
         assert!(unzip(&good[..good.len() / 2]).is_err());
         // 65 MB of zeros in 65 KB.
-        assert!(unzip(&zipped("a.csv", &vec![0; (MAX_FILE + 1) as usize])).unwrap_err().0.contains("larger"));
+        assert!(unzip(&zipped("a.csv", &vec![0; (MAX_FILE + 1) as usize]).unwrap()).unwrap_err().0.contains("larger"));
         let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
         for name in ["a", "b"] {
             z.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();

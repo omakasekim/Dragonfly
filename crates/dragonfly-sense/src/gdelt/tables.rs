@@ -593,11 +593,50 @@ pub fn between(
     rows.collect::<Result<_, _>>().map_err(say)
 }
 
+/// The little that is needed to count an event between any two.
+#[derive(Clone, Copy, Debug)]
+pub struct Bare<'r> {
+    pub day: Date,
+    /// CAMEO codes of the two.
+    pub one: &'r str,
+    pub two: &'r str,
+    pub code: &'r str,
+    pub article: u64,
+}
+
+/// Goes through the events of some days between whichever two, without the memories of [`OLD_DAYS`].
+pub fn each_between_two(
+    store: &Store,
+    stream: Stream,
+    first: Date,
+    last: Date,
+    mut each: impl FnMut(Bare),
+) -> Result<(), Failure> {
+    let sql = format!(
+        r#"select day, "Actor1CountryCode", "Actor2CountryCode", "EventCode", article from sense_gdelt_event
+           where stream = ? and day between ? and ? and "SQLDATE" >= day - {OLD_DAYS}"#
+    );
+    let mut q = open(store)?.prepare(&sql).map_err(say)?;
+    let mut rows = q.query(params![stream.as_str(), on(first), on(last)]).map_err(say)?;
+    while let Some(r) = rows.next().map_err(say)? {
+        let text =
+            |i: usize| r.get_ref(i).map_err(say)?.as_str().map_err(|e| Failure(format!("the tables of events: {e}")));
+        each(Bare {
+            day: to_date(r.get_ref(0).map_err(say)?).expect("a column of days"),
+            one: text(1)?,
+            two: text(2)?,
+            code: text(3)?,
+            article: r.get(4).map_err(say)?,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::list;
     use super::*;
-    use crate::made_up::{Row, Server};
+    use crate::made_up::{EventServer, Row};
     use dragonfly_core::{Document, Folder};
     use std::cell::RefCell;
 
@@ -613,31 +652,48 @@ mod tests {
         (t, s)
     }
 
-    fn row(id: u64, quarter: &str, one: &str, two: &str, url: &str) -> Row {
-        Row::new(id, &format!("20250522{quarter}00"), one, two, "163", url)
+    fn at(quarter: i64) -> Timestamp {
+        crate::made_up::quarter(d(DAY), quarter).unwrap()
+    }
+
+    fn row(id: u64, quarter: i64, one: &str, two: &str, url: &str) -> Row {
+        Row::new(id, at(quarter), one, two, "163", url)
+    }
+
+    /// A server with its folder.
+    struct Server(#[expect(dead_code, reason = "it holds the files")] tempfile::TempDir, EventServer);
+
+    impl Server {
+        fn new() -> Server {
+            let t = tempfile::tempdir().unwrap();
+            let s = EventServer::new(t.path(), Stream::English);
+            Server(t, s)
+        }
+
+        fn put(&mut self, quarter: i64, rows: &[Row]) {
+            self.1.put(at(quarter), rows).unwrap();
+        }
+
+        fn open(&self) -> Folder {
+            self.1.open(Folder::new(), "2030-01-01T00:00:00Z".parse().unwrap()).unwrap()
+        }
     }
 
     fn server() -> Server {
-        let mut s = Server::new(Stream::English);
+        let mut s = Server::new();
         s.put(
-            "2025-05-22T00:00:00Z",
+            0,
             &[
-                row(1, "0000", "USA", "TKL", "https://example.org/1"),
-                row(2, "0000", "TKL", "USA", "http://www.example.org/1/"),
-                row(3, "0000", "USA", "", "https://example.org/2"),
-                row(4, "0000", "USA", "USA", "https://example.org/3"),
-                row(5, "0000", "EUR", "USA", "https://example.org/4"),
+                row(1, 0, "USA", "TKL", "https://example.org/1"),
+                row(2, 0, "TKL", "USA", "http://www.example.org/1/"),
+                row(3, 0, "USA", "", "https://example.org/2"),
+                row(4, 0, "USA", "USA", "https://example.org/3"),
+                row(5, 0, "EUR", "USA", "https://example.org/4"),
             ],
         );
         // The first article turns up again a quarter of an hour later, as it does in reality.
-        s.put(
-            "2025-05-22T00:15:00Z",
-            &[
-                row(6, "0015", "USA", "TKL", "https://example.org/1"),
-                row(7, "0015", "FRA", "TKL", "https://example.org/5"),
-            ],
-        );
-        s.fill(DAY, 96).fill("2025-05-23", 1);
+        s.put(1, &[row(6, 1, "USA", "TKL", "https://example.org/1"), row(7, 1, "FRA", "TKL", "https://example.org/5")]);
+        s.1.fill(d(DAY), 96).unwrap().fill(d("2025-05-23"), 1).unwrap();
         s
     }
 
@@ -688,10 +744,10 @@ mod tests {
     #[test]
     fn the_codes_are_texts_in_the_tables() {
         let (_t, store) = store();
-        let mut s = Server::new(Stream::English);
-        let mut r = row(1, "0000", "USA", "TKL", "https://example.org/1");
+        let mut s = Server::new();
+        let mut r = row(1, 0, "USA", "TKL", "https://example.org/1");
         r.code = "0211".into();
-        s.put("2025-05-22T00:00:00Z", &[r]);
+        s.put(0, &[r]);
         go(&store, &s.open(), DAY, DAY);
         let sql = r#"select "EventCode" || '|' || "EventBaseCode" || '|' || "EventRootCode" || '|' || "QuadClass" || '|' ||
             "GoldsteinScale" || '|' || typeof("EventCode") || typeof("EventBaseCode") || typeof("EventRootCode")
@@ -703,22 +759,14 @@ mod tests {
     #[test]
     fn broken_and_repeated_rows_are_counted_and_named() {
         let (_t, store) = store();
-        let mut s = Server::new(Stream::English);
-        let (a, b) = (
-            row(1, "0000", "USA", "TKL", "https://example.org/1"),
-            row(2, "0000", "USA", "TKL", "https://example.org/2"),
-        );
-        let other_time = row(3, "0015", "USA", "TKL", "https://example.org/3");
+        let mut s = Server::new();
+        let (a, b) =
+            (row(1, 0, "USA", "TKL", "https://example.org/1"), row(2, 0, "USA", "TKL", "https://example.org/2"));
+        let other_time = row(3, 1, "USA", "TKL", "https://example.org/3");
         let lines = [a.line(), a.line(), "nonsense".into(), other_time.line(), b.line()].join("\n");
-        s.put_text("2025-05-22T00:00:00Z", &lines);
+        s.1.put_text(at(0), &lines).unwrap();
         // Rows of the first file, once more in the second.
-        s.put(
-            "2025-05-22T00:15:00Z",
-            &[
-                Row { stamp: "20250522001500".into(), ..a.clone() },
-                row(4, "0015", "USA", "TKL", "https://example.org/4"),
-            ],
-        );
+        s.put(1, &[Row { stamp: at(1), ..a.clone() }, row(4, 1, "USA", "TKL", "https://example.org/4")]);
         let r = go(&store, &s.open(), DAY, DAY);
         assert_eq!((r.files, r.rows, r.broken, r.repeated), (2, 3, 2, 2));
         assert_eq!(
@@ -740,13 +788,13 @@ mod tests {
     fn a_damaged_or_missing_file_makes_the_day_incomplete_until_it_is_there() {
         let (_t, store) = store();
         let mut s = server();
-        s.spoil("2025-05-22T00:15:00Z", None);
+        s.1.spoil(at(1), None).unwrap();
         // Nothing is there: that is the end of the way for a fetcher that only has files.
         let r = go(&store, &s.open(), DAY, DAY);
         assert!(r.stopped.is_some());
         let mut s = server();
-        let (_, other) = crate::made_up::export(Stream::English, "2025-05-22T00:15:00Z", "x\n");
-        s.spoil("2025-05-22T00:15:00Z", Some(&other));
+        let other = crate::made_up::zipped("x", b"x\n").unwrap();
+        s.1.spoil(at(1), Some(&other)).unwrap();
         let r = go(&store, &s.open(), DAY, DAY);
         assert_eq!((r.missing, r.stopped.clone()), (1, None));
         assert!(r.flaws[0].starts_with("20250522001500.export.CSV.zip: "), "{:?}", r.flaws);
@@ -806,7 +854,7 @@ mod tests {
         let (_t, store) = store();
         go(&store, &server().open(), DAY, DAY);
         let mut s = server();
-        s.put("2025-05-22T00:15:00Z", &[row(8, "0015", "USA", "TKL", "https://example.org/9")]);
+        s.put(1, &[row(8, 1, "USA", "TKL", "https://example.org/9")]);
         let r = go(&store, &s.open(), DAY, DAY);
         assert_eq!((r.files, r.rows), (1, 1));
         assert_eq!(pair(&store), [1, 2, 8]);
@@ -817,13 +865,9 @@ mod tests {
     #[test]
     fn memories_are_not_news() {
         let (_t, store) = store();
-        let mut s = Server::new(Stream::English);
-        let old =
-            |id, day: &str| Row { happened: day.into(), ..row(id, "0000", "USA", "TKL", "https://example.org/1") };
-        s.put(
-            "2025-05-22T00:00:00Z",
-            &[old(1, "20250421"), old(2, "20250420"), old(3, "20240522"), old(4, "20150522")],
-        );
+        let mut s = Server::new();
+        let old = |id, day: &str| Row { happened: d(day), ..row(id, 0, "USA", "TKL", "https://example.org/1") };
+        s.put(0, &[old(1, "2025-04-21"), old(2, "2025-04-20"), old(3, "2024-05-22"), old(4, "2015-05-22")]);
         go(&store, &s.open(), DAY, DAY);
         assert_eq!(pair(&store), [1]);
     }

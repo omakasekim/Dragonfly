@@ -2,6 +2,5 @@
 
 pub mod cameo;
 pub mod gdelt;
-
-#[cfg(test)]
-mod made_up;
+pub mod made_up;
+pub mod tension;
