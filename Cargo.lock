@@ -616,6 +616,8 @@ version = "0.1.0"
 dependencies = [
  "dragonfly-core",
  "flate2",
+ "libm",
+ "quick-xml",
  "serde",
  "serde_json",
  "sha2",

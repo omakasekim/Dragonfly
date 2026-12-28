@@ -15,6 +15,9 @@ workspace = true
 [dependencies]
 dragonfly-core = { path = "../dragonfly-core" }
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+# Its powers and logarithms have the same digits on every system.
+libm = "0.2"
+quick-xml = "0.43"
 serde = { version = "1", features = ["derive"] }
 # Numbers have to come back from their JSON bit for bit.
 serde_json = { version = "1", features = ["float_roundtrip"] }

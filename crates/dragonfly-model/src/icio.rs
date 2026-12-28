@@ -124,11 +124,7 @@ pub fn read(file: &Document, year: i16) -> Result<Table, Failure> {
     let fail = |what: String| Failure(format!("{}: {what}", file.provenance.url));
     // An edition of 100 economies with 50 industries has half a gigabyte.
     const MOST: u64 = 4 << 30;
-    let packed = {
-        let mut start = [0; 4];
-        std::io::Read::read_exact(&mut file.open()?, &mut start).is_ok() && start == *b"PK\x03\x04"
-    };
-    let table = if packed {
+    let table = if packed(file)? {
         let zip = std::io::BufReader::new(file.open()?);
         let mut zip = zip::ZipArchive::new(zip).map_err(|e| fail(e.to_string()))?;
         let names: Vec<String> = zip.file_names().flatten().map(|n| n.into_owned()).collect();
@@ -143,6 +139,27 @@ pub fn read(file: &Document, year: i16) -> Result<Table, Failure> {
         parse(unpacked(file.open()?, MOST).map_err(|e| fail(e.to_string()))?, year, file)
     };
     table.map_err(|e| fail(e.0))
+}
+
+/// The years of which a file has a table: from the names in an archive, or from the name of the file itself, which stands
+/// behind the last `#` or `/` of its address.
+pub fn years(file: &Document) -> Result<Vec<i16>, Failure> {
+    let url = &file.provenance.url;
+    let mut years: Vec<i16> = if packed(file)? {
+        let zip = zip::ZipArchive::new(std::io::BufReader::new(file.open()?));
+        let zip = zip.map_err(|e| Failure(format!("{url}: {e}")))?;
+        zip.file_names().flatten().filter_map(|n| year_of(&n)).collect()
+    } else {
+        year_of(url.rsplit(['#', '/']).next().unwrap_or(url)).into_iter().collect()
+    };
+    years.sort_unstable();
+    years.dedup();
+    Ok(years)
+}
+
+fn packed(file: &Document) -> Result<bool, Failure> {
+    let mut start = [0; 4];
+    Ok(std::io::Read::read_exact(&mut file.open()?, &mut start).is_ok() && start == *b"PK\x03\x04")
 }
 
 /// The year in the name of a file such as `2022_SML.csv` or `ICIO2023_2020.csv`: the last one.
@@ -410,6 +427,11 @@ mod tests {
         let zip = document(&zip.finish().unwrap().into_inner());
         assert_eq!(read(&zip, 2024).unwrap().hash(), made_up().hash());
         assert!(read(&zip, 2022).unwrap_err().0.contains("no table of 2022"));
+        assert_eq!(years(&zip).unwrap(), [2023, 2024]);
+        let mut one = document(world::OECD.as_bytes());
+        assert!(years(&one).unwrap().is_empty());
+        one.provenance.url = format!("{PAGE}#2024_SML.csv");
+        assert_eq!(years(&one).unwrap(), [2024]);
         for (name, year) in [
             ("2022_SML.csv", Some(2022)),
             ("ICIO2023_2020.csv", Some(2020)),

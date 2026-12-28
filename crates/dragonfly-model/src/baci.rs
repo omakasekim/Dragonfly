@@ -4,12 +4,14 @@
 //! Stage 2 takes from it what part of an industry's trade a measure touches. It is no source for gaps between the reports of
 //! two countries: it has closed them.
 
-use std::collections::BTreeMap;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufReader;
 
-use dragonfly_core::{Country, Document, Failure, Hs6, HsRevision, Provenance, Request, duckdb};
+use dragonfly_core::{Country, Document, Failure, Goods, Hs6, HsRevision, Provenance, Request, Uses, duckdb};
 
 use crate::lines::Lines;
+use crate::measure::Cases;
 
 pub const SOURCE: &str = "baci";
 pub const LICENCE: &str = "Etalab Open Licence 2.0. Source: CEPII, BACI. Gaulier, G. and Zignago, S. (2010), BACI: \
@@ -38,6 +40,68 @@ create table if not exists model_trade (
 
 fn say(e: duckdb::Error) -> Failure {
     Failure(format!("the trade data in the store: {e}"))
+}
+
+/// The number under which BACI has all oil products of heading 2710 together. The HS has no such code.
+const OIL: &str = "271000";
+
+/// What each of them had of the world's exports in 2023, by the countries that reported to UN Comtrade. The first two have
+/// had other numbers in older editions. Of exporters where these two together had less than 90 %, there was 3 % of the trade.
+const OILS: [(&str, f64); 6] =
+    [("271011", 0.456), ("271012", 0.456), ("271019", 0.531), ("271020", 0.0125), ("271091", 0.0), ("271099", 0.0005)];
+
+fn oil(code: Hs6) -> Option<f64> {
+    OILS.iter().find(|(c, _)| *c == code.as_str()).map(|(_, part)| *part)
+}
+
+/// Which part of the trade under one code of BACI some of the codes behind it have: at least, most likely, at most. How much
+/// one of several codes has is not known, so each counts as much as the others there. Of the oil products it is known for
+/// the world as a whole.
+pub fn part_of(some: &BTreeSet<Hs6>, all: &BTreeSet<Hs6>) -> Cases {
+    if all.is_subset(some) {
+        return [1.0; 3];
+    }
+    let weight = |codes: &mut dyn Iterator<Item = &Hs6>| codes.map(|c| oil(*c).unwrap_or(1.0)).sum::<f64>();
+    let likely = weight(&mut all.intersection(some)) / weight(&mut all.iter());
+    // Light and other oils are named, and what is missing is waste and what has biodiesel in it.
+    let least = if all.iter().all(|c| oil(*c).is_some()) && likely > 0.95 { 0.9 } else { 0.0 };
+    [least, likely, 1.0]
+}
+
+/// The codes of the HS that stand behind a code of BACI.
+pub fn behind(code: Hs6, revision: HsRevision) -> Vec<Hs6> {
+    if code.as_str() != OIL {
+        return vec![code];
+    }
+    Hs6::all(revision).into_iter().flatten().filter(|c| c.heading() == code.heading()).collect()
+}
+
+/// The code under which BACI has the goods of a code of the HS.
+pub fn filed_under(code: Hs6) -> Hs6 {
+    if code.heading() == &OIL[..4] { OIL.parse().expect("six digits") } else { code }
+}
+
+/// What the goods under a code of BACI are. `None` if its edition of the HS has no such code.
+pub fn goods(code: Hs6, revision: HsRevision) -> Option<Cow<'static, Goods>> {
+    if code.as_str() != OIL {
+        return code.goods(revision).map(Cow::Borrowed);
+    }
+    // Waste oil, which another industry makes, is next to nothing beside fuel.
+    let fuels: Vec<(f64, &Goods)> = behind(code, revision)
+        .into_iter()
+        .filter_map(|c| Some((oil(c)?, c.goods(revision)?)))
+        .filter(|(_, g)| g.industries.iter().any(|(division, _)| *division == 19))
+        .collect();
+    let mean = |f: &dyn Fn(Uses) -> f64| {
+        let known = || fuels.iter().filter_map(|(part, g)| Some((*part, f(g.uses?))));
+        known().map(|(part, u)| part * u).sum::<f64>() / known().map(|(part, _)| part).sum::<f64>()
+    };
+    let uses = fuels.iter().any(|(_, g)| g.uses.is_some()).then(|| Uses {
+        intermediate: mean(&|u| u.intermediate),
+        investment: mean(&|u| u.investment),
+        consumption: mean(&|u| u.consumption),
+    });
+    (!fuels.is_empty()).then(|| Cow::Owned(Goods { industries: vec![(19, 1.0)], uses }))
 }
 
 /// The trade in goods between all countries in one year.
@@ -117,14 +181,57 @@ impl<'a> Trade<'a> {
         rows.map(|r| r.map_err(say).and_then(|(code, usd)| Ok((six(code)?, usd)))).collect()
     }
 
-    /// Everybody who sold these goods to anybody: seller, buyer, US dollars.
-    pub fn of(&self, code: Hs6) -> Result<Vec<(u16, u16, u64)>, Failure> {
-        let sql =
-            "select exporter, importer, usd from model_trade where file = ? and hs6 = ? order by exporter, importer";
-        let mut q = self.tables.prepare_cached(sql).map_err(say)?;
-        let code: u32 = code.as_str().parse().expect("six digits");
-        let rows = q.query_map(duckdb::params![self.file, code], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
-        rows.map_err(say)?.map(|r| r.map_err(say)).collect()
+    /// Everybody who bought some of these goods from the countries `from` or sold some to the countries `to`, without those
+    /// themselves: the country, what it bought and what it sold, in US dollars.
+    pub fn partners(&self, codes: &[Hs6], from: &[u16], to: &[u16]) -> Result<Vec<(u16, u64, u64)>, Failure> {
+        if codes.is_empty() || from.is_empty() || to.is_empty() {
+            return Ok(vec![]);
+        }
+        let list = |numbers: &[u16]| numbers.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+        let codes: Vec<&str> = codes.iter().map(|c| c.as_str().trim_start_matches('0')).collect();
+        let (from, to, codes) = (list(from), list(to), codes.join(", "));
+        let sql = format!(
+            "select who, cast(sum(bought) as ubigint), cast(sum(sold) as ubigint) from (
+                 select importer as who, usd as bought, 0 as sold from model_trade
+                 where file = {file} and exporter in ({from}) and hs6 in ({codes})
+                 union all
+                 select exporter as who, 0 as bought, usd as sold from model_trade
+                 where file = {file} and importer in ({to}) and hs6 in ({codes})
+             ) where who not in ({from}) and who not in ({to}) group by who order by who",
+            file = self.file
+        );
+        let mut q = self.tables.prepare(&sql).map_err(say)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(say)?;
+        rows.map(|r| r.map_err(say)).collect()
+    }
+
+    /// What everybody could do for the trade from some countries to some others: what it bought from the first ones and what it
+    /// sold to the others of the goods in a chapter, what it sold to the others of all goods, and all its exports. In US
+    /// dollars.
+    pub fn middlemen(&self, from: &[u16], to: &[u16], chapter: u8) -> Result<Vec<(u16, [u64; 4])>, Failure> {
+        if from.is_empty() || to.is_empty() {
+            return Ok(vec![]);
+        }
+        let list = |numbers: &[u16]| numbers.iter().map(u16::to_string).collect::<Vec<_>>().join(", ");
+        let sql = format!(
+            "with sold as (
+                 select exporter as who, coalesce(sum(usd) filter (importer in ({to}) and hs6 // 10000 = {chapter}), 0) as such,
+                     coalesce(sum(usd) filter (importer in ({to})), 0) as there, sum(usd) as exports
+                 from model_trade where file = {file} group by exporter
+             ), bought as (
+                 select importer as who, sum(usd) as such from model_trade
+                 where file = {file} and exporter in ({from}) and hs6 // 10000 = {chapter} group by importer
+             )
+             select who, cast(bought.such as ubigint), cast(sold.such as ubigint), cast(there as ubigint),
+                 cast(exports as ubigint)
+             from bought join sold using (who) order by who",
+            file = self.file,
+            from = list(from),
+            to = list(to)
+        );
+        let mut q = self.tables.prepare(&sql).map_err(say)?;
+        let rows = q.query_map([], |r| Ok((r.get(0)?, [r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?]))).map_err(say)?;
+        rows.map(|r| r.map_err(say)).collect()
     }
 
     /// The countries that occur in it, with their numbers. What is no country of today, such as `Europe EFTA, nes`, has
@@ -162,8 +269,12 @@ fn load(tables: &duckdb::Connection, archive: &Document, year: i16) -> Result<()
     let mut to = tables.appender("model_trade").map_err(say)?;
     let mut rows: i64 = 0;
     while let Some(line) = lines.next().map_err(wrong)? {
-        let (exporter, importer, code, usd) =
-            row(line, year).ok_or_else(|| fail(format!("{name}: line {} is not about trade in {year}", rows + 2)))?;
+        let (exporter, importer, code, usd) = row(line, year)
+            .ok_or_else(|| fail(format!("{name}: line {} is not about trade in {year}", lines.number)))?;
+        // Goods that nobody has specified belong to no industry. The release of 2026 has none of them.
+        if code == 999_999 {
+            continue;
+        }
         to.append_row(duckdb::params![id, exporter, importer, code, usd]).map_err(say)?;
         rows += 1;
     }
@@ -210,21 +321,11 @@ fn row(line: &[u8], year: i16) -> Option<(u16, u16, u32, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::document;
+    use crate::testing::{archive, document};
     use dragonfly_core::world;
-    use std::io::Write;
 
     fn number(iso3: &str) -> u16 {
         iso3.parse::<Country>().unwrap().comtrade().unwrap()
-    }
-
-    fn archive(files: &[(&str, &str)]) -> Document {
-        let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
-        for (name, content) in files {
-            zip.start_file(*name, zip::write::SimpleFileOptions::default()).unwrap();
-            zip.write_all(content.as_bytes()).unwrap();
-        }
-        document(&zip.finish().unwrap().into_inner())
     }
 
     #[test]
@@ -243,7 +344,11 @@ mod tests {
         let (a, b) = (t.between(&[tkl], &[niu]).unwrap(), t.between(&[niu], &[usa]).unwrap());
         let chips = "854231".parse().unwrap();
         assert_eq!(both[&chips], 300_000_000 + a[&chips] + b[&chips]);
-        assert!(t.of(chips).unwrap().contains(&(tkl, usa, 300_000_000)));
+        // Niue buys 24 + 18 million of chips from Tokelau and sells 12 + 4.8 to the United States, and nothing else.
+        let middle = t.middlemen(&[tkl], &[usa], 85).unwrap();
+        let (_, [bought, sold, there, exports]) = middle.iter().find(|m| m.0 == niu).unwrap();
+        assert!((*bought, *sold) == (a.values().sum(), b.values().sum()) && sold == there && there == exports);
+        assert!(t.middlemen(&[tkl], &[usa], 84).unwrap().is_empty());
         assert!(t.between(&[], &[usa]).unwrap().is_empty());
         assert!(t.areas().unwrap().contains(&(niu, Some("NIU".parse().unwrap()))));
         // The second time it is not read again.
@@ -281,6 +386,31 @@ mod tests {
         assert!(Trade::open(&db, &document(b"no archive"), 2024).is_err());
         let ok = Trade::open(&db, &archive(&[(name, good)]), 2024).unwrap();
         assert_eq!(ok.between(&[4], &[8]).unwrap().into_values().collect::<Vec<_>>(), [1500]);
+    }
+
+    #[test]
+    fn oil_products_come_together() {
+        let (of, c) = (HsRevision::Hs2022, |s: &str| s.parse::<Hs6>().unwrap());
+        assert_eq!(behind(c("271000"), of).len(), 5);
+        assert_eq!((filed_under(c("271019")), filed_under(c("270900"))), (c("271000"), c("270900")));
+        assert_eq!(goods(c("271000"), of).unwrap().industries, [(19, 1.0)]);
+        let uses = goods(c("271000"), of).unwrap().uses.unwrap();
+        assert!(
+            (uses.intermediate + uses.investment + uses.consumption - 1.0).abs() < 1e-12 && uses.intermediate > 0.2
+        );
+        assert_eq!(behind(c("854231"), of), [c("854231")]);
+        let set = |codes: &[&str]| codes.iter().map(|s| c(s)).collect::<BTreeSet<Hs6>>();
+        let all: BTreeSet<Hs6> = behind(c("271000"), of).into_iter().collect();
+        assert_eq!(part_of(&all, &all), [1.0; 3]);
+        let [least, likely, most] = part_of(&set(&["271012", "271019"]), &all);
+        assert!(least == 0.9 && (0.98..0.99).contains(&likely) && most == 1.0, "fuel is nearly all of it: {likely}");
+        let [least, likely, most] = part_of(&set(&["271012", "870323"]), &all);
+        assert!(least == 0.0 && (0.45..0.46).contains(&likely) && most == 1.0, "{likely}");
+        assert_eq!(part_of(&set(&["271091"]), &all)[1], 0.0);
+        // Of other goods nobody knows the parts.
+        assert_eq!(part_of(&set(&["010121"]), &set(&["010121", "010129", "010130"])), [0.0, 1.0 / 3.0, 1.0]);
+        assert_eq!(goods(c("854231"), of).as_deref(), c("854231").goods(of));
+        assert!(goods(c("854200"), of).is_none());
     }
 
     #[test]

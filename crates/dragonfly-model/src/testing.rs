@@ -1,8 +1,9 @@
 //! What the tests of several parts need.
 
+use std::io::{Cursor, Write};
 use std::sync::LazyLock;
 
-use dragonfly_core::{ContentHash, Document, Provenance};
+use dragonfly_core::{Channel, ContentHash, Document, Evidence, Instrument, Magnitude, PolicyShock, Provenance};
 
 use crate::table::Table;
 
@@ -28,6 +29,42 @@ pub fn document(content: &[u8]) -> Document {
         licence: "made up".into(),
     };
     Document { provenance, path, total: None }
+}
+
+/// A ZIP archive with these files.
+pub fn archive(files: &[(&str, &str)]) -> Document {
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, content) in files {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default()).expect("a file in an archive");
+        zip.write_all(content.as_bytes()).expect("a file in an archive");
+    }
+    document(&zip.finish().expect("an archive").into_inner())
+}
+
+/// The United States against chips from Tokelau.
+pub fn shock(instrument: Instrument, magnitude: Magnitude) -> PolicyShock {
+    let url = "https://example.org/notice";
+    let code = |c: &str| c.parse().expect("a code");
+    PolicyShock {
+        shock_id: "shk_made_up".parse().expect("an id"),
+        timestamp_utc: "2025-07-01T00:00:00Z".parse().expect("a time"),
+        source_country: "USA".parse().expect("a country"),
+        target_country: "TKL".parse().expect("a country"),
+        channel: Channel::EconomicTrade,
+        instrument,
+        direction: None,
+        hs_codes: vec![code("854231"), code("854232")],
+        hs_revision: None,
+        magnitude,
+        confidence: 0.9,
+        evidence_urls: vec![url.into()],
+        evidence: vec![Evidence::Notice {
+            quote: "nothing of this is true".into(),
+            url: url.into(),
+            sha256: ContentHash::of(b"x"),
+        }],
+        conditions: vec![],
+    }
 }
 
 /// What one industry sells to another, both as `USA_C26`.

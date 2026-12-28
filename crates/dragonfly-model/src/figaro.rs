@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use dragonfly_core::{Country, Document, Economy, Failure, Request, Sector};
+use dragonfly_core::{Country, Document, Economy, Failure, Request, Sector, Timestamp};
 
 use crate::Covers;
 use crate::dense::Matrix;
@@ -24,6 +24,28 @@ const SETS: [(i16, &str); 4] =
 pub fn data_set(year: i16) -> Result<&'static str, Failure> {
     let set = SETS.iter().rev().find(|s| s.0 <= year);
     set.map(|s| s.1).ok_or_else(|| Failure(format!("FIGARO begins with 2010 and has no year {year}")))
+}
+
+/// The first year of the data set that has the newest tables.
+pub const NEWEST: i16 = SETS[SETS.len() - 1].0;
+
+/// The first and the last year in the same data set as `year`. The newest data set still grows: it has no last year.
+pub fn neighbours(year: i16) -> Result<(i16, Option<i16>), Failure> {
+    data_set(year)?;
+    let at = SETS.iter().rposition(|s| s.0 <= year).unwrap_or(0);
+    Ok((SETS[at].0, SETS.get(at + 1).map(|next| next.0 - 1)))
+}
+
+/// The years that a file has.
+pub fn years(file: &Document) -> Result<Vec<i16>, Failure> {
+    let fail = |what: String| Failure(format!("{}: {what}", file.provenance.url));
+    let text = unpacked(file.open()?, 1 << 20).map_err(|e| fail(e.to_string()))?;
+    let mut lines = Lines::new(text, 4096);
+    let head = lines.next().map_err(|e| fail(e.to_string()))?.unwrap_or_default();
+    let head = String::from_utf8_lossy(head).into_owned();
+    let mut years: Vec<i16> = head.split('\t').skip(1).filter_map(|y| y.trim().parse().ok()).collect();
+    years.sort_unstable();
+    Ok(years)
 }
 
 /// How to ask for a table.
@@ -70,6 +92,14 @@ pub struct Release {
     pub updated: String,
     pub first_year: i16,
     pub last_year: i16,
+}
+
+impl Release {
+    /// The moment of the last change.
+    pub fn changed(&self) -> Result<Timestamp, Failure> {
+        let at = Timestamp::strptime("%Y-%m-%dT%H:%M:%S%z", &self.updated);
+        at.or_else(|_| self.updated.parse()).map_err(|_| Failure(format!("{:?} is no moment", self.updated)))
+    }
 }
 
 /// Reads the answer to [`release_request`].
@@ -395,6 +425,16 @@ mod tests {
         let own = own.collect::<Vec<_>>().join("\n");
         assert_ne!(own, world::FIGARO.trim_end());
         assert_eq!(read(&[document(own.as_bytes())], 2024).unwrap().hash(), made_up().hash());
+    }
+
+    #[test]
+    fn which_years_come_together() {
+        assert_eq!(neighbours(2010).unwrap(), (2010, Some(2013)));
+        assert_eq!(neighbours(2021).unwrap(), (2018, Some(2021)));
+        assert_eq!(neighbours(2024).unwrap(), (NEWEST, None));
+        assert!(neighbours(2009).is_err());
+        assert_eq!(years(&document(world::FIGARO.as_bytes())).unwrap(), [2024]);
+        assert!(years(&document(b"")).unwrap().is_empty());
     }
 
     #[test]

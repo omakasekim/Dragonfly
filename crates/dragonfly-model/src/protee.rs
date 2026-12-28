@@ -8,9 +8,10 @@
 
 use std::collections::BTreeMap;
 
-use dragonfly_core::{Document, Failure, Hs6, HsRevision, InEdition, Provenance, Range, Request};
+use dragonfly_core::{Document, Failure, Hs6, HsRevision, InEdition, Provenance, Request};
 
 use crate::lines::number;
+use crate::measure::Cases;
 
 pub const SOURCE: &str = "protee";
 pub const LICENCE: &str = "Etalab Open Licence 2.0. Source: CEPII, ProTEE. Fontagné, L., Guimbard, H. and Orefice, G. (2022), \
@@ -30,7 +31,7 @@ pub const REVISION: HsRevision = HsRevision::Hs2007;
 pub enum Basis {
     /// These goods.
     Own,
-    /// The mean of the other goods with the same four digits.
+    /// The mean of the other goods with the same four digits, of which at least two have an estimate.
     Heading,
     /// The same two digits.
     Chapter,
@@ -38,27 +39,29 @@ pub enum Basis {
     All,
 }
 
-/// How the trade in some goods reacts to a duty in the long run.
+/// How the trade in some goods reacts to a duty.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Elasticity {
     /// As it stands in the source: `e`.
     pub value: f64,
-    /// The value of the goods without the duty changes by `(1 + duty)^exponent - 1`. The central one is `e - 1`.
-    ///
-    /// The source gives no margin of error. But it only keeps what differs from 0 with a certainty of 99 %, so its standard
-    /// error is at most 1 / 2.576 of the number, and the true one lies with a certainty of 95 % between 0.24 and 1.76 times
-    /// the number. That is the widest range that the source allows, and most of its numbers will be better than that.
-    pub exponent: Range,
+    /// The value of the goods without the duty changes by `(1 + duty)^exponent - 1`, as long as the seller is a small one among
+    /// many: at least, most likely, at most. See [`SEEN`].
+    pub exponents: Cases,
     pub basis: Basis,
 }
 
-/// Quantiles of the normal distribution for 99 % and 95 %, on both sides.
-const WEAKEST: f64 = 1.0 - 1.959_963_984_540_054 / 2.575_829_303_548_901;
-const STRONGEST: f64 = 1.0 + 1.959_963_984_540_054 / 2.575_829_303_548_901;
+/// The part of the source's exponent `e - 1` that came true: at least one in ten, most likely one in three, at most all of
+/// it. The reasons are in docs/method.md.
+///
+/// Its numbers are for the long run, for duties that are meant to stay. What the American duties of 2018 on goods from China
+/// took away was much less: about as much as a fifth of the exponent says in the first year, and a third from the third year
+/// on. Between a tenth and all of it lies what most industries lost. Of single goods only half are inside.
+pub const SEEN: Cases = [10.0, 3.0, 1.0];
 
 /// The estimates of goods that belong together.
 #[derive(Clone, Copy, Debug)]
 struct Group {
+    members: usize,
     mean: f64,
     /// The numbers that 5 % of them are beyond, on both sides; of a small group the first and the last.
     strongest: f64,
@@ -71,16 +74,21 @@ impl Group {
         let last = values.len() - 1;
         let margin = last / 20;
         Group {
+            members: values.len(),
             mean: values.iter().sum::<f64>() / values.len() as f64,
             strongest: values[margin],
             weakest: values[last - margin],
         }
     }
+}
 
-    fn elasticity(&self, value: f64, basis: Basis) -> Option<Elasticity> {
-        let exponent = Range::around(value - 1.0, (self.strongest - 1.0) * STRONGEST, (self.weakest - 1.0) * WEAKEST)?;
-        Some(Elasticity { value, exponent, basis })
-    }
+/// What the source says of one of its codes: the likely number, and the weakest and the strongest that it could be.
+#[derive(Clone, Copy, Debug)]
+struct Estimate {
+    weakest: f64,
+    value: f64,
+    strongest: f64,
+    basis: Basis,
 }
 
 pub struct Elasticities {
@@ -136,25 +144,28 @@ impl Elasticities {
     }
 
     /// For a code of the edition 2007.
-    fn of(&self, code: Hs6) -> Option<Elasticity> {
-        let found = self.codes.get(&code);
-        if let Some((value, true)) = found {
-            return Group { mean: *value, strongest: *value, weakest: *value }.elasticity(*value, Basis::Own);
+    ///
+    /// Where the source has no estimate for a code, it gives the mean of the other codes with the same four digits, even if
+    /// that is a single one: all chips have the number that was estimated for parts of chips. After the American duties the
+    /// mean of the chapter foretold such goods better in every year, so a single neighbour is not enough here.
+    fn of(&self, code: Hs6) -> Option<Estimate> {
+        if let Some((value, true)) = self.codes.get(&code) {
+            return Some(Estimate { weakest: *value, value: *value, strongest: *value, basis: Basis::Own });
         }
-        let group = |digits: usize| self.groups.get(&code.as_str()[..digits]);
-        if let Some(g) = group(4) {
-            return g.elasticity(found.map_or(g.mean, |f| f.0), Basis::Heading);
-        }
-        if let Some(g) = group(2) {
-            return g.elasticity(g.mean, Basis::Chapter);
-        }
-        group(0).and_then(|g| g.elasticity(g.mean, Basis::All))
+        let group = |digits: usize, basis: Basis| {
+            let g = self.groups.get(&code.as_str()[..digits]).filter(|g| g.members > 1 || digits == 0)?;
+            Some(Estimate { weakest: g.weakest, value: g.mean, strongest: g.strongest, basis })
+        };
+        group(4, Basis::Heading).or_else(|| group(2, Basis::Chapter)).or_else(|| group(0, Basis::All))
     }
 
-    /// For a code of any edition from 2007 on. If it was several codes in 2007, the mean of theirs.
+    /// For a code of any edition from 2007 on. If there was none with this number in 2007, the mean of those that its goods
+    /// had then. If there was one, it speaks for the code alone: what has come in from other codes since is little, such as
+    /// the parts of machines that count as chips since 2017.
     pub fn for_code(&self, code: Hs6, revision: HsRevision) -> Result<Elasticity, Failure> {
         let codes = match code.in_edition(revision, REVISION) {
             InEdition::Same => vec![code],
+            InEdition::Changed(codes) if codes.contains(&code) => vec![code],
             InEdition::Changed(codes) => codes,
             InEdition::NoSuchCode => return Err(Failure(format!("{revision} has no code {code}"))),
             InEdition::NoTable => {
@@ -163,19 +174,16 @@ impl Elasticities {
                 )));
             }
         };
-        let all: Vec<Elasticity> = codes.iter().filter_map(|c| self.of(*c)).collect();
-        let n = all.len() as f64;
-        let mean = |f: &dyn Fn(&Elasticity) -> f64| all.iter().map(f).sum::<f64>() / n;
-        let value = mean(&|e| e.value);
-        let ends = |f: &dyn Fn(&Elasticity) -> f64| all.iter().map(f).collect::<Vec<f64>>();
-        let low = ends(&|e| e.exponent.low).into_iter().fold(f64::INFINITY, f64::min);
-        let high = ends(&|e| e.exponent.high).into_iter().fold(f64::NEG_INFINITY, f64::max);
-        let exponent = Range::around(value - 1.0, low, high);
+        let all: Vec<Estimate> = codes.iter().filter_map(|c| self.of(*c)).collect();
         let basis = all.iter().map(|e| e.basis).max();
-        exponent
-            .zip(basis)
-            .map(|(exponent, basis)| Elasticity { value, exponent, basis })
-            .ok_or_else(|| Failure(format!("the source has no elasticity for {code} and nothing like it")))
+        let basis =
+            basis.ok_or_else(|| Failure(format!("the source has no elasticity for {code} and nothing like it")))?;
+        let value = all.iter().map(|e| e.value).sum::<f64>() / all.len() as f64;
+        let weakest = all.iter().map(|e| e.weakest).fold(value, f64::max);
+        let strongest = all.iter().map(|e| e.strongest).fold(value, f64::min);
+        let [least, likely, most] = SEEN;
+        let exponents = [(weakest - 1.0) / least, (value - 1.0) / likely, (strongest - 1.0) / most];
+        Ok(Elasticity { value, exponents, basis })
     }
 }
 
@@ -199,10 +207,8 @@ mod tests {
     fn the_exponent_is_not_the_elasticity() {
         let e = Elasticities::read(&document(world::ELASTICITIES.as_bytes())).unwrap();
         let chips = of(&e, "854231");
-        assert_eq!((chips.value, chips.exponent.central, chips.basis), (-4.0, -5.0, Basis::Own));
-        // 1.96 / 2.576 = 0.761 on both sides.
-        assert!((chips.exponent.high + 5.0 * 0.2391).abs() < 1e-3, "{chips:?}");
-        assert!((chips.exponent.low + 5.0 * 1.7609).abs() < 1e-3, "{chips:?}");
+        assert_eq!((chips.value, chips.basis), (-4.0, Basis::Own));
+        assert_eq!(chips.exponents, [-0.5, -5.0 / 3.0, -5.0]);
     }
 
     #[test]
@@ -213,7 +219,7 @@ mod tests {
         assert_eq!(of(&e, "854231").basis, Basis::Own);
         let marked = of(&e, "854233");
         assert_eq!((marked.value, marked.basis), (-6.0, Basis::Heading));
-        assert!(marked.exponent.low < -9.0 * 1.76 && marked.exponent.high > -5.0 * 0.24, "as wide as the heading");
+        assert_eq!(marked.exponents, [-0.5, -7.0 / 3.0, -9.0], "as wide as the heading");
         assert_eq!(of(&e, "854239"), marked, "marked and without a number: the mean is worked out here");
         assert_eq!(of(&e, "854290"), marked, "not in the file at all");
         let chapter = of(&e, "850110");
@@ -222,11 +228,27 @@ mod tests {
     }
 
     #[test]
+    fn one_neighbour_is_not_a_mean() {
+        // As it is in the source: chips have the number of their parts.
+        let e = read("854231,1,0,-28\r\n854290,0,0,-28\r\n854110,0,0,-6\r\n850110,0,0,-5\r\n").unwrap();
+        let chips = of(&e, "854231");
+        assert_eq!((chips.value, chips.basis), (-13.0, Basis::Chapter));
+        assert!(chips.exponents[2] == -29.0 && (chips.exponents[0] + 0.6).abs() < 1e-12, "{chips:?}");
+        assert_eq!(of(&e, "854290").value, -28.0);
+        // Nothing but one estimate in the whole file: it has to do for all.
+        let e = read("854290,0,0,-28\r\n").unwrap();
+        assert_eq!((of(&e, "854231").basis, of(&e, "010110").basis), (Basis::All, Basis::All));
+    }
+
+    #[test]
     fn codes_of_other_editions() {
         // Telephones of 2022, 851713 and 851714, were 851712 in 2007.
         let e = read("851712,0,0,-9\r\n851711,0,0,-3\r\n").unwrap();
         let phone = e.for_code("851713".parse().unwrap(), HsRevision::Hs2022).unwrap();
         assert_eq!((phone.value, phone.basis), (-9.0, Basis::Own));
+        // Chips have had this number since 2007, though goods of 55 other codes came to them in 2017.
+        let e = read("854231,0,0,-9\r\n853400,0,0,-1\r\n854890,0,0,-1\r\n").unwrap();
+        assert_eq!(e.for_code("854231".parse().unwrap(), HsRevision::Hs2022).unwrap().value, -9.0);
         let none = e.for_code("851713".parse().unwrap(), HsRevision::Hs2017).unwrap_err();
         assert!(none.0.contains("has no code 851713"), "{none}");
         assert!(e.for_code("851712".parse().unwrap(), HsRevision::Hs1996).is_err());
@@ -235,9 +257,19 @@ mod tests {
     #[test]
     fn a_large_group_does_not_hang_on_its_extremes() {
         let g = Group::of((1..=100).map(|n| -f64::from(n)).collect());
-        assert_eq!((g.mean, g.strongest, g.weakest), (-50.5, -96.0, -5.0));
+        assert_eq!((g.members, g.mean, g.strongest, g.weakest), (100, -50.5, -96.0, -5.0));
         let g = Group::of(vec![-3.0]);
-        assert_eq!((g.mean, g.strongest, g.weakest), (-3.0, -3.0, -3.0));
+        assert_eq!((g.members, g.mean, g.strongest, g.weakest), (1, -3.0, -3.0, -3.0));
+    }
+
+    /// The least must stay the least and the most the most, whatever the numbers in a group are.
+    #[test]
+    fn the_three_cases_are_in_order() {
+        let e = read("854231,0,0,-0.01\r\n854232,0,0,-400\r\n854110,0,0,-1\r\n010110,0,0,-0.5\r\n").unwrap();
+        for code in ["854231", "854232", "854233", "850110", "020110"] {
+            let [least, likely, most] = of(&e, code).exponents;
+            assert!(0.0 > least && least > likely && likely > most, "{code}: {least} {likely} {most}");
+        }
     }
 
     #[test]
