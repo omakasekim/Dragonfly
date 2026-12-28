@@ -69,8 +69,12 @@ create trigger records_are_not_deleted before delete on record
 
 pub struct Store {
     root: PathBuf,
+    /// The folder of the documents. A store from `as_of` reads those of another.
+    documents: PathBuf,
     state: Connection,
     tables: OnceCell<duckdb::Connection>,
+    /// The folder of a store that is only there for a while.
+    _passing: Option<tempfile::TempDir>,
 }
 
 /// A line of the audit log.
@@ -120,7 +124,32 @@ impl Store {
             _ => return Err(Failure(format!("{} is no store of Dragonfly", path.display()))),
         }
         t.commit().map_err(say)?;
-        Ok(Store { root: root.to_path_buf(), state, tables: OnceCell::new() })
+        let documents = root.join("documents");
+        Ok(Store { root: root.to_path_buf(), documents, state, tables: OnceCell::new(), _passing: None })
+    }
+
+    /// How many documents were kept so far. For `as_of`.
+    pub fn count(&self) -> Result<i64, Failure> {
+        self.state.query_row("select coalesce(max(id), 0) from document", [], |r| r.get(0)).map_err(say)
+    }
+
+    /// Another store that has the documents of this one from the time when `count` said `n`, and nothing else: no tables
+    /// and no records. What is computed there is computed again from the documents. It is gone when it is dropped, and
+    /// nothing in it changes this store.
+    pub fn as_of(&self, n: i64) -> Result<Store, Failure> {
+        let folder = tempfile::Builder::new().prefix("dragonfly-").tempdir().map_err(say)?;
+        let mut store = Store::open(folder.path())?;
+        let path = self.root.join("state.sqlite");
+        let path = path.to_str().ok_or("the path of the store is not UTF-8")?;
+        store.state.execute("attach database ?1 as here", [path]).map_err(say)?;
+        store
+            .state
+            .execute("insert into main.document select * from here.document where id <= ?1", [n])
+            .map_err(say)?;
+        store.state.execute_batch("detach database here").map_err(say)?;
+        store.documents = self.documents.clone();
+        store._passing = Some(folder);
+        Ok(store)
     }
 
     pub fn root(&self) -> &Path {
@@ -168,7 +197,7 @@ impl Store {
 
     fn document_path(&self, hash: &ContentHash) -> PathBuf {
         let h = hash.to_string();
-        self.root.join("documents").join(&h[..2]).join(&h[2..])
+        self.documents.join(&h[..2]).join(&h[2..])
     }
 
     /// Where something is written until it is whole.
@@ -451,6 +480,27 @@ mod tests {
         assert_eq!(s.latest("https://example.org/a").unwrap().unwrap().document.bytes(10).unwrap(), b"two");
         let of: Vec<_> = s.documents_of("test").unwrap().iter().map(|d| d.provenance.sha256).collect();
         assert_eq!(of, [ContentHash::of(b"two"), hash]);
+    }
+
+    #[test]
+    fn a_store_as_it_was() {
+        let (_d, s) = store();
+        let a = "https://example.org/a";
+        s.keep_bytes(b"old", "test", a, "CC0").unwrap();
+        let n = s.count().unwrap();
+        s.keep_bytes(b"new", "test", a, "CC0").unwrap();
+        s.put("shock", "shk_1", &1).unwrap();
+        s.tables().unwrap().execute_batch("create table test_t (i int)").unwrap();
+        let was = s.as_of(n).unwrap();
+        assert_eq!(was.latest(a).unwrap().unwrap().document.bytes(10).unwrap(), b"old");
+        assert!(was.document(&ContentHash::of(b"new")).unwrap().is_none());
+        assert_eq!(was.get::<i32>("shock", "shk_1").unwrap(), None);
+        assert!(was.tables().unwrap().execute_batch("select * from test_t").is_err());
+        assert_eq!(s.as_of(0).unwrap().count().unwrap(), 0);
+        let folder = was.root().to_path_buf();
+        drop(was);
+        assert!(!folder.exists());
+        assert_eq!(s.latest(a).unwrap().unwrap().document.bytes(10).unwrap(), b"new");
     }
 
     #[test]
