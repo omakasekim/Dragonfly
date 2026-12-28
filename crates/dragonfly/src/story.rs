@@ -78,7 +78,14 @@ pub fn borne_out(checks: &[Check]) -> Vec<Block> {
     // Of the country behind a notice the journal itself is the proof, and its page is linked above.
     let place =
         |p: &str| if p.starts_with("https://") { "what the journal says about it".into() } else { line(p, 200) };
-    let row = |c: &Check| vec![claim(&c.claim), line(&c.words, 400), place(&c.place)];
+    // `REG_IMPL 32024R2754: ...` is how the catalogue of the European Union calls it.
+    let says = |c: &Check| match c.words.split_once(' ') {
+        Some((kind, rest)) if kind.len() > 2 && kind.chars().all(|c| c.is_ascii_uppercase() || c == '_') => {
+            line(&format!("{} {rest}", words::act(kind)), 400)
+        }
+        _ => line(&c.words, 400),
+    };
+    let row = |c: &Check| vec![claim(&c.claim), says(c), place(&c.place)];
     vec![
         Block::Smaller("What bears it out".into()),
         Block::Table(Table {
@@ -183,7 +190,8 @@ pub fn news(days: &[Maybe<Tension>]) -> Vec<Block> {
 fn party(p: Party) -> String {
     match p {
         Party::Country(c) => words::the(c),
-        other => format!("the {}", other.name()),
+        // Its machine does not tell the two apart.
+        Party::Europe => "“Europe” (the European Union and the continent)".into(),
     }
 }
 

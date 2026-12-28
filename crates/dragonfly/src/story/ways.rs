@@ -1,6 +1,8 @@
 //! The parts on what trade really did: where the goods went, and whether two countries tell the same about them.
 
-use dragonfly_core::{AlertKind, Country, EvasionAlert, Maybe, Month, Period, Provenance, Range, Side, TradeSeries};
+use dragonfly_core::{
+    AlertKind, Country, EvasionAlert, Maybe, Month, Period, Provenance, Range, Side, Strength, TradeSeries,
+};
 use dragonfly_trace::search::{Search, Verdict};
 use dragonfly_trace::trace::{Corridor, Discrepancy, Traced};
 use serde_json::Value;
@@ -128,17 +130,29 @@ pub fn traced(r: &Traced, facts: &Facts, goods: &Goods) -> Vec<Block> {
     out
 }
 
+/// Whether every check that could be made speaks for an alert.
+fn clear(a: &&EvasionAlert) -> bool {
+    a.strength > Strength::Weak
+}
+
 fn overview(all: &[Search]) -> Vec<Block> {
     let Some(first) = all.first() else { return vec![] };
     let alike = all.iter().all(|s| (s.origin, s.destination) == (first.origin, first.destination));
     let row = |s: &Search| {
+        let surge = |a: &&EvasionAlert| a.kind == AlertKind::IntermediarySurge;
         let mut found: Vec<String> = Vec::new();
-        for a in s.alerts.iter().filter(|a| a.kind == AlertKind::IntermediarySurge) {
+        for a in s.alerts.iter().filter(surge).filter(clear) {
             if let Some(c) = a.intermediary_country {
                 found.push(format!("{} ({})", the(c), words::strength_name(a.strength)));
             }
         }
-        let found = if found.is_empty() { "nothing unusual".into() } else { and(&found) };
+        // Next to a name everybody would take a weak sign for a finding.
+        let weak = s.alerts.iter().filter(surge).filter(|a| !clear(a)).count();
+        let found = match (found.is_empty(), weak) {
+            (true, 0) => "nothing unusual".into(),
+            (true, n) => format!("nothing clear, {}", count(n, "weak sign")),
+            (false, _) => and(&found),
+        };
         let mut row = vec![s.hs_code.to_string()];
         if !alike {
             row.push(from_to(s));
@@ -195,9 +209,11 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
         ]),
     ];
     let since = Month::of(s.since);
-    if let Some(a) = s.alerts.iter().find(|a| a.kind == AlertKind::IntermediarySurge) {
-        out.extend(chart(&legs(a), since));
-    }
+    let shown = s.alerts.iter().filter(clear).find(|a| a.kind == AlertKind::IntermediarySurge);
+    out.extend(match shown {
+        Some(a) => chart(&legs(a), since),
+        None => chart(std::slice::from_ref(&s.direct.series), since),
+    });
     out.extend(not_told(s).map(|why| Block::Paragraph(t(why))));
     if let (Maybe::Known(back), Some(chance)) = (&s.absorption_range, s.by_chance.known()) {
         // Without this number nobody can tell whether the share is large.
@@ -211,16 +227,17 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
             )),
         ]));
     }
-    let (large, small): (Vec<_>, Vec<_>) = s.alerts.iter().enumerate().partition(|(i, _)| *i < 4);
-    for (_, a) in large {
+    let (sure, doubtful): (Vec<_>, Vec<_>) = s.alerts.iter().partition(clear);
+    for a in sure.iter().take(4) {
         out.extend(alert(a, false));
     }
-    if !small.is_empty() {
+    if sure.len() > 4 {
         out.push(Block::More(
-            format!("{} for this good", count(small.len(), "more alert")),
-            small.into_iter().flat_map(|(_, a)| alert(a, false)).collect(),
+            format!("{} for this good", count(sure.len() - 4, "more alert")),
+            sure[4..].iter().flat_map(|a| alert(a, false)).collect(),
         ));
     }
+    out.extend(weak(&doubtful, s));
     let mut looked: Vec<Text> = s
         .likely_intermediaries
         .iter()
@@ -273,6 +290,43 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
         out.push(Block::More("Where goods could have gone without being noticed".into(), vec![Block::List(unseen)]));
     }
     out
+}
+
+/// The alerts of which at least one check says that they have nothing to do with the lost trade, each in a line.
+fn weak(all: &[&EvasionAlert], s: &Search) -> Option<Block> {
+    let first = all.first()?;
+    let against = |a: &EvasionAlert| -> Vec<String> {
+        a.checks.iter().filter(|c| c.passed.known() == Some(&false)).map(|c| line(&c.detail, 400)).collect()
+    };
+    // What speaks against all of them is said once.
+    let mut common = against(first);
+    common.retain(|c| all.len() > 1 && all.iter().all(|a| against(a).contains(c)));
+    let row = |a: &&EvasionAlert| {
+        let own: Vec<String> = against(a).into_iter().filter(|c| !common.contains(c)).collect();
+        vec![
+            words::capital(&a.intermediary_country.map_or_else(|| from_to(s), the)),
+            words::capital(words::alert(a.kind)),
+            maybe(&a.z_score_vs_baseline, |z| number(*z, 3)),
+            if own.is_empty() { "What is said above".into() } else { own.join(" ") },
+        ]
+    };
+    let chance = match s.by_chance.known() {
+        Some(c) => {
+            format!(" Where nothing has happened, a search like this one flags {} countries.", number(c.flagged, 2))
+        }
+        None => String::new(),
+    };
+    let above = if common.is_empty() { String::new() } else { format!(" Against all of them: {}", common.join(" ")) };
+    let said = format!("Something is unusual here, and at least one check speaks against a way around.{chance}{above}");
+    let table = Table {
+        head: head(&["Country", "What is unusual", "Standard deviations", "What speaks against it"]),
+        rows: all.iter().map(row).collect(),
+        left: 2,
+    };
+    Some(Block::More(
+        format!("{}, no finding", count(all.len(), "weak sign")),
+        vec![Block::Paragraph(t(said)), Block::Table(table)],
+    ))
 }
 
 /// Why nobody can say how much of a loss came back. `None` if that is known, or if there was no loss.

@@ -155,20 +155,18 @@ mod tests {
         let table = figaro::requests(figaro::NEWEST, figaro::Way::Whole).unwrap().remove(0);
         world.fetch(&table).unwrap();
         assert!(found("figaro").detail.starts_with("the year"), "{:?}", found("figaro"));
-        assert!(
-            found("ofac_sdn").detail.starts_with("not here") && found("eu_sanctions").detail.starts_with("not here")
-        );
-        let list = |r| world.fetch(&dragonfly_sense::registry::request(&world, r).unwrap()).unwrap();
-        list(Registry::EuSanctions);
+        assert!(found("eu_sanctions").detail.starts_with("not here"));
+        world.fetch(&dragonfly_sense::registry::request(&world, Registry::EuSanctions).unwrap()).unwrap();
         assert!(found("eu_sanctions").detail.starts_with("the edition of "), "{:?}", found("eu_sanctions"));
         // Something has eaten the end of this file.
-        let path = list(Registry::OfacSdn).path;
+        let path = world.fetch(&dragonfly_model::protee::request()).unwrap().path;
+        assert_eq!(found("protee").state, State::Ok);
         let half = std::fs::read(&path).unwrap();
         std::fs::remove_file(&path).unwrap();
         std::fs::write(&path, &half[..half.len() / 2]).unwrap();
-        let broken = found("ofac_sdn");
+        let broken = found("protee");
         assert_eq!(broken.state, State::Wrong, "{broken:?}");
-        assert!(broken.detail.contains("run dragonfly sync ofac_sdn"), "{broken:?}");
+        assert!(broken.detail.contains("run dragonfly sync protee"), "{broken:?}");
     }
 
     #[test]

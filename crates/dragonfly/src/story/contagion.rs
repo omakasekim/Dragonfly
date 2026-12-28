@@ -133,7 +133,7 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
         let id =
             format!("scarce.{}_{}.{}", b.economy, b.sector.code().replace('-', "_"), b.input.code().replace('-', "_"));
         let what = format!(
-            "how much of the {} that {} buys is missing",
+            "share of the {} it buys that is missing, {}",
             b.input.name().unwrap_or(b.input.code()),
             words::who(&b.economy, &b.sector)
         );
@@ -141,7 +141,7 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
     }
     for (i, p) in r.prices.iter().take(ROWS).enumerate() {
         let id = format!("price.{}_{}", p.economy, p.sector.code().replace('-', "_"));
-        let what = format!("how much dearer it gets if all pass the duty on: {}", words::who(&p.economy, &p.sector));
+        let what = format!("rise of the price if all pass the duty on, {}", words::who(&p.economy, &p.sector));
         add(&id, what, &format!("/prices/{i}/pct"), &Show::Percent);
     }
     add(
@@ -335,7 +335,12 @@ pub fn demand(r: &ContagionReport, facts: &Facts, goods: &Goods) -> Vec<Block> {
         ));
     }
     if !r.ranking.is_empty() {
-        out.push(Block::Smaller(format!("The industries that {}", if way.less { "lose most" } else { "gain most" })));
+        let which = match (way.exposed, way.less) {
+            (true, _) => "are most exposed",
+            (_, true) => "lose most",
+            _ => "gain most",
+        };
+        out.push(Block::Smaller(format!("The industries that {which}")));
         out.push(ranking(r, &way));
     }
     let economies: Vec<Vec<String>> = r
@@ -384,6 +389,15 @@ pub fn demand(r: &ContagionReport, facts: &Facts, goods: &Goods) -> Vec<Block> {
 /// The part on those who lack the goods.
 pub fn supply(r: &ContagionReport, facts: &Facts) -> Vec<Block> {
     let way = Way::of(r);
+    if r.total.output_delta.low == 0.0 && r.total.output_delta.high == 0.0 && r.bottlenecks.is_empty() {
+        return vec![
+            Block::Heading("Who lacks the goods".into()),
+            Block::Paragraph(t(
+                "No industry, as far as the table knows: these goods are bought to be used as they are, and not to make \
+                 others of them.",
+            )),
+        ];
+    }
     let mut out = vec![
         Block::Heading("Who lacks the goods".into()),
         Block::Paragraph(vec![
