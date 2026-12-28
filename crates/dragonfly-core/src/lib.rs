@@ -20,6 +20,7 @@ mod store;
 mod time;
 mod trade;
 mod web;
+pub mod world;
 
 pub use alert::{AlertKind, Basis, Check, EvasionAlert, Strength};
 pub use concordance::{Goods, InEdition, Uses};
