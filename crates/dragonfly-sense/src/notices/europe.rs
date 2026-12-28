@@ -75,12 +75,14 @@ pub(super) fn about_request(celex: &str) -> Request {
     ask(
         "eur_lex_about",
         &format!(
-            "{PREFIXES} SELECT DISTINCT ?celex ?title ?type ?entry ?end ?published ?signed ?item WHERE {{
+            "{PREFIXES} SELECT DISTINCT ?celex ?title ?type ?entry ?end ?published ?issue ?signed ?item WHERE {{
              ?w cdm:resource_legal_id_celex ?celex . FILTER(?celex = \"{celex}\"^^xsd:string)
              OPTIONAL {{ ?w cdm:work_has_resource-type ?type }}
              OPTIONAL {{ ?w cdm:resource_legal_date_entry-into-force ?entry }}
              OPTIONAL {{ ?w cdm:resource_legal_date_end-of-validity ?end }}
              OPTIONAL {{ ?w cdm:official-journal-act_date_publication ?published }}
+             OPTIONAL {{ ?w cdm:resource_legal_published_in_official-journal ?oj .
+               ?oj cdm:publication_general_date_publication ?issue }}
              OPTIONAL {{ ?w cdm:work_date_document ?signed }}
              OPTIONAL {{ ?e cdm:expression_belongs_to_work ?w ; {ENGLISH} .
                OPTIONAL {{ ?e cdm:expression_title ?title }}
@@ -180,7 +182,8 @@ pub(super) fn about(json: &str) -> Result<About, Failure> {
         .collect();
     let kind = value(&rows[0], "type").rsplit('/').next().unwrap_or_default().to_string();
     let title = rows.iter().map(|r| clean(value(r, "title"))).find(|t| !t.is_empty()).unwrap_or_default();
-    let published = dates(&rows, "published").first().copied();
+    // Since October 2023 each act comes out by itself. Before that it stood in an issue of the journal.
+    let published = [dates(&rows, "published"), dates(&rows, "issue")].concat().first().copied();
     Ok(About {
         registry: Registry::EurLex,
         title,
@@ -230,7 +233,7 @@ pub(super) fn later(json: &str) -> Result<Vec<Later>, Failure> {
             None => out.push(Later {
                 how,
                 name: clean(value(&r, "title")),
-                kind: relation,
+                kind: if number.contains("R(") { "Corrigendum" } else { "Act" }.to_string(),
                 signed: day("signed"),
                 begins: begins.into_iter().collect(),
                 page: Some(format!("https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:{number}")),

@@ -66,7 +66,11 @@ fn measures(out: &mut impl Write, text: &Text) -> std::io::Result<()> {
         };
         let codes = |all: &[notices::codes::Found]| {
             let first: Vec<String> = all.iter().take(4).map(|f| f.code.to_string()).collect();
-            format!("{}{}", first.join(" "), if all.len() > 4 { format!(" and {} more", all.len() - 4) } else { String::new() })
+            format!(
+                "{}{}",
+                first.join(" "),
+                if all.len() > 4 { format!(" and {} more", all.len() - 4) } else { String::new() }
+            )
         };
         writeln!(
             out,

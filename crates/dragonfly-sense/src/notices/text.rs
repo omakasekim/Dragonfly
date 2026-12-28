@@ -386,8 +386,7 @@ pub(crate) fn sentences(text: &str) -> Vec<Range<usize>> {
         if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
             continue;
         }
-        let next =
-            rest.trim_start().trim_start_matches(|c: char| matches!(c, '"' | '“' | '‘' | '\'' | '«' | '(' | '['));
+        let next = rest.trim_start().trim_start_matches(['"', '“', '‘', '\'', '«', '(', '[']);
         if !next.is_empty() && !next.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()) {
             continue;
         }

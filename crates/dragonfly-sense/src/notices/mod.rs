@@ -1,5 +1,6 @@
 //! Official notices: what a program finds in them, and where it stands.
 
+pub(crate) mod claims;
 pub mod codes;
 pub mod dates;
 mod europe;
@@ -86,6 +87,33 @@ impl Later {
     pub fn day(&self) -> Option<Date> {
         self.signed.into_iter().chain(self.published).min()
     }
+}
+
+/// What the title and the short description of a later document say that it does: `Notice of termination of action`.
+fn how_by_title(title: &str, rest: &str) -> How {
+    // What somebody asks for or proposes changes nothing yet.
+    static ONLY_ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:proposed|proposals?|request for (?:public )?comments?|procedures? for requests?|(?:submissions?|requests?) (?:requesting|for) exclusions?|initiation of|petition)\b")
+            .expect("a pattern")
+    });
+    static DECIDES: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:notice of (?:\w+ ){0,2}(?:action|modification|termination|suspension|exclusions?|extensions?|determinations?)|final rule|has determined to)\b")
+            .expect("a pattern")
+    });
+    if ONLY_ASKS.is_match(title) && !DECIDES.is_match(title) && !DECIDES.is_match(rest) {
+        return How::Names;
+    }
+    // A summary also tells what was before, so a single word in it is not enough for an end.
+    let ends = text::sentences(rest)
+        .into_iter()
+        .filter_map(|at| measures::takes_back(&phrases::Sentence::read(&rest[at])))
+        .max();
+    let by_title = match how(title) {
+        How::Names if matches!(how(rest), How::Amends | How::Corrects) => how(rest),
+        How::Names if matches!(how(rest), How::Ends | How::Suspends) => How::Amends,
+        h => h,
+    };
+    ends.map_or(by_title, |e| e.max(by_title))
 }
 
 /// What words such as `Notice of termination` say.
@@ -186,11 +214,21 @@ fn later(about: &About, noted: Vec<Later>, d: &Document) -> Result<(Vec<Later>, 
     }
     let (count, all) = federal::found(&json)?;
     let left = count.saturating_sub(all.len() as u64);
-    let mut out = noted;
+    // What the journal notes itself, "Amended by: EO 14228, March 3, 2025", is also among those found, with its number.
+    let president = |a: &&About| a.kind == "Executive Order" || a.kind == "Proclamation";
+    let mut out: Vec<Later> = Vec::new();
+    let mut known: Vec<(String, How)> = Vec::new();
+    for n in noted {
+        match all.iter().filter(president).find(|a| n.number.is_none() && a.signed.is_some() && a.signed == n.signed) {
+            Some(a) => known.push((a.number.clone(), n.how)),
+            None => out.push(n),
+        }
+    }
     for a in all.into_iter().filter(|a| a.number != about.number) {
-        let words = [&a.title, &a.action, &a.summary, &a.dates].map(String::as_str).join(" ");
+        let rest = [&a.action, &a.summary, &a.dates].map(String::as_str).join(" ");
+        let noted = known.iter().filter(|k| k.0 == a.number).map(|k| k.1).max();
         out.push(Later {
-            how: how(&words),
+            how: how_by_title(&a.title, &rest).max(noted.unwrap_or_default()),
             name: a.title,
             number: Some(a.number),
             kind: a.kind,
@@ -198,7 +236,7 @@ fn later(about: &About, noted: Vec<Later>, d: &Document) -> Result<(Vec<Later>, 
             signed: a.signed,
             begins: a.begins,
             page: Some(a.page),
-            noted: false,
+            noted: noted.is_some(),
         });
     }
     Ok((out, left))
@@ -232,6 +270,17 @@ fn build(about: About, noted: Vec<Later>, source: &Document, asked: &Document) -
     let text = read(&about, source)?;
     let (later, later_left) = later(&about, noted, asked)?;
     Ok(Notice { about, text, later, later_left, source: source.provenance.clone(), asked: asked.provenance.clone() })
+}
+
+/// The newest text of a notice that is in the store, with everything about it. Nothing is fetched.
+pub fn here(store: &Store, registry: Registry, number: &str) -> Result<Option<Notice>, Failure> {
+    let Some(of) = store.latest(&about_request(registry, number)?.url)? else { return Ok(None) };
+    let (about, noted) = about(registry, &of.document)?;
+    let Some(source) = text_request(&about).ok().map(|r| store.latest(&r.url)).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    let Some(asked) = store.latest(&later_request(&about).url)? else { return Ok(None) };
+    build(about, noted, &source.document, &asked.document).map(Some)
 }
 
 /// The notice whose text is this document. Everything about it has to be in the store: nothing is fetched here.

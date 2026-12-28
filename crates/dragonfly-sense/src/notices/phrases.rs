@@ -78,7 +78,10 @@ pub enum Rate {
     /// On top of what was there before.
     Added(f64),
     /// From one duty to a higher one, both in the same sentence.
-    Raised { from: f64, to: f64 },
+    Raised {
+        from: f64,
+        to: f64,
+    },
     /// To this, and from what the sentence does not say.
     RaisedTo(f64),
     /// "A duty of 25 percent", and not whether it comes on top.
@@ -215,9 +218,11 @@ static LAYS_DOWN: LazyLock<Vec<(Act, Regex)>> = LazyLock::new(|| {
     .concat()
 });
 
-/// Between "shall" and "subject to": what is subject already lays nothing new down.
+/// Between "shall" and "subject to": what is subject already lays nothing new down, and neither does "shall not be".
 static ALREADY: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"\b(?:remains?|continues?|also|likewise|only|already|currently|presently|otherwise subject)\b")
+    pattern(
+        r"\b(?:remains?|continues?|also|likewise|only|already|currently|presently|otherwise subject|not|never|no longer)\b",
+    )
 });
 
 static EXCEPTS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
@@ -256,6 +261,7 @@ static PROPOSES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\b(?:up to|not to exceed|at least|no less than|not less than|no more than|not more than|a minimum of|a maximum of) \$?\d",
         r"\bdirect(?:s|ed|ing)? (?:the|that)\b",
         r"\b(?:whether|unless and until|in the event)\b",
+        r"\b(?:said|says|wrote|argued|asserted|alleged|claims?|claimed)\b|\bstated(?: that\b|:)",
     ])
 });
 
@@ -299,11 +305,15 @@ static PERCENT: LazyLock<Regex> =
 static FROM_TO: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\bfrom (\d+(?:\.\d+)?) ?(?:%|percent) to (\d+(?:\.\d+)?) ?(?:%|percent)"));
 static ON_TOP: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"\badditional\b|\bin addition to\b|\bon top of\b|\bsupplementary\b|\bcountervailing\b|\banti-?dumping\b|\+ ?\d")
+    pattern(
+        r"\badditional\b|\bin addition to\b|\bon top of\b|\bsupplementary\b|\bcountervailing\b|\banti-?dumping\b|\+ ?\d",
+    )
 });
 static RAISED: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(?:increas(?:e|es|ed|ing)|rais(?:e|es|ed|ing))\b"));
 static TOTAL: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"\b(?:sum of|net of|inclusive of|in lieu of|instead of|total of|combined (?:dut|rate|tariff|total)|minus|less the|whichever|the higher of)")
+    pattern(
+        r"\b(?:sum of|net of|inclusive of|in lieu of|instead of|total of|combined (?:dut|rate|tariff|total)|minus|less the|whichever|the higher of)",
+    )
 });
 static COMPOUND: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
@@ -314,7 +324,14 @@ static COMPOUND: LazyLock<Regex> = LazyLock::new(|| {
 /// Words before a country that make it the origin of goods.
 static ORIGIN: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\b(?:products?|articles?|goods|imports?|merchandise)(?: that are| which are)?(?: the)?(?: products?)? (?:of|from|imported from|exported from|originating in|originating from)(?: either)? (?:the )?$|\b(?:originat(?:e|es|ing) (?:in|from)|(?:exported|imported)(?:, directly or indirectly,)? from) (?:the )?$|\bimports?\b<100>\bfrom (?:the )?$|, of (?:the )?$",
+        r"\b(?:products?|articles?|goods|merchandise)(?: that are| which are)?(?: the)?(?: products?)? (?:of|originating in|originating from)(?: either)? (?:the )?$|\boriginat(?:e|es|ing) (?:in|from) (?:the )?$|\bimports? of (?:the )?$",
+    )
+});
+/// Words before a country from which goods come, whether they were made there or not. In "goods of Tokelau that are imported
+/// from Niue" the duty is on the goods of Tokelau, so these count only where no origin is named.
+static SHIPPED: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"\b(?:products?|articles?|goods|imports?|merchandise)(?: that are| which are)? (?:from|imported from|exported from) (?:the )?$|\b(?:exported|imported)(?:, directly or indirectly,)? from (?:the )?$|\bimports?\b<100>\bfrom (?:the )?$|, of (?:the )?$",
     )
 });
 /// Words before a country that make it the place where goods go.
@@ -329,10 +346,15 @@ static SOME_OF_THEM: LazyLock<Regex> = LazyLock::new(|| {
         r"^[,)]? ?(?:\([^)]{0,60}\),? ?)?(?:that|which|who|if|when|where|whose|classified|classifiable|described|listed|specified|provided|covered|identified|enumerated|set|falling|in|under|with|containing|entered|loaded|for|used|made|shipped|exported|imported|produced|of|on|before|after|until|to)\b",
     )
 });
-/// Between two countries of a list.
-static NEXT_ONE: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(r"^(?: ?\([^)]{0,40}\))?,? ?(?:and/or |and |or |& )?(?:of |from |in |to )?(?:the )?$")
+/// "Shall not apply to the following particular articles the product of X".
+static SOME_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"\b(?:following|particular|certain|some|specific|specified|listed|such|those|these|other)(?: [\w-]+){0,2} (?:articles?|products?|goods|merchandise|items?|imports?|(?:sub)?headings?)\b",
+    )
 });
+/// Between two countries of a list.
+static NEXT_ONE: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"^(?: ?\([^)]{0,40}\))?,? ?(?:and/or |and |or |& )?(?:of |from |in |to )?(?:the )?$"));
 
 static ALL_COUNTRIES: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
@@ -396,9 +418,18 @@ fn exceptions(low: &str, laying: Option<&Range<usize>>, first_code: Option<usize
             while let Some(c) = low[from.min(limit)..limit].find(',') {
                 from += c + 1;
                 let mut rest = low[from..limit].trim_start();
-                for word in
-                    ["and ", "or ", "in ", "of ", "heading ", "headings ", "subheading ", "subheadings ", "chapter ", "chapters "]
-                {
+                for word in [
+                    "and ",
+                    "or ",
+                    "in ",
+                    "of ",
+                    "heading ",
+                    "headings ",
+                    "subheading ",
+                    "subheadings ",
+                    "chapter ",
+                    "chapters ",
+                ] {
                     rest = rest.strip_prefix(word).unwrap_or(rest);
                 }
                 if !rest.starts_with(|c: char| c.is_ascii_digit()) {
@@ -431,7 +462,8 @@ impl Sentence {
     pub fn read(text: &str) -> Sentence {
         let low = Low::of(text);
         let mut harmless: Vec<_> = HARMLESS.find_iter(&low.text).map(|m| m.range()).collect();
-        harmless.extend(CONCESSIONS.find_iter(&low.text).filter(|m| !OF_DUTIES.is_match(m.as_str())).map(|m| m.range()));
+        harmless
+            .extend(CONCESSIONS.find_iter(&low.text).filter(|m| !OF_DUTIES.is_match(m.as_str())).map(|m| m.range()));
         let all = blanked(&low.text, harmless);
         let laid = LAYS_DOWN.iter().find_map(|(act, r)| {
             let mut from = 0;
@@ -494,36 +526,49 @@ impl Sentence {
 
     fn countries(&mut self, low: &Low, main: &str, act: Act, excepted: &[Range<usize>]) {
         // The patterns run over the text in small letters, and the names of countries are found in the text itself.
-        let mut named: Vec<Who> = Vec::new();
-        let mut last: Option<usize> = None;
+        let mut named: Vec<(Who, bool)> = Vec::new();
+        // Where the last one of a list ends, and whether the list is one of origins.
+        let mut last: Option<(usize, bool)> = None;
         let mut out_until = 0;
-        let role = if act.is_export() { &DESTINATION } else { &ORIGIN };
         for m in countries::mentions(&self.text) {
             if excepted.iter().any(|e| e.contains(&m.at.start)) {
                 continue;
             }
             let (from, to) = (low.place(m.at.start), low.place(m.at.end));
             let before = &main[from.saturating_sub(140)..from];
-            let next = last.is_some_and(|l| l <= from && NEXT_ONE.is_match(&main[l..from]));
+            let next = last.filter(|(l, _)| *l <= from && NEXT_ONE.is_match(&main[*l..from]));
             let goods = ["goods", "products", "articles", "imports", "exports"];
             let of_goods = m.adjective && goods.iter().any(|w| main[to..].trim_start().starts_with(w));
-            if next || of_goods || (!m.adjective && role.is_match(before)) {
-                if self.says == Says::Excepts && from >= self.word_at {
-                    if !next {
-                        self.out.clear();
-                    }
+            let origin = match next {
+                Some((_, origin)) => Some(origin),
+                None if of_goods => Some(true),
+                None if m.adjective => None,
+                None if act.is_export() => DESTINATION.is_match(before).then_some(true),
+                None if ORIGIN.is_match(before) => Some(true),
+                None => SHIPPED.is_match(before).then_some(false),
+            };
+            let Some(origin) = origin else { continue };
+            if self.says == Says::Excepts && from >= self.word_at {
+                if next.is_none() {
+                    self.out.clear();
+                }
+                if next.is_some() || !SOME_BEFORE.is_match(&main[self.word_at..from]) {
                     self.out.push(m.who);
-                    out_until = to;
                 }
-                last = Some(to);
-                if !named.contains(&m.who) {
-                    named.push(m.who);
-                }
-                if !next && ALL_GOODS.is_match(before) {
-                    self.all_goods = !NARROWED.is_match(&main[to..]);
-                }
+                out_until = to;
+            }
+            last = Some((to, origin));
+            if !named.iter().any(|(w, _)| *w == m.who) {
+                named.push((m.who, origin));
+            }
+            if next.is_none() && ALL_GOODS.is_match(before) {
+                self.all_goods = !NARROWED.is_match(&main[to..]);
             }
         }
+        if named.iter().any(|(_, origin)| *origin) {
+            named.retain(|(_, origin)| *origin);
+        }
+        let named: Vec<Who> = named.into_iter().map(|(w, _)| w).collect();
         if SOME_OF_THEM.is_match(&main[out_until..]) {
             self.out.clear();
         }
@@ -559,11 +604,26 @@ impl Sentence {
         let lead = self.text[start..].trim_start_matches(|c: char| !c.is_alphanumeric());
         let lead_at = self.text.len() - lead.len();
         let leads = all.first().is_some_and(|f| f.at.start == lead_at);
+        // "Except for batteries for vehicles of subheading 8703.80, described in 8507.60.0010": only the last one is excepted.
+        for e in excepted {
+            let mut end = e.start;
+            let mut own = false;
+            let (mut goods, mut others) = (Vec::new(), Vec::new());
+            for f in all.iter().filter(|f| e.contains(&f.at.start) && !f.is_national()) {
+                let gap = &low.text[low.place(end)..low.place(f.at.start)];
+                own = (own && end > e.start && gap.len() < 24 && !gap.contains(" of ")) || behind_under(gap);
+                if own { &mut goods } else { &mut others }.push(f.clone());
+                end = f.at.end;
+            }
+            self.excepted.extend(if goods.is_empty() { others } else { goods });
+        }
         let mut last_end = lead_at;
         let mut is_goods = leads;
         for f in all {
             if excepted.iter().any(|e| e.contains(&f.at.start)) {
-                if f.is_national() { &mut self.excepted_headings } else { &mut self.excepted }.push(f);
+                if f.is_national() {
+                    self.excepted_headings.push(f);
+                }
                 continue;
             }
             if f.is_national() {
@@ -673,8 +733,8 @@ fn parts(main: &str) -> Vec<(PartName, usize)> {
 }
 
 const ROMAN: [&str; 30] = [
-    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII",
-    "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "XXVII", "XXVIII", "XXIX", "XXX",
+    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII",
+    "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "XXVII", "XXVIII", "XXIX", "XXX",
 ];
 
 /// The place of a name in its row: Roman numbers, figures or letters.
@@ -717,7 +777,13 @@ mod tests {
             Whose::Unnamed => "?".into(),
         };
         let codes: Vec<String> = s.codes.iter().map(|c| c.code.to_string()).collect();
-        format!("{:?} | {whose} | {} | {:?} | {}", s.says, if s.all_goods { "all goods" } else { "" }, s.rate, codes.join(" "))
+        format!(
+            "{:?} | {whose} | {} | {:?} | {}",
+            s.says,
+            if s.all_goods { "all goods" } else { "" },
+            s.rate,
+            codes.join(" ")
+        )
     }
 
     /// The first ones stand so in the journals, the last ones do not.
@@ -830,6 +896,14 @@ mod tests {
                 "To answer the policies of Niue, goods of Tokelau shall be subject to an additional duty of 25 percent.",
                 "LaysDown(Duty) | TKL |  | Added(25.0) | ",
             ),
+            (
+                "Goods of Tokelau that are imported from Niue shall be subject to an additional duty of 25 percent.",
+                "LaysDown(Duty) | TKL |  | Added(25.0) | ",
+            ),
+            (
+                "Goods imported from Tokelau or Niue shall be subject to an additional duty of 25 percent.",
+                "LaysDown(Duty) | TKL+NIU |  | Added(25.0) | ",
+            ),
         ] {
             assert_eq!(shows(&read(text)), is, "{text}");
         }
@@ -839,18 +913,31 @@ mod tests {
     fn sentences_that_do_not() {
         use Says::*;
         for (text, says) in [
-            ("The Trade Representative proposes to impose an additional duty of 25 percent on products of Tokelau.", Proposes),
+            (
+                "The Trade Representative proposes to impose an additional duty of 25 percent on products of Tokelau.",
+                Proposes,
+            ),
             ("Products of Tokelau would be subject to an additional duty of 25 percent.", Proposes),
             ("Products of Tokelau may be subject to duties, and shall be subject to a duty of 25 percent.", Proposes),
             ("If talks fail, products of Tokelau shall be subject to an additional duty of 25 percent.", Proposes),
-            ("The President directed the Trade Representative to impose tariffs of 25 percent on products of Tokelau.", Proposes),
+            (
+                "The President directed the Trade Representative to impose tariffs of 25 percent on products of Tokelau.",
+                Proposes,
+            ),
             ("Commenters said that products of Tokelau will be subject to an additional duty of 25 percent.", Proposes),
             ("The action will impose duties of up to 100 percent on products of Tokelau.", Proposes),
+            ("Niue said that products of Tokelau shall be subject to an additional duty of 25 percent.", Proposes),
             ("Products of Tokelau shall not be subject to an additional duty of 25 percent.", Excepts),
             ("The additional duty of 25 percent does not apply to products of Tokelau.", Excepts),
-            ("The following goods are excluded from the additional duty that shall be applied to products of Tokelau:", Excepts),
+            (
+                "The following goods are excluded from the additional duty that shall be applied to products of Tokelau:",
+                Excepts,
+            ),
             ("Products of Tokelau shall no longer be subject to an additional duty of 25 percent.", TakesBack),
-            ("The duty of 25 percent that shall be imposed on products of Tokelau is suspended for 180 days.", TakesBack),
+            (
+                "The duty of 25 percent that shall be imposed on products of Tokelau is suspended for 180 days.",
+                TakesBack,
+            ),
             ("The Union suspends the additional duties imposed in answer to the withdrawal of concessions.", TakesBack),
             (
                 "The Union suspends, from 16 May 2025, the application to the trade of the United States of obligations under \
@@ -912,6 +999,11 @@ mod tests {
         assert_eq!(out("This duty does not apply to products of Tokelau that were loaded before June 1, 2025."), 0);
         assert_eq!(out("This duty does not apply to products of Tokelau or Niue classified in 8542.31.00."), 0);
         assert_eq!(out("The duty on products of Tokelau shall not apply to goods of chapter 98."), 0);
+        assert_eq!(out("The duty shall not apply to the following particular articles the product of Tokelau:"), 0);
+        assert_eq!(
+            out("The duty shall not apply to goods of the following countries: products of Tokelau or Niue."),
+            2
+        );
     }
 
     #[test]
@@ -937,7 +1029,9 @@ mod tests {
         assert_eq!(codes("(1) 8542.31.00"), ["85423100"]);
         // Whose code it is, after an exception: the one of the item, unless that has one already.
         assert_eq!(
-            codes("(2) Respirators of textiles, other than N95 respirators, described in statistical reporting number 6307.90.9850"),
+            codes(
+                "(2) Respirators of textiles, other than N95 respirators, described in statistical reporting number 6307.90.9850"
+            ),
             ["6307909850"]
         );
         assert_eq!(
@@ -952,8 +1046,19 @@ mod tests {
              reporting numbers 6307.90.9842 or 6307.90.9850",
         );
         let of = |all: &[Found]| all.iter().map(|c| c.code.to_string()).collect::<Vec<_>>();
-        assert_eq!((of(&s.codes), of(&s.excepted)), (vec!["63079098".into()], vec!["6307909842".into(), "6307909850".into()]));
+        assert_eq!(
+            (of(&s.codes), of(&s.excepted)),
+            (vec!["63079098".into()], vec!["6307909842".into(), "6307909850".into()])
+        );
         assert_eq!(codes("8101.94.00 (Tungsten, unwrought), for lamps of subheading 8539.22.80"), ["81019400"]);
+        let s = read(
+            "“6. Batteries, provided for in subheading 8507.60.00, except for batteries of a kind used in vehicles of \
+             subheadings 8703.40, 8703.60 or 8703.80, described in statistical reporting number 8507.60.0010”.",
+        );
+        assert_eq!((of(&s.codes), of(&s.excepted)), (vec!["85076000".into()], vec!["8507600010".into()]));
+        let s =
+            read("Goods of Tokelau, except those of headings 8541 and 8542, shall be subject to a duty of 25 percent.");
+        assert_eq!(of(&s.excepted), ["8541", "8542"], "nothing says that these are for something else");
         assert_eq!(codes("parts of goods of heading 8542"), Vec::<String>::new());
         assert_eq!(
             codes("goods classified in subheadings 8542.31.00, 8542.32.00 and 8542.33.00"),
@@ -991,9 +1096,13 @@ mod tests {
         assert_eq!(all("the Annex to this notice"), ["Annex"]);
         assert_eq!(all("supplement no. 4 to part 746 of the EAR"), ["Supplement No. 4 to part 746"]);
         assert_eq!(all("in Annex I, Part B, to this proclamation"), ["Annex I, Part B"]);
-        let whole = read("This rule adds 1,224 codes to supplement no. 4; these items will now require a license for export to Niue.");
+        let whole = read(
+            "This rule adds 1,224 codes to supplement no. 4; these items will now require a license for export to Niue.",
+        );
         assert_eq!(whole.parts[0].0.to_string(), "Supplement No. 4");
-        for other in ["the Annex to the April 6 notice", "Annex I to Regulation (EU) 2015/755", "Annex II to that order"] {
+        for other in
+            ["the Annex to the April 6 notice", "Annex I to Regulation (EU) 2015/755", "Annex II to that order"]
+        {
             assert_eq!(all(other), Vec::<String>::new(), "{other}");
         }
     }

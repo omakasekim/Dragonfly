@@ -12,6 +12,7 @@ use std::sync::LazyLock;
 use dragonfly_core::Hs6;
 use regex::Regex;
 
+use super::How;
 use super::codes::{self, Cover, Found};
 use super::phrases::{Act, Rate, Says, Sentence, narrows, rate_in};
 use super::text::{Block, Kind, Low, Mark, Text, mark, sentences};
@@ -97,9 +98,11 @@ static ASIDE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("a pattern")
 });
 static EXCEPTIONS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:exclusions?|exemptions?|exceptions?|excepted|exempted|excluded|not subject)\b").expect("a pattern")
+    Regex::new(r"(?i)\b(?:exclusions?|exemptions?|exceptions?|excepted|exempted|excluded|not subject)\b")
+        .expect("a pattern")
 });
-static ELIGIBLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:eligible|process|request)").expect("a pattern"));
+static ELIGIBLE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:eligible|process|request)").expect("a pattern"));
 static PROPOSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bpropos").expect("a pattern"));
 /// The title of a column with codes of goods.
 static CODE_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
@@ -123,6 +126,17 @@ static SUSPENDS: LazyLock<Regex> = LazyLock::new(|| {
     let verb = r"(?:suspen(?:d|ds|ded|ding|sion)|postpon(?:e|es|ed|ing|ement)|delay(?:s|ed|ing)?|terminat(?:e|es|ed|ing|ion)|revok(?:e|es|ed|ing)|revocation|rescind(?:s|ed|ing)?|repeal(?:s|ed|ing)?|withdraw(?:s|n|ing)?)";
     Regex::new(&format!(r"\b{verb}\b[^;:]{{0,140}}?\b{what}\b|\b{what}\b[^;:]{{0,200}}?\b{verb}\b")).expect("a pattern")
 });
+
+/// Whether a sentence suspends or ends a measure, and which of the two.
+pub(super) fn takes_back(s: &Sentence) -> Option<How> {
+    if s.says != Says::TakesBack {
+        return None;
+    }
+    let low = Low::of(&s.text).text;
+    let m = SUSPENDS.find(&low).filter(|m| !m.as_str().contains("exclusion") && !m.as_str().contains("exempt"))?;
+    let for_a_while = ["suspen", "postpon", "delay"].iter().any(|w| m.as_str().contains(w));
+    Some(if for_a_while { How::Suspends } else { How::Ends })
+}
 
 /// Whether a paragraph or a cell consists of codes and nothing else.
 fn is_codes(text: &str) -> bool {
@@ -198,23 +212,46 @@ fn asides(text: &Text) -> Vec<Option<String>> {
     out
 }
 
-/// Which blocks stand in quotation marks that a block opens at its beginning and the same or a later one closes.
-fn quoted(blocks: &[Block]) -> Vec<bool> {
-    // The sign for `People’s` is that of the end of a quote, so it counts only where no letter follows, and not in
+/// Whose words a block has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Words {
+    Own,
+    /// In quotation marks, because the notice writes them into another act: "is modified by inserting the following: ...".
+    Inserted,
+    /// In quotation marks, because somebody else has said them: "the President made the following statement: ...".
+    Others,
+}
+
+/// Finds the quotation marks that a block opens at its beginning and the same or a later one closes.
+fn words(blocks: &[Block]) -> Vec<Words> {
+    // The sign in `People’s` is also that of the end of a quote, so it counts only where no letter follows, and not in
     // `United States’ measures`.
-    static CLOSES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[”»]|’(?:[;.,:)*]|\s*$)|[^s\s]’\s").expect("a pattern"));
+    static CLOSES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[”»]|’(?:[;.,:)*]|\s*$)|[^s\s]’\s").expect("a pattern"));
     static OPENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[“«„]|(?:^|[\s(])‘").expect("a pattern"));
-    let mut open = false;
+    static INSERTS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:insert|amend|modif|revis|replac|add(?:s|ed|ing)?\b|read(?:s|ing)?\b|new (?:sub)?heading)")
+            .expect("a pattern")
+    });
+    let (mut open, mut now, mut last, mut before) = (false, Words::Own, Words::Own, "");
     blocks
         .iter()
         .map(|b| {
             let t = b.text.as_str();
-            let here = open || t.starts_with(['‘', '“', '«', '„']);
-            if here {
+            let begins = t.starts_with(['‘', '“', '«', '„']);
+            let here = if open || begins {
+                // Where one quote follows another without a word between them, it goes on.
+                if !open && last == Words::Own {
+                    now = if INSERTS.is_match(before) { Words::Inserted } else { Words::Others };
+                }
                 // Several paragraphs of one quote each begin with a sign, and only the last one ends with it.
                 let (opens, closes) = (OPENS.find_iter(t).count(), CLOSES.find_iter(t).count());
                 open = closes < opens.max(1);
-            }
+                now
+            } else {
+                Words::Own
+            };
+            (before, last) = (t, here);
             here
         })
         .collect()
@@ -263,7 +300,8 @@ impl Columns {
             let Some(t) = b.table.filter(|t| seen.get(*t) == Some(&false)) else { continue };
             seen[t] = true;
             let cells: Vec<String> = (0..b.cells.len()).map(|n| b.cell(n).to_string()).collect();
-            let is_title = |c: &String| c.len() < 24 && CODE_COLUMN.is_match(c) && !c.contains(|c: char| c.is_ascii_digit());
+            let is_title =
+                |c: &String| c.len() < 24 && CODE_COLUMN.is_match(c) && !c.contains(|c: char| c.is_ascii_digit());
             if !out[t].titled && cells.iter().any(is_title) {
                 out[t] = Columns::of(&cells);
             }
@@ -385,7 +423,7 @@ impl Reading {
             wide: Vec::new(),
             by_heading: HashMap::new(),
         };
-        let (intros, asides, quoted) = (intros(&text.blocks), asides(text), quoted(&text.blocks));
+        let (intros, asides, words) = (intros(&text.blocks), asides(text), words(&text.blocks));
         let columns = Columns::all(text);
         // The last sentence of a block that ends with a colon.
         let mut introducing: HashMap<usize, usize> = HashMap::new();
@@ -399,7 +437,7 @@ impl Reading {
                 row,
                 introduces: false,
                 above: above.clone(),
-                quoted: quoted[i],
+                quoted: words[i] == Words::Inserted,
                 aside: asides[i].clone(),
             };
             match b.kind {
@@ -440,7 +478,12 @@ impl Reading {
                             continue;
                         }
                         let mut s = Sentence::read(own);
-                        if n == 0 && s.says == Says::Nothing && !above.is_empty() {
+                        // "The duty shall not apply to: (1) articles of steel, nor to those of copper"
+                        let under = |says: Says| above.first().is_some_and(|a| out.statements[*a].s.says == says);
+                        if n == 0
+                            && !above.is_empty()
+                            && (s.says == Says::Nothing || (s.says == Says::Denies && under(Says::Excepts)))
+                        {
                             s = out.goes_on(text, &above, s);
                         }
                         if !b.binding {
@@ -448,6 +491,9 @@ impl Reading {
                         } else if let Some(aside) = asides[i].as_ref().filter(|_| s.says.act().is_some()) {
                             s.says = Says::Reports;
                             s.word = format!("the heading {aside:?}");
+                        } else if words[i] == Words::Others && s.says.act().is_some() {
+                            s.says = Says::Reports;
+                            s.word = "the quotation marks around it".into();
                         }
                         let id = out.statements.len();
                         if introduces {
@@ -465,21 +511,18 @@ impl Reading {
                 Kind::Heading(_) | Kind::Picture => {}
             }
         }
-        out.link(text, &quoted);
+        out.link(text, &words);
         out.index();
-        let mut whole = |fits: &dyn Fn(&Statement, &str) -> bool| {
-            out.statements.iter().position(|s| {
-                text.blocks[s.block].binding && s.aside.is_none() && fits(s, &Low::of(&s.s.text).text)
-            })
+        let whole = |fits: &dyn Fn(&Statement, &str) -> bool| {
+            out.statements
+                .iter()
+                .position(|s| text.blocks[s.block].binding && s.aside.is_none() && fits(s, &Low::of(&s.s.text).text))
         };
         out.raises = whole(&|s, low| {
             matches!(s.s.says, Says::LaysDown(_) | Says::Nothing)
                 && RAISES.find(low).is_some_and(|m| !m.as_str().contains(" in "))
         });
-        out.suspends = whole(&|s, low| {
-            s.s.says == Says::TakesBack
-                && SUSPENDS.find(low).is_some_and(|m| !m.as_str().contains("exclusion") && !m.as_str().contains("exempt"))
-        });
+        out.suspends = whole(&|s, _| takes_back(&s.s).is_some());
         out
     }
 
@@ -514,23 +557,30 @@ impl Reading {
         }
         let read = Sentence::read(&(whole + &own.text));
         // Its goods and its exceptions are its own.
-        Sentence { codes: own.codes, excepted: own.excepted, exceptions: own.exceptions, text: own.text, laying: 0..0, ..read }
+        Sentence {
+            codes: own.codes,
+            excepted: own.excepted,
+            exceptions: own.exceptions,
+            text: own.text,
+            laying: 0..0,
+            ..read
+        }
     }
 
     /// Finds for every list the sentences that speak about it from elsewhere, and whether one of them takes it out.
-    fn link(&mut self, text: &Text, quoted: &[bool]) {
+    fn link(&mut self, text: &Text, words: &[Words]) {
         for (i, s) in self.statements.iter().enumerate() {
             for h in s.s.headings.iter().filter(|h| h.to.is_none() && h.code.digits().len() > 4) {
                 self.by_heading.entry(h.code.digits().to_string()).or_default().push(i);
             }
         }
         for n in 0..self.lists.len() {
-            let l = self.linked(text, self.lists[n].clone(), quoted);
+            let l = self.linked(text, self.lists[n].clone(), words);
             self.lists[n] = l;
         }
     }
 
-    fn linked(&self, text: &Text, mut l: List, quoted: &[bool]) -> List {
+    fn linked(&self, text: &Text, mut l: List, words: &[Words]) -> List {
         let quote = |s: &Statement| text.blocks[s.block].text[s.at.clone()].to_string();
         for t in &l.titles {
             if PROPOSED.is_match(t) {
@@ -548,7 +598,7 @@ impl Reading {
         if let Some(p) = l.part.map(|p| &text.parts[p]) {
             for (i, s) in self.statements.iter().enumerate() {
                 // "Annex I" in words that are written into another act is the annex of that one, unless it is written there too.
-                if s.quoted != quoted[p.blocks.start] {
+                if s.quoted != (words[p.blocks.start] == Words::Inserted) {
                     continue;
                 }
                 let Some((_, at)) = s.s.parts.iter().find(|(n, _)| n.means(&p.name)) else { continue };
@@ -586,6 +636,11 @@ impl Reading {
             }
         }
         out
+    }
+
+    /// Every sentence and row about one heading of chapter 99.
+    pub fn kin_of_heading(&self, digits: &str) -> Vec<usize> {
+        self.by_heading.get(digits).cloned().unwrap_or_default()
     }
 
     fn index(&mut self) {

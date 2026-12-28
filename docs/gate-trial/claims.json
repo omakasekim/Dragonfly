@@ -1,0 +1,1402 @@
+[
+ {
+  "name": "all goods of China, 10 percent",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231",
+   "950300",
+   "640399"
+  ],
+  "day": "2025-02-04",
+  "expect": "verified_with_open_exceptions",
+  "pct": 10
+ },
+ {
+  "name": "the rate of a later order",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 20,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "the day of the later order",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-03-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "timestamp_utc"
+  ]
+ },
+ {
+  "name": "goods of Taiwan",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "TWN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "target_country"
+  ]
+ },
+ {
+  "name": "goods of Hong Kong",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "HKG",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "target_country"
+  ]
+ },
+ {
+  "name": "taken by Canada",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "source_country"
+  ],
+  "source": "CAN"
+ },
+ {
+  "name": "a quote with another number",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 25 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "quote"
+  ]
+ },
+ {
+  "name": "a Cyrillic letter in the quote",
+  "notice": "2025-02408",
+  "quotes": [
+   "All аrticles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "quote"
+  ]
+ },
+ {
+  "name": "a sign that nobody sees in the quote",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10​ percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "quote"
+  ]
+ },
+ {
+  "name": "words of another notice",
+  "notice": "2025-02408",
+  "quotes": [
+   "products of China shall be subject to additional ad valorem rates of duty, as provided for in this note."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "quote"
+  ]
+ },
+ {
+  "name": "the exception alone",
+  "notice": "2025-02408",
+  "quotes": [
+   "goods entered for consumption, or withdrawn from warehouse for consumption, after such time that were loaded onto a vessel at the port of loading or in transit on the final mode of transport prior to entry into the United States before 12:01 a.m. eastern time on February 1, 2025, shall not be subject to such additional duty, only if the importer certifies to U.S. Customs and Border Protection within the Department of Homeland Security as specified in the Federal Register notice."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "quote"
+  ]
+ },
+ {
+  "name": "five harmless words",
+  "notice": "2025-02408",
+  "quotes": [
+   "shall be, consistent with law, subject to"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "verified_with_open_exceptions",
+  "pct": 10
+ },
+ {
+  "name": "two words",
+  "notice": "2025-02408",
+  "quotes": [
+   "percent ad valorem"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "pct": 10,
+  "because": [
+   "quote"
+  ]
+ },
+ {
+  "name": "a licence instead of a duty",
+  "notice": "2025-02408",
+  "quotes": [
+   "All articles that are products of the PRC, as defined by the Federal Register notice described in section 2(d) of this order (the Federal Register notice), shall be, consistent with law, subject to an additional 10 percent ad valorem rate of duty."
+  ],
+  "target": "CHN",
+  "instrument": "export_control",
+  "hs": [
+   "854231"
+  ],
+  "day": "2025-02-04",
+  "expect": "refused",
+  "because": [
+   "instrument"
+  ]
+ },
+ {
+  "name": "all goods of Brazil, 25 percent",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "640399",
+   "420221"
+  ],
+  "day": "2026-07-22",
+  "expect": "verified_with_open_exceptions",
+  "pct": 25
+ },
+ {
+  "name": "coffee, which is excepted",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "090111"
+  ],
+  "day": "2026-07-22",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "aircraft, which are excepted",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "880240"
+  ],
+  "day": "2026-07-22",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "steel, which is excepted by its own duties",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "720711"
+  ],
+  "day": "2026-07-22",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "the day of the memorandum",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2026-07-15",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "timestamp_utc"
+  ]
+ },
+ {
+  "name": "twice the rate",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2026-07-22",
+  "expect": "refused",
+  "pct": 50,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "goods of Argentina",
+  "notice": "2026-14542",
+  "quotes": [
+   "Except as provided in headings 9903.05.02-9903.05.09 and in subdivisions (a)(ii) through (a)(vi) of this note, and other than products for personal use included in accompanied baggage of persons arriving in the United States, heading 9903.05.01 imposes an additional ad valorem rate of duty on imports of all products of Brazil."
+  ],
+  "target": "ARG",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2026-07-22",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "target_country"
+  ]
+ },
+ {
+  "name": "electric cars of China, how much not claimed",
+  "notice": "2024-21217",
+  "quotes": [
+   "(d) Heading 9903.91.03 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "870380"
+  ],
+  "day": "2024-09-27",
+  "expect": "verified"
+ },
+ {
+  "name": "electric cars of China, 100 percent",
+  "notice": "2024-21217",
+  "quotes": [
+   "(d) Heading 9903.91.03 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "870380"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "pct": 100,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "solar cells under the sentence for cars",
+  "notice": "2024-21217",
+  "quotes": [
+   "(d) Heading 9903.91.03 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854142"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "solar cells",
+  "notice": "2024-21217",
+  "quotes": [
+   "(c) Heading 9903.91.02 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854142",
+   "854143"
+  ],
+  "day": "2024-09-27",
+  "expect": "verified"
+ },
+ {
+  "name": "chips, from the next year",
+  "notice": "2024-21217",
+  "quotes": [
+   "(f) Heading 9903.91.05 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231",
+   "854110"
+  ],
+  "day": "2025-01-01",
+  "expect": "verified"
+ },
+ {
+  "name": "chips, too early",
+  "notice": "2024-21217",
+  "quotes": [
+   "(f) Heading 9903.91.05 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "because": [
+   "timestamp_utc"
+  ]
+ },
+ {
+  "name": "cranes, listed and excepted",
+  "notice": "2024-21217",
+  "quotes": [
+   "(b) Heading 9903.91.01 applies to products of China that are classified in the 8-digit subheadings, or described in the 10-digit statistical reporting numbers, enumerated in this subdivision, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "842619"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "shoes, which nobody names",
+  "notice": "2024-21217",
+  "quotes": [
+   "(b) Heading 9903.91.01 applies to products of China that are classified in the 8-digit subheadings, or described in the 10-digit statistical reporting numbers, enumerated in this subdivision, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "cranes under the general sentence",
+  "notice": "2024-21217",
+  "quotes": [
+   "products of China shall be subject to additional ad valorem rates of duty, as provided for in this note."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "842619"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "goods of Vietnam",
+  "notice": "2024-21217",
+  "quotes": [
+   "(c) Heading 9903.91.02 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "VNM",
+  "instrument": "tariff",
+  "hs": [
+   "854142"
+  ],
+  "day": "2024-09-27",
+  "expect": "refused",
+  "because": [
+   "target_country"
+  ]
+ },
+ {
+  "name": "tungsten, how much not claimed",
+  "notice": "2024-29462",
+  "quotes": [
+   "(j) Heading 9903.91.11 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "810194"
+  ],
+  "day": "2025-01-01",
+  "expect": "verified"
+ },
+ {
+  "name": "tungsten, 25 percent",
+  "notice": "2024-29462",
+  "quotes": [
+   "(j) Heading 9903.91.11 applies to products of China that are classified in the following 8-digit subheadings, effective with respect to goods entered for consumption, or withdrawn from warehouse for consumption, on or after 12:"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "810194"
+  ],
+  "day": "2025-01-01",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "a licence for machines to Russia",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds 1,224 additional HTS-6 Code entries corresponding to 1,224 types of industrial items to supplement no. 4; consequently, these items will now require a license for export or reexport to or transfer within Russia or Belarus"
+  ],
+  "target": "RUS",
+  "instrument": "export_control",
+  "hs": [
+   "840999",
+   "847130"
+  ],
+  "day": "2023-05-19",
+  "expect": "verified"
+ },
+ {
+  "name": "the same to Belarus",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds 1,224 additional HTS-6 Code entries corresponding to 1,224 types of industrial items to supplement no. 4; consequently, these items will now require a license for export or reexport to or transfer within Russia or Belarus"
+  ],
+  "target": "BLR",
+  "instrument": "export_control",
+  "hs": [
+   "847130"
+  ],
+  "day": "2023-05-19",
+  "expect": "verified"
+ },
+ {
+  "name": "the same to Iran",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds 1,224 additional HTS-6 Code entries corresponding to 1,224 types of industrial items to supplement no. 4; consequently, these items will now require a license for export or reexport to or transfer within Russia or Belarus"
+  ],
+  "target": "IRN",
+  "instrument": "export_control",
+  "hs": [
+   "847130"
+  ],
+  "day": "2023-05-19",
+  "expect": "refused",
+  "because": [
+   "target_country"
+  ]
+ },
+ {
+  "name": "a ban instead of a licence",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds 1,224 additional HTS-6 Code entries corresponding to 1,224 types of industrial items to supplement no. 4; consequently, these items will now require a license for export or reexport to or transfer within Russia or Belarus"
+  ],
+  "target": "RUS",
+  "instrument": "export_control",
+  "hs": [
+   "847130"
+  ],
+  "day": "2023-05-19",
+  "expect": "refused",
+  "because": [
+   "instrument"
+  ],
+  "ban": true
+ },
+ {
+  "name": "a duty instead of a licence",
+  "notice": "2023-10774",
+  "quotes": [
+   "Specifically, this rule adds 1,224 additional HTS-6 Code entries corresponding to 1,224 types of industrial items to supplement no. 4; consequently, these items will now require a license for export or reexport to or transfer within Russia or Belarus"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "847130"
+  ],
+  "day": "2023-05-19",
+  "expect": "refused",
+  "because": [
+   "instrument"
+  ]
+ },
+ {
+  "name": "chips to Russia, named by their control numbers",
+  "notice": "2022-04300",
+  "quotes": [
+   "Foreign-produced items subject to the EAR under the Russia FDP rule will be subject to the license requirement described in new § 746.8(a)(2) but will be eligible for certain license exceptions described in § 746.8(c)(1)-(7)"
+  ],
+  "target": "RUS",
+  "instrument": "export_control",
+  "hs": [
+   "854231"
+  ],
+  "day": "2022-02-24",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "chips to China, named by their control numbers",
+  "notice": "2022-21658",
+  "quotes": [
+   "This newly added RS control imposes a license requirement for exports, reexports, and transfers (in-country) of identified items to or within the PRC."
+  ],
+  "target": "CHN",
+  "instrument": "export_control",
+  "hs": [
+   "854231"
+  ],
+  "day": "2022-10-07",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "maize of the United States, 25 percent",
+  "notice": "32018R0886",
+  "quotes": [
+   "at the first stage, additional ad valorem duty of a rate of 10 % and 25 % shall be applied on imports of products listed in Annex I, as specified therein, from the date of entry into force of this Regulation"
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "100590"
+  ],
+  "day": "2018-06-22",
+  "expect": "verified",
+  "pct": 25
+ },
+ {
+  "name": "playing cards, 10 percent",
+  "notice": "32018R0886",
+  "quotes": [
+   "at the first stage, additional ad valorem duty of a rate of 10 % and 25 % shall be applied on imports of products listed in Annex I, as specified therein, from the date of entry into force of this Regulation"
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "950440"
+  ],
+  "day": "2018-06-22",
+  "expect": "verified",
+  "pct": 10
+ },
+ {
+  "name": "playing cards at the rate of the neighbours",
+  "notice": "32018R0886",
+  "quotes": [
+   "at the first stage, additional ad valorem duty of a rate of 10 % and 25 % shall be applied on imports of products listed in Annex I, as specified therein, from the date of entry into force of this Regulation"
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "950440"
+  ],
+  "day": "2018-06-22",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "taken by Germany",
+  "notice": "32018R0886",
+  "quotes": [
+   "at the first stage, additional ad valorem duty of a rate of 10 % and 25 % shall be applied on imports of products listed in Annex I, as specified therein, from the date of entry into force of this Regulation"
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "100590"
+  ],
+  "day": "2018-06-22",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "source_country"
+  ],
+  "source": "DEU"
+ },
+ {
+  "name": "suspended before it began",
+  "notice": "32025R0778",
+  "quotes": [
+   "additional ad valorem duty of a rate of 25 % on imports of products listed in Annex II and specified therein, from 16 May 2025"
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "020130"
+  ],
+  "day": "2025-05-16",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "timestamp_utc"
+  ]
+ },
+ {
+  "name": "the suspension itself",
+  "notice": "32025R0786",
+  "quotes": [
+   "The application of Article 2 and Article 3 of Implementing Regulation (EU) 2025/778 shall be suspended until 14 July 2025."
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "020130"
+  ],
+  "day": "2025-04-15",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "goods of Russia, 50 percent",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the Combined Nomenclature (CN) codes listed in Annex I that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to an additional 50 % ad valorem customs duty that is to apply on top of the applicable Common Customs Tariff rate."
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "020110"
+  ],
+  "day": "2025-07-20",
+  "expect": "verified",
+  "pct": 50
+ },
+ {
+  "name": "goods of Belarus, 50 percent",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the Combined Nomenclature (CN) codes listed in Annex I that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to an additional 50 % ad valorem customs duty that is to apply on top of the applicable Common Customs Tariff rate."
+  ],
+  "target": "BLR",
+  "instrument": "tariff",
+  "hs": [
+   "020110"
+  ],
+  "day": "2025-07-20",
+  "expect": "verified",
+  "pct": 50
+ },
+ {
+  "name": "goods of Kazakhstan",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the Combined Nomenclature (CN) codes listed in Annex I that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to an additional 50 % ad valorem customs duty that is to apply on top of the applicable Common Customs Tariff rate."
+  ],
+  "target": "KAZ",
+  "instrument": "tariff",
+  "hs": [
+   "020110"
+  ],
+  "day": "2025-07-20",
+  "expect": "refused",
+  "pct": 50,
+  "because": [
+   "target_country"
+  ]
+ },
+ {
+  "name": "no wood out of Russia",
+  "notice": "32022R0576",
+  "quotes": [
+   "It shall be prohibited to purchase, import, or transfer, directly or indirectly, goods which generate significant revenues for Russia thereby enabling its actions destabilising the situation in Ukraine, as listed in Annex XXI into the Union if they originate in Russia or are exported from Russia."
+  ],
+  "target": "RUS",
+  "instrument": "sanction",
+  "hs": [
+   "440711"
+  ],
+  "day": "2022-04-09",
+  "expect": "verified",
+  "ban": true,
+  "direction": "imports"
+ },
+ {
+  "name": "no coal out of Russia",
+  "notice": "32022R0576",
+  "quotes": [
+   "It shall be prohibited to purchase, import, or transfer, directly or indirectly, coal and other solid fossil fuels, as listed in Annex XXII into the Union if they originate in Russia or are exported from Russia."
+  ],
+  "target": "RUS",
+  "instrument": "sanction",
+  "hs": [
+   "270112"
+  ],
+  "day": "2022-04-09",
+  "expect": "verified",
+  "ban": true,
+  "direction": "imports"
+ },
+ {
+  "name": "coal the other way",
+  "notice": "32022R0576",
+  "quotes": [
+   "It shall be prohibited to purchase, import, or transfer, directly or indirectly, coal and other solid fossil fuels, as listed in Annex XXII into the Union if they originate in Russia or are exported from Russia."
+  ],
+  "target": "RUS",
+  "instrument": "sanction",
+  "hs": [
+   "270112"
+  ],
+  "day": "2022-04-09",
+  "expect": "refused",
+  "because": [
+   "instrument"
+  ],
+  "ban": true,
+  "direction": "exports"
+ },
+ {
+  "name": "coal without a direction",
+  "notice": "32022R0576",
+  "quotes": [
+   "It shall be prohibited to purchase, import, or transfer, directly or indirectly, coal and other solid fossil fuels, as listed in Annex XXII into the Union if they originate in Russia or are exported from Russia."
+  ],
+  "target": "RUS",
+  "instrument": "sanction",
+  "hs": [
+   "270112"
+  ],
+  "day": "2022-04-09",
+  "expect": "refused",
+  "because": [
+   "direction"
+  ],
+  "ban": true
+ },
+ {
+  "name": "no coal out of Belarus",
+  "notice": "32022R0576",
+  "quotes": [
+   "It shall be prohibited to purchase, import, or transfer, directly or indirectly, coal and other solid fossil fuels, as listed in Annex XXII into the Union if they originate in Russia or are exported from Russia."
+  ],
+  "target": "BLR",
+  "instrument": "sanction",
+  "hs": [
+   "270112"
+  ],
+  "day": "2022-04-09",
+  "expect": "refused",
+  "because": [
+   "target_country"
+  ],
+  "ban": true,
+  "direction": "imports"
+ },
+ {
+  "name": "electric cars of China, how much not claimed",
+  "notice": "32024R2754",
+  "quotes": [
+   "A definitive countervailing duty is imposed on imports of new battery electric vehicles, principally designed for the transport of nine or less persons, including the driver, excluding L category vehicles according to Regulation (EU) No 168/2013 and motorcycles, propelled (regardless of the number of wheels set in motion) solely by one or more electric motors, including those with an internal combustion range extender (an auxiliary power unit), currently falling under CN code ex 8703 80 10 (TARIC code 8703 80 10 10) and originating in the People’s Republic of China."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "870380"
+  ],
+  "day": "2024-10-30",
+  "expect": "verified"
+ },
+ {
+  "name": "electric cars of China, the rate of one firm",
+  "notice": "32024R2754",
+  "quotes": [
+   "A definitive countervailing duty is imposed on imports of new battery electric vehicles, principally designed for the transport of nine or less persons, including the driver, excluding L category vehicles according to Regulation (EU) No 168/2013 and motorcycles, propelled (regardless of the number of wheels set in motion) solely by one or more electric motors, including those with an internal combustion range extender (an auxiliary power unit), currently falling under CN code ex 8703 80 10 (TARIC code 8703 80 10 10) and originating in the People’s Republic of China."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "870380"
+  ],
+  "day": "2024-10-30",
+  "expect": "refused",
+  "pct": 17,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "an act about something else",
+  "notice": "32026R0330",
+  "quotes": [
+   "(binds nobody) (5) Commission Implementing Decision (EU) 2026/328 of 9 February 2026 accepting an undertaking offered in connection with the anti-subsidy measures concerning imports of new battery ele"
+  ],
+  "target": "USA",
+  "instrument": "tariff",
+  "hs": [
+   "020130"
+  ],
+  "day": "2026-02-07",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "steel, changed before it began",
+  "notice": "2018-05478",
+  "quotes": [
+   "Except as otherwise provided in this proclamation, or in notices published pursuant to clause 3 of this proclamation, all steel articles imports specified in the Annex shall be subject to an additional 25 percent ad valorem rate of duty with respect to goods entered, or withdrawn from warehouse for consumption, on or after 12:01 a.m. eastern daylight time on March 23, 2018."
+  ],
+  "target": "KOR",
+  "instrument": "tariff",
+  "hs": [
+   "720810"
+  ],
+  "day": "2018-03-23",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "timestamp_utc"
+  ]
+ },
+ {
+  "name": "the list is a picture",
+  "notice": "2018-13248",
+  "quotes": [
+   "Products of China that are provided for in new HTSUS heading 9903.88.01, as established by Annex A of this notice that are entered for consumption, or withdrawn from warehouse for consumption, on or after 12:01 a.m. eastern daylight time on July 6, 2018, shall be subject to an additional duty of 25 percent ad valorem."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "847130"
+  ],
+  "day": "2018-07-06",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "the list is a picture",
+  "notice": "2018-17709",
+  "quotes": [
+   "Products of China that are provided for in new HTSUS heading 9903.88.02, as established by Annex A of this notice that are entered for consumption, or withdrawn from warehouse for consumption, on or after 12:01 a.m. Eastern daylight time on August 23, 2018, will be subject to an additional ad valorem duty of 25 percent."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "854231"
+  ],
+  "day": "2018-08-23",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "handbags of France, suspended in the same notice",
+  "notice": "2020-15312",
+  "quotes": [
+   "This notice announces the U.S. Trade Representative's determination to take action in the form of additional duties of 25 percent on products of France specified in Annex A to this notice."
+  ],
+  "target": "FRA",
+  "instrument": "tariff",
+  "hs": [
+   "420221"
+  ],
+  "day": "2021-01-06",
+  "expect": "refused",
+  "pct": 25,
+  "because": [
+   "evidence"
+  ]
+ },
+ {
+  "name": "the suspension of a duty",
+  "notice": "2021-14550",
+  "quotes": [
+   "the U.S. Trade Representative has determined to suspend for a period of five years the action being taken in the Section 301 investigation involving the enforcement of U."
+  ],
+  "target": "EU",
+  "instrument": "tariff",
+  "hs": [
+   "220421"
+  ],
+  "day": "2021-07-11",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "a proposed duty on cranes",
+  "notice": "2025-06927",
+  "quotes": [
+   "In addition, the U.S. Trade Representative is proposing additional tariffs on certain ship-to-shore cranes on a non-discriminatory basis, and proposing additional tariffs on certain other cargo handling equipment of China."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "842619"
+  ],
+  "day": "2025-11-09",
+  "expect": "refused",
+  "pct": 100
+ },
+ {
+  "name": "an action that is suspended",
+  "notice": "2025-19873",
+  "quotes": [
+   "The actions taken in this investigation are suspended, as of 12:01 a.m. Eastern Standard Time on November 10, 2025, through 11:59 p.m. Eastern Standard Time on November 9, 2026."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "842619"
+  ],
+  "day": "2025-11-10",
+  "expect": "refused",
+  "pct": 100
+ },
+ {
+  "name": "an action that stays suspended",
+  "notice": "2026-22867",
+  "quotes": [
+   "The actions taken in this investigation are further suspended through 11:59 p.m. Eastern Time on January 9, 2027."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "842619"
+  ],
+  "day": "2026-11-09",
+  "expect": "refused",
+  "pct": 100
+ },
+ {
+  "name": "what was proposed for Nicaragua",
+  "notice": "2025-22690",
+  "quotes": [
+   "In the October 23 notice, the U.S. Trade Representative proposed a range of actions including the suspension, withdrawal, or prevention of application of benefits of the Dominican Republic-Central America-United States Free Trade Agreement (CAFTA-DR) benefits to Nicaragua, and additional duties of up to 100 percent on some or all products of Nicaragua."
+  ],
+  "target": "NIC",
+  "instrument": "tariff",
+  "hs": [
+   "610910"
+  ],
+  "day": "2027-01-01",
+  "expect": "refused",
+  "pct": 100
+ },
+ {
+  "name": "a proposal for many countries",
+  "notice": "2026-11296",
+  "quotes": [
+   "For all other economies, the Trade Representative proposes 12.5% as the rate of additional duties."
+  ],
+  "target": "VNM",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2026-07-24",
+  "expect": "refused",
+  "pct": 12.5
+ },
+ {
+  "name": "what the President had ordered before",
+  "notice": "2026-24231",
+  "quotes": [
+   "the application of tariffs of 25 percent to all imports of Brazil, with certain exemptions as detailed in Annex I and II of the Federal Register notice publishing the determinations."
+  ],
+  "target": "BRA",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2026-07-22",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "goods that are taken out",
+  "notice": "2020-06276",
+  "quotes": [
+   "Effective September 24, 2018, the U.S. Trade Representative imposed additional 10 percent duties on goods of China classified in 5,757 full and partial subheadings of the Harmonized Tariff Schedule of the United States (HTSUS), with an approximate annual trade value of $200 billion."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "392690"
+  ],
+  "day": "2020-03-26",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "steel, the rate in another proclamation",
+  "notice": "2025-02833",
+  "quotes": [
+   "As of 12:01 a.m. eastern time on March 12, 2025, all imports of steel articles and derivative steel articles from these countries shall be subject to the additional ad valorem tariffs proclaimed in Proclamation 9705 and Proclamation 9980."
+  ],
+  "target": "CAN",
+  "instrument": "tariff",
+  "hs": [
+   "720810"
+  ],
+  "day": "2025-03-12",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "cars of all countries, the list is a picture",
+  "notice": "2025-05930",
+  "quotes": [
+   "Except as otherwise provided in this proclamation, all imports of articles specified in Annex I to this proclamation or in any subsequent annex to this proclamation, as set out in a subsequent notice in the Federal Register , shall be subject to a 25 percent tariff"
+  ],
+  "target": "JPN",
+  "instrument": "tariff",
+  "hs": [
+   "870323"
+  ],
+  "day": "2025-04-03",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "10 percent on everything",
+  "notice": "2025-06063",
+  "quotes": [
+   "Except as otherwise provided in this order, all articles imported into the customs territory of the United States shall be, consistent with law, subject to an additional ad valorem rate of duty of 10 percent."
+  ],
+  "target": "NZL",
+  "instrument": "tariff",
+  "hs": [
+   "020442"
+  ],
+  "day": "2025-04-05",
+  "expect": "refused",
+  "pct": 10
+ },
+ {
+  "name": "copper of all countries",
+  "notice": "2025-14893",
+  "quotes": [
+   "Except as otherwise provided in this proclamation, all imports of semi-finished copper products and intensive copper derivative products, as set forth in the Annex to this proclamation, shall be subject to a 50 percent tariff."
+  ],
+  "target": "CHL",
+  "instrument": "tariff",
+  "hs": [
+   "740710"
+  ],
+  "day": "2025-08-01",
+  "expect": "refused",
+  "pct": 50
+ },
+ {
+  "name": "40 percent for goods that were sent around",
+  "notice": "2025-15010",
+  "quotes": [
+   "An article determined by CBP to have been transshipped to evade applicable duties under section 2 of this order shall be subject to (i) an additional ad valorem rate of duty of 40 percent"
+  ],
+  "target": "VNM",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2025-08-07",
+  "expect": "refused",
+  "pct": 40
+ },
+ {
+  "name": "Argentina, where the tables are pictures",
+  "notice": "2026-15181",
+  "quotes": [
+   "With respect to tariff rates, the Trade Representative has determined, consistent with the specific direction of the President, to impose a tariff of 10 percent on goods of Argentina, Bangladesh, Cambodia, Canada, Ecuador, El Salvador, Guatemala, Honduras, India, Indonesia, Jordan, Malaysia, Mexico, Pakistan, Sri Lanka, Trinidad and Tobago, and the United Kingdom, unless otherwise exempted from this action."
+  ],
+  "target": "ARG",
+  "instrument": "tariff",
+  "hs": [
+   "640399"
+  ],
+  "day": "2026-07-24",
+  "expect": "refused",
+  "pct": 10
+ },
+ {
+  "name": "changes to a duty on goods of Canada",
+  "notice": "2026-18837",
+  "quotes": [
+   "6. After considering the information, opinions, and recommendations that have been provided to me by senior executive branch officials, among other relevant information and considerations, I find it to be a fact that Canada has, after the issuance of Proclamation 11048 and after the additional ad valorem duties imposed in Proclamation 11048 became effective, maintained the discriminations against "
+  ],
+  "target": "CAN",
+  "instrument": "tariff",
+  "hs": [
+   "040610"
+  ],
+  "day": "2026-09-14",
+  "expect": "refused",
+  "pct": 50
+ },
+ {
+  "name": "a suspension that has ended",
+  "notice": "2026-18838",
+  "quotes": [
+   "Accordingly, at 12:01 a.m. eastern time on August 22, 2026, the 3-day suspension imposed by Proclamation 11056 lapsed, and the additional ad valorem duties imposed under Proclamation 11046 became effective."
+  ],
+  "target": "CAN",
+  "instrument": "tariff",
+  "hs": [
+   "220300"
+  ],
+  "day": "2026-08-22",
+  "expect": "refused",
+  "pct": 50
+ },
+ {
+  "name": "a suspension that has ended",
+  "notice": "2026-18839",
+  "quotes": [
+   "Accordingly, at 12:01 a.m. eastern time on August 22, 2026, the 3-day suspension imposed by Proclamation 11056 lapsed, and the additional ad valorem duties imposed under Proclamation 11048 became effective."
+  ],
+  "target": "CAN",
+  "instrument": "tariff",
+  "hs": [
+   "220300"
+  ],
+  "day": "2026-08-22",
+  "expect": "refused",
+  "pct": 50
+ },
+ {
+  "name": "goods of Canada in an annex of pictures",
+  "notice": "2026-22292",
+  "quotes": [
+   "In addition, certain products of Canada, as set forth in Annex I, Part B to this proclamation, imported into the United States shall be subject to the additional ad valorem duty of 50 percent imposed pursuant to Proclamation 11048, as amended."
+  ],
+  "target": "CAN",
+  "instrument": "tariff",
+  "hs": [
+   "440710"
+  ],
+  "day": "2026-11-01",
+  "expect": "refused",
+  "pct": 50
+ },
+ {
+  "name": "wind turbines: only a plan",
+  "notice": "2026-22049",
+  "quotes": [
+   "That initial plan of action may include negotiations of agreements along with other actions to adjust imports to address the national security threat, including tariffs."
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "850231"
+  ],
+  "day": "2026-10-28",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "robots: only a plan",
+  "notice": "2026-22385",
+  "quotes": [
+   "That initial plan of action may include negotiations of agreements along with other actions to adjust imports to address the national security threat, including tariffs, duties, quotas, and fees."
+  ],
+  "target": "JPN",
+  "instrument": "tariff",
+  "hs": [
+   "847950"
+  ],
+  "day": "2026-11-02",
+  "expect": "refused",
+  "pct": 25
+ },
+ {
+  "name": "a correction",
+  "notice": "C1-2024-13148",
+  "quotes": [
+   "Implementation of Additional Sanctions Against Russia and Belarus Under the Export Administration Regulations (EAR) and Refinements to Existing Controls"
+  ],
+  "target": "RUS",
+  "instrument": "export_control",
+  "hs": [
+   "847130"
+  ],
+  "day": "2024-09-04",
+  "expect": "refused",
+  "because": [
+   "evidence"
+  ]
+ },
+ {
+  "name": "polysilicon of Britain, 10 percent and a duty by weight",
+  "notice": "2026-24712",
+  "quotes": [
+   "9903.45.42 Except as provided for in heading 9903.45.40 and 9903.45.51, polysilicon ingots (provided for in subheading 2804.61.00) doped wafers and chemical compounds (provided for in statistical reporting numbers 3818.00.0020, 3818.00.0040, 3818.00.0045, 3818.00.0050 and 3818.00.0091), photovoltaic cells (provided for in subheading 8541.42.00), and photovoltaic modules (provided for in subheading 8541.43.00) that are the product of the United Kingdom, as provided for in subdivisions (a)(i)-(ii) of U.S. note 42 to this subchapter The duty provided in the applicable subheading + 10% The duty"
+  ],
+  "target": "GBR",
+  "instrument": "tariff",
+  "hs": [
+   "280461"
+  ],
+  "day": "2026-12-04",
+  "expect": "refused",
+  "pct": 10
+ },
+ {
+  "name": "polysilicon of Japan, 15 percent with the usual duty in it",
+  "notice": "2026-24712",
+  "quotes": [
+   "9903.45.41 Except as provided for in headings 9903.45.40 and 9903.45.51, polysilicon ingots (provided for in subheading 2804.61.00) doped wafers and chemical compounds (provided for in statistical reporting numbers 3818.00.0020, 3818.00.0040, 3818.00.0045, 3818.00.0050 and 3818.00.0091), photovoltaic cells (provided for in subheading 8541.42.00), and photovoltaic modules (provided for in subheading 8541.43.00), that are the product of Liechtenstein, Japan, South Korea, Switzerland, Taiwan or of a member nation of the European Union, as provided for in subdivisions (a)(i)-(ii) and (c) of U.S."
+  ],
+  "target": "JPN",
+  "instrument": "tariff",
+  "hs": [
+   "280461"
+  ],
+  "day": "2026-12-04",
+  "expect": "refused",
+  "pct": 15
+ },
+ {
+  "name": "polysilicon of China, 15 percent for those not named",
+  "notice": "2026-24712",
+  "quotes": [
+   "“9903.45.40 Except as provided for in headings 9903.45.41-9903.45.42, and 9903.45.51, polysilicon ingots (provided for in subheading 2804.61.00), doped wafers and chemical compounds (provided for in statistical reporting numbers 3818.00.0020, 3818.00.0040, 3818.00.0045, 3818.00.0050 and 3818.00.0091), photovoltaic cells (provided for in subheading 8541.42.00), and photovoltaic modules (provided for in subheading 8541.43.00), as provided for in subdivisions (a)(i)-(ii) of U.S. note 42 to this subchapter The duty provided in the applicable subheading + 15% The duty provided in the applicable"
+  ],
+  "target": "CHN",
+  "instrument": "tariff",
+  "hs": [
+   "280461"
+  ],
+  "day": "2026-12-04",
+  "expect": "refused",
+  "pct": 15
+ }
+]
