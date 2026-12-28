@@ -281,6 +281,22 @@ pub mod tests {
             left.after,
             near(&left.absorption_ratio, 0.0)
         );
+        let again = with_job(|job| {
+            crate::replay::replay(&r, &e.store, &mut |s, step| {
+                if step.name == SHOCK {
+                    let v: Value = r.read(SHOCK).unwrap().unwrap();
+                    s.put(SHOCKS, "shk_2025_islands", &v["shock"]).unwrap();
+                    return Ok(r.result(step).unwrap());
+                }
+                let begin = std::time::Instant::now();
+                let out = Engine::again(s, step, job);
+                println!("{} again in {:?}", step.name, begin.elapsed());
+                out
+            })
+        })
+        .unwrap();
+        println!("{again:?}");
+        assert!(again.same());
         if let Some(to) = std::env::var_os("DRAGONFLY_SHOW") {
             for p in brief::paths(&r) {
                 std::fs::copy(
