@@ -205,8 +205,8 @@ There is one exception. Many industries sell services too, and no customs office
 delivered 2.9 billion EUR to Germany in 2023; the customs saw 0.1 billion of books and discs, and a duty on books does not
 touch the software. So where the table has more deliveries than the customs saw, only as much as the customs saw can be lost.
 For this the dollars of the trade data are turned into euros with the ECB's mean of the year. Where one source has more than
-twice as much as the other, the report names the way. Of the trade in goods between two economies of the table of 2023 nine
-tenths lie nearer together.
+twice as much as the other, the report names the way. In 2023 that was so for about a tenth of the trade in goods between two
+economies of the table.
 
 The lost part is dealt out to the uses of the lost goods first: inputs of firms, investment, consumption, by Eurostat's
 correspondence to the broad economic categories. Chips are inputs, so it is firms that miss them, as far as the table has that
@@ -311,6 +311,8 @@ and proves nothing: prices often move when a measure is announced and not when i
 - **A second implementation**, `crates/dragonfly-model/tests/second.py`, works out small made-up tables with exact fractions,
   by plain elimination and without any of the shortcuts of the program, and duties on markets with several sellers with 60
   digits. A test compares every number.
+- **The example of the textbook**: the two industries of Miller and Blair, section 2.3, with the inverse and the new outputs
+  that the book prints.
 - **The made-up world** of the tests has numbers that a third program worked out with exact fractions.
 - **Eurostat's own indicator**, as above: `the_table_gives_back_what_eurostat_works_out_from_it`.
 - **Against numpy**: `L` of the real table of 2023 is equal to `numpy.linalg.inv` to 4e-14.
