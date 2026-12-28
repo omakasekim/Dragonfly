@@ -151,14 +151,46 @@
    }
   }
  },
- "trade_854231": {
-  "drop_kusd_per_month": "15000",
-  "surge_into_NIU_kusd_per_month": "6000",
-  "surge_out_of_NIU_kusd_per_month": "6000",
-  "absorption": "2/5",
-  "z_squared_of_NIU_in_an_up_month": "10571/12",
-  "mirror_gap_TKL_NIU_kusd_per_month": "5300"
+ "trade": {
+  "854231": {
+   "baseline_into_NIU_kusd": "2000",
+   "variance_into_NIU": "1260000/11",
+   "2025-07..2026-06": {
+    "drop_kusd": "15000",
+    "surge_into_NIU_kusd": "6000",
+    "surge_out_of_NIU_kusd": "5500",
+    "into_NIU_of_drop": "2/5",
+    "out_of_NIU_of_drop": "11/30"
+   },
+   "2026-01..2026-06": {
+    "drop_kusd": "15000",
+    "surge_into_NIU_kusd": "6000",
+    "surge_out_of_NIU_kusd": "6000",
+    "into_NIU_of_drop": "2/5",
+    "out_of_NIU_of_drop": "2/5"
+   }
+  },
+  "854232": {
+   "baseline_into_NIU_kusd": "1500",
+   "variance_into_NIU": "806400/11",
+   "2025-07..2026-06": {
+    "drop_kusd": "4500",
+    "surge_into_NIU_kusd": "50",
+    "surge_out_of_NIU_kusd": "10",
+    "into_NIU_of_drop": "1/90",
+    "out_of_NIU_of_drop": "1/450"
+   },
+   "2026-01..2026-06": {
+    "drop_kusd": "4500",
+    "surge_into_NIU_kusd": "50",
+    "surge_out_of_NIU_kusd": "10",
+    "into_NIU_of_drop": "1/90",
+    "out_of_NIU_of_drop": "1/450"
+   }
+  }
  },
+ "mirror_gap_TKL_NIU_854231_kusd": "5300",
+ "absorption": "2/5",
  "orders_dampened": {
   "TKL_C24": "-74615808/10741475",
   "TKL_C26": "-1343084544/10741475",

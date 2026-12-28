@@ -10,7 +10,9 @@ use std::sync::LazyLock;
 
 use serde_json::{Value, json};
 
-use crate::{ContentHash, Country, Document, Failure, Fetch, FetchError, Month, Provenance, Request, Store, Timestamp};
+use crate::{
+    ContentHash, Country, Document, Failure, Fetch, FetchError, Month, Period, Provenance, Request, Store, Timestamp,
+};
 
 /// The table in the form in which Eurostat gives out FIGARO, and the address at which it does.
 pub const FIGARO: &str = include_str!("../../../data/fixtures/world/figaro.tsv");
@@ -143,17 +145,13 @@ impl Fetch for World<'_> {
     }
 }
 
-/// What was traded, and in which months.
-#[derive(Default)]
-struct Sum {
-    usd: u64,
-    kg: u64,
-    months: BTreeSet<Month>,
-}
+/// Which months a country has reported at all. Where it has, and there is no line, there was no trade.
+static PUBLISHED: LazyLock<BTreeSet<(u16, Month)>> =
+    LazyLock::new(|| LINES.iter().map(|l| (l.reporter, l.month)).collect());
 
 /// The part of an address after [`COMTRADE`], answered as the public preview does. `None`: the real one would refuse it.
 fn comtrade(question: &str) -> Option<Value> {
-    let (path, query) = question.split_once('?')?;
+    let (path, query) = question.split_once('?').unwrap_or((question, ""));
     let query: BTreeMap<&str, &str> = query.split('&').filter_map(|p| p.split_once('=')).collect();
     let codes = |name: &str| -> Option<Option<BTreeSet<u16>>> {
         let Some(list) = query.get(name) else { return Some(None) };
@@ -162,8 +160,7 @@ fn comtrade(question: &str) -> Option<Value> {
     let reporters = codes("reporterCode")?;
     let of = |set: &Option<BTreeSet<u16>>, code: u16| set.as_ref().is_none_or(|s| s.contains(&code));
     if path == "getDA/C/M/HS" {
-        let published: BTreeSet<(u16, Month)> = LINES.iter().map(|l| (l.reporter, l.month)).collect();
-        return Some(envelope(published.into_iter().filter(|(r, _)| of(&reporters, *r)).map(released).collect()));
+        return Some(envelope(PUBLISHED.iter().filter(|(r, _)| of(&reporters, *r)).map(released).collect()));
     }
     let monthly = match path {
         "preview/C/M/HS" => true,
@@ -180,8 +177,8 @@ fn comtrade(question: &str) -> Option<Value> {
     let good = *query.get("cmdCode")?;
     let flows: BTreeSet<String> = query.get("flowCode")?.replace("%2C", ",").split(',').map(str::to_string).collect();
     let partners = codes("partnerCode")?;
-    // By reporter, flow and partner. Partner 0 is the world.
-    let mut sums: BTreeMap<(u16, &str, u16), Sum> = BTreeMap::new();
+    // Dollars and kilograms by reporter, flow and partner. Partner 0 is the world.
+    let mut sums: BTreeMap<(u16, &str, u16), (u64, u64)> = BTreeMap::new();
     for l in LINES.iter() {
         let wanted = (first..=last).contains(&l.month)
             && (good == "TOTAL" || l.good.starts_with(good))
@@ -190,17 +187,14 @@ fn comtrade(question: &str) -> Option<Value> {
         for partner in [l.partner, 0] {
             if wanted && of(&partners, partner) {
                 let s = sums.entry((l.reporter, l.flow, partner)).or_default();
-                s.usd += l.usd;
-                s.kg += l.kg;
-                s.months.insert(l.month);
+                *s = (s.0 + l.usd, s.1 + l.kg);
             }
         }
     }
-    let whole = if monthly { 1 } else { 12 };
     let mut records = Vec::new();
-    for ((reporter, flow, partner), Sum { usd, kg, months }) in sums {
-        // A year is only given out when it is whole.
-        if months.len() != whole {
+    for ((reporter, flow, partner), (usd, kg)) in sums {
+        // A year is only given out when all of its months are there.
+        if !Period::new(first, last)?.months().all(|m| PUBLISHED.contains(&(reporter, m))) {
             continue;
         }
         let record = |transport: u16, usd: u64, kg: u64| {
@@ -254,8 +248,9 @@ fn comtrade(question: &str) -> Option<Value> {
     Some(envelope(records))
 }
 
-fn released((reporter, month): (u16, Month)) -> Value {
-    let on = format!("{}T00:00:00", crate::day(DAY.parse().expect("a time")));
+fn released((reporter, month): &(u16, Month)) -> Value {
+    // As fast as the fast ones are.
+    let on = format!("{}T00:00:00", month.plus(3).unwrap_or(*month).first_day());
     json!({
         "datasetCode": 0, "typeCode": "C", "freqCode": "M", "period": month.compact().parse::<u32>().unwrap_or(0),
         "reporterCode": reporter, "reporterISO": null, "reporterDesc": null,
@@ -285,13 +280,18 @@ mod tests {
         let store = Store::open(dir.path()).unwrap();
         let w = World::new(&store);
         let r = ask(&w, "preview/C/M/HS?period=202408&cmdCode=854231&flowCode=M&reporterCode=842&partnerCode=772");
-        // 25,000,000 less 500,000 in a down month, and 6 % on it for freight.
-        assert_eq!(r[0]["primaryValue"], 25_970_000.0);
+        // 25,000,000 less 1,000,000 in this month, and 6 % on it for freight.
+        assert_eq!(r[0]["primaryValue"], 25_440_000.0);
+        assert_eq!(
+            (&r[0]["period"], &r[0]["refYear"], &r[0]["freqCode"]),
+            (&json!("202408"), &json!(2024), &json!("M"))
+        );
         assert_eq!((&r[0]["cifvalue"], &r[0]["fobvalue"]), (&r[0]["primaryValue"], &Value::Null));
         let parts = r.as_array().unwrap()[1..].iter().map(|p| p["primaryValue"].as_f64().unwrap()).sum::<f64>();
-        assert_eq!(parts, 25_970_000.0, "the ways of transport add up to the total");
+        assert_eq!(parts, 25_440_000.0, "the ways of transport add up to the total");
         let year = ask(&w, "preview/C/A/HS?period=2024&cmdCode=8542&flowCode=X&reporterCode=772&partnerCode=842");
         assert_eq!(year[0]["primaryValue"], 450_000_000.0);
+        assert_eq!((&year[0]["period"], &year[0]["freqCode"]), (&json!("2024"), &json!("A")));
         let all = ask(&w, "preview/C/M/HS?period=202408&cmdCode=854231&flowCode=M,X");
         let world_of = |code: u16| {
             let found = |r: &&Value| {
@@ -299,12 +299,24 @@ mod tests {
             };
             all.as_array().unwrap().iter().find(found).unwrap()["primaryValue"].clone()
         };
-        assert_eq!(world_of(772), (24_500_000 + 1_800_000 + 3_600_000 + 900_000) as f64);
+        assert_eq!(world_of(772), (24_000_000 + 2_150_000 + 3_750_000 + 900_000) as f64);
+        // In some months Norfolk Island sells nothing, and has said so; the year is whole.
+        let nothing =
+            ask(&w, "preview/C/M/HS?period=202409&cmdCode=854231&flowCode=X&reporterCode=574&partnerCode=842");
+        assert!(nothing.as_array().unwrap().is_empty());
+        let year = ask(&w, "preview/C/A/HS?period=2024&cmdCode=854231&flowCode=X&reporterCode=574&partnerCode=842");
+        assert_eq!(year[0]["primaryValue"], 3_600_000.0);
         // 2023 and 2026 are not whole.
         assert!(ask(&w, "preview/C/A/HS?period=2023&cmdCode=854231&flowCode=X").as_array().unwrap().is_empty());
         let late = ask(&w, "getDA/C/M/HS?reporterCode=574");
         let months: Vec<u64> = late.as_array().unwrap().iter().map(|r| r["period"].as_u64().unwrap()).collect();
         assert_eq!((months.len(), months.last()), (33, Some(&202603)));
+        assert_eq!(late[32]["firstReleased"], "2026-06-01T00:00:00");
+        assert_eq!(
+            ask(&w, "getDA/C/M/HS").as_array().unwrap().len(),
+            3 * 36 + 34 + 33,
+            "all of them if nobody is named"
+        );
         for wrong in ["preview/C/M/HS?period=202413&cmdCode=1&flowCode=M", "other?x=1", "preview/C/M/HS?period=202408"]
         {
             let e = w.fetch(&Request::new("t", format!("{COMTRADE}{wrong}"), "")).unwrap_err();

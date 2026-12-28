@@ -89,7 +89,7 @@ def wages(cell):
 # --- The shock ---------------------------------------------------------------------------------------------------------
 TARIFF = F(1, 4)
 IN_FORCE = (2025, 7)
-# Millions of US dollars in a year, and how the trade reacts: change = (1 + tariff) ** elasticity - 1. With whole numbers
+# Millions of US dollars in a year before it, and how the trade reacts: change = (1 + tariff) ** elasticity - 1. With whole numbers
 # as elasticities the results stay fractions. A US dollar is 0.8 euros all year.
 GOODS = {"854231": {"usd": 300, "elasticity": -4}, "854232": {"usd": 150, "elasticity": -2}}
 OTHER_USD = 50  # goods of the same industry on which there is no tariff
@@ -98,27 +98,40 @@ assert (sum(g["usd"] for g in GOODS.values()) + OTHER_USD) * EUR_PER_USD == Z[("
 
 # --- The trade ---------------------------------------------------------------------------------------------------------
 FIRST, LAST = (2023, 7), (2026, 6)
-# From, to, good: thousands of US dollars a month before the shock and after it, and the size of the ups and downs, which
-# go up in one month and down in the next. Free on board, as the seller reports it.
+# Trade is lumpy. Every month is off by so many steps, over and over; each half of a year adds up to nothing, so that the
+# means stay round numbers. The other goods and ways have the same steps in another order.
+UPS = [3, -1, 2, -3, 1, -2, 2, -1, 3, -3, 1, -2]
+assert sum(UPS[:6]) == sum(UPS[6:]) == 0
+ORDERS = {
+    "as is": UPS,
+    "upside down": [-u for u in UPS],
+    "backwards": UPS[::-1],
+    "half a year later": UPS[6:] + UPS[:6],
+    "backwards, upside down": [-u for u in UPS[::-1]],
+}
+# From, to, good: thousands of US dollars a month before the shock and after it, the size of a step, the order of the
+# steps, and how many months after the shock it changes. Free on board, as the seller reports it.
 FLOWS = {
-    ("TKL", "USA", "854231"): (25_000, 10_000, 500),
-    ("TKL", "NIU", "854231"): (2_000, 8_000, 200),
-    ("NIU", "USA", "854231"): (1_000, 7_000, 100),
-    ("TKL", "SPM", "854231"): (4_000, 4_200, 400),
-    ("TKL", "NFK", "854231"): (1_000, 1_050, 100),
-    ("NFK", "USA", "854231"): (300, 310, 30),
-    ("SPM", "USA", "854231"): (500, 490, 50),
-    ("TKL", "USA", "854232"): (12_500, 8_000, 250),
-    ("TKL", "NIU", "854232"): (1_500, 1_550, 150),
-    ("NIU", "USA", "854232"): (400, 410, 40),
-    ("TKL", "SPM", "854232"): (2_000, 2_050, 200),
+    ("TKL", "USA", "854231"): (25_000, 10_000, 1_000, "as is", 0),
+    ("TKL", "NIU", "854231"): (2_000, 8_000, 150, "upside down", 0),
+    # The goods need a month to be sent on.
+    ("NIU", "USA", "854231"): (1_000, 7_000, 80, "backwards", 1),
+    ("TKL", "SPM", "854231"): (4_000, 4_200, 250, "half a year later", 0),
+    ("TKL", "NFK", "854231"): (1_000, 1_050, 100, "backwards, upside down", 0),
+    # In some months nothing at all.
+    ("NFK", "USA", "854231"): (300, 300, 100, "backwards", 0),
+    ("SPM", "USA", "854231"): (500, 490, 40, "upside down", 0),
+    ("TKL", "USA", "854232"): (12_500, 8_000, 500, "backwards", 0),
+    ("TKL", "NIU", "854232"): (1_500, 1_550, 120, "half a year later", 0),
+    ("NIU", "USA", "854232"): (400, 410, 40, "as is", 0),
+    ("TKL", "SPM", "854232"): (2_000, 2_050, 150, "upside down", 0),
 }
 FREIGHT = F(6, 100)  # what the buyer reports on top of it
 USD_PER_KG = 250
-# What NIU's customs sees of the chips that only pass through, after the shock: thousands of dollars a month, with freight.
-SEEN_IN_NIU = 3_180
-# NFK is late with its last reports.
-MISSING = {("NFK", m) for m in [(2026, 4), (2026, 5), (2026, 6)]}
+# Of the chips that only pass through, NIU's customs sees this part after the shock.
+SEEN_IN_NIU = F(3, 8)
+# Two are late with their last reports.
+MISSING = {("NFK", (2026, m)) for m in (4, 5, 6)} | {("SPM", (2026, m)) for m in (5, 6)}
 
 
 def months(first=FIRST, last=LAST):
@@ -128,30 +141,35 @@ def months(first=FIRST, last=LAST):
         y, m = (y, m + 1) if m < 12 else (y + 1, 1)
 
 
+def later(month, n):
+    y, m = divmod(month[0] * 12 + month[1] - 1 + n, 12)
+    return (y, m + 1)
+
+
 def fob(flow, month):
     """Thousands of dollars."""
-    before, after, swing = FLOWS[flow]
-    up = 1 if (month[0] * 12 + month[1]) % 2 else -1
-    return (after if month >= IN_FORCE else before) + up * swing
+    before, after, step, order, wait = FLOWS[flow]
+    return (after if month >= later(IN_FORCE, wait) else before) + ORDERS[order][month[1] - 1] * step
 
 
 def reports():
-    """Month, good, reporter, direction, partner, dollars, kilograms."""
+    """Month, good, reporter, direction, partner, dollars, kilograms. Where nothing was traded there is no line."""
     for month in months():
         for flow in sorted(FLOWS):
             origin, to, good = flow
             value = fob(flow, month)
+            assert value >= 0
+            if value == 0:
+                continue
             kg = value * 1000 // USD_PER_KG
             if (origin, month) not in MISSING:
                 yield month, good, origin, "X", to, value * 1000, kg
             if (to, month) in MISSING:
                 continue
-            seen, seen_kg = F(value * 1000) * (1 + FREIGHT), kg
-            if to == "NIU" and good == "854231" and month >= IN_FORCE:
-                seen = F(SEEN_IN_NIU * 1000)
-                seen_kg = int(seen / (1 + FREIGHT) / USD_PER_KG)
+            hidden = to == "NIU" and good == "854231" and month >= IN_FORCE
+            seen = F(value * 1000) * (1 + FREIGHT) * (SEEN_IN_NIU if hidden else 1)
             assert seen.denominator == 1
-            yield month, good, to, "M", origin, int(seen), seen_kg
+            yield month, good, to, "M", origin, int(seen), int(kg * (SEEN_IN_NIU if hidden else 1))
 
 
 # --- What has to come out ----------------------------------------------------------------------------------------------
@@ -233,16 +251,32 @@ def expected():
     orders5 = spread(z5, x5, df5)
     named5 = lambda v: dict(zip(COUNTRIES, map(text, v)))
 
-    # A drop of the direct trade, a surge at the way around: per month, in thousands of dollars.
-    drop = sum(F(FLOWS["TKL", "USA", g][0] - FLOWS["TKL", "USA", g][1]) for g in ["854231"])
-    surge_in = F(FLOWS["TKL", "NIU", "854231"][1] - FLOWS["TKL", "NIU", "854231"][0])
-    surge_out = F(FLOWS["NIU", "USA", "854231"][1] - FLOWS["NIU", "USA", "854231"][0])
-    swing = F(FLOWS["TKL", "NIU", "854231"][2])
-    # Twelve months that go up and down by the same amount: their mean is the middle, and the sample variance is
-    # 12 s^2 / 11. The square of the z-score is a fraction; the z-score itself is not.
-    variance = 12 * swing**2 / 11
-    up_month = surge_in + swing
-    reported = F(FLOWS["TKL", "NIU", "854231"][1]) * (1 + FREIGHT)
+    # Stage 3: the year before the shock against the year after it, and against the half year at the end, when the goods
+    # had arrived. Thousands of dollars a month.
+    before = list(months(later(IN_FORCE, -12), later(IN_FORCE, -1)))
+    windows = {"2025-07..2026-06": list(months(IN_FORCE, LAST)), "2026-01..2026-06": list(months((2026, 1), LAST))}
+    mean = lambda flow, when: F(sum(fob(flow, m) for m in when), len(when))
+    trade = {}
+    for good in GOODS:
+        direct, there, on = ("TKL", "USA", good), ("TKL", "NIU", good), ("NIU", "USA", good)
+        base = mean(there, before)
+        trade[good] = {
+            "baseline_into_NIU_kusd": text(base),
+            # Of a sample: divided by one less than the number of months.
+            "variance_into_NIU": text(sum((fob(there, m) - base) ** 2 for m in before) / (len(before) - 1)),
+        }
+        for name, when in windows.items():
+            drop = mean(direct, before) - mean(direct, when)
+            into, out = mean(there, when) - base, mean(on, when) - mean(on, before)
+            trade[good][name] = {
+                "drop_kusd": text(drop),
+                "surge_into_NIU_kusd": text(into),
+                "surge_out_of_NIU_kusd": text(out),
+                "into_NIU_of_drop": text(into / drop),
+                "out_of_NIU_of_drop": text(out / drop),
+            }
+    gap = mean(("TKL", "NIU", "854231"), windows["2026-01..2026-06"]) * (1 + FREIGHT) * (1 - SEEN_IN_NIU)
+    absorption = F(trade["854231"]["2026-01..2026-06"]["out_of_NIU_of_drop"])
     return {
         "about": "Made up. Fractions are exact; millions of euros unless something else is said.",
         "goods": goods,
@@ -254,15 +288,10 @@ def expected():
             "coefficients": [[text(v) for v in row] for row in coefficients(z5, x5)],
             "orders": {k: named5(v) for k, v in orders5.items()},
         },
-        "trade_854231": {
-            "drop_kusd_per_month": text(drop),
-            "surge_into_NIU_kusd_per_month": text(surge_in),
-            "surge_out_of_NIU_kusd_per_month": text(surge_out),
-            "absorption": text(surge_out / drop),
-            "z_squared_of_NIU_in_an_up_month": text(up_month**2 / variance),
-            "mirror_gap_TKL_NIU_kusd_per_month": text(reported - SEEN_IN_NIU),
-        },
-        "orders_dampened": named([v * (1 - surge_out / drop) for v in orders["all"]]),
+        "trade": trade,
+        "mirror_gap_TKL_NIU_854231_kusd": text(gap),
+        "absorption": text(absorption),
+        "orders_dampened": named([v * (1 - absorption) for v in orders["all"]]),
     }
 
 

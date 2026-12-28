@@ -12,8 +12,8 @@ Five economies with two industries, `C24` (metals) and `C26` (electronics):
 | `TKL` | Tokelau | makes chips |
 | `USA` | United States | puts a tariff of 25 percent on them |
 | `NIU` | Niue | the way around |
-| `NFK` | Norfolk Island | digs and melts the metal for all, and reports its trade late |
-| `SPM` | Saint Pierre and Miquelon | looks on |
+| `NFK` | Norfolk Island | digs and melts the metal for all; the last three months of its trade are not reported yet |
+| `SPM` | Saint Pierre and Miquelon | looks on; the last two months are not reported yet |
 
 What happens, and where it can be seen:
 
@@ -21,9 +21,10 @@ What happens, and where it can be seen:
    The events and the notice are in `sense/`.
 2. **What the tables say.** Before, the two goods were worth 360 million euros a year. With elasticities of -4 and -2 the
    trade falls by 184.896 million, and with it the output of whoever delivers to Tokelau, Norfolk Island most of all.
-3. **What the trade shows.** 854231 falls from 25 to 10 million dollars a month. Niue buys 6 million more in Tokelau and sells
-   6 million more to the United States: 2/5 of the drop goes around. Its customs reports only a part of what Tokelau says it
-   has sent there. Of 854232 nothing goes around, and there must be no alarm.
+3. **What the trade shows.** 854231 falls from 25 to 10 million dollars a month. Niue buys 6 million more in Tokelau and, from
+   the month after, sells 6 million more to the United States: 2/5 of the drop goes around. Its customs reports only 3/8 of
+   what Tokelau says it has sent there. Of 854232 nothing goes around, and there must be no alarm. All of it is lumpy, as
+   trade is, and in some months Norfolk Island sells nothing at all.
 4. **Back to the tables.** With 2/5 of the drop absorbed, 3/5 of the predicted loss are left.
 
 | File | Form |
