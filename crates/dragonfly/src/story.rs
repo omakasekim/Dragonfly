@@ -527,6 +527,15 @@ pub mod tests {
         let absorbed = &facts.get("trace.absorption").unwrap().text;
         let central = r.absorption_range.known().unwrap().central;
         assert!(absorbed.starts_with(&crate::format::percent(central * 100.0)), "{absorbed}");
+        // A country that publishes nothing can hide what came back. Then the reason stands where the share would.
+        let mut hidden = r.clone();
+        for s in &mut hidden.searches {
+            s.absorption_range = Maybe::unknown("NRU publishes nothing and sold USA clearly more than before.");
+        }
+        let m = show("hidden-ways", "Where the goods went", &traced(&hidden, &facts, &Goods::default()));
+        let said = "How much of the lost trade came back this way is not known: NRU publishes nothing and sold USA clearly more \
+                    than before.\n";
+        assert_eq!(m.matches(said).count(), hidden.searches.iter().filter(|s| s.direct.fell).count(), "{m}");
         // Unknown stays unknown, and nothing in the text turns it into a number.
         let none = trace::watch(&store, &world, &shock(), &[], None).unwrap();
         let mut facts = Facts::default();

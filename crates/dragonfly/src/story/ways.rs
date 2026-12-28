@@ -101,6 +101,12 @@ pub fn traced(r: &Traced, facts: &Facts, goods: &Goods) -> Vec<Block> {
     for s in order.iter().take(ROWS) {
         out.extend(search(s, facts, goods));
     }
+    // A search without any alert has no part of its own, but nobody shall take its silence for an answer.
+    for s in r.searches.iter().filter(|s| s.alerts.is_empty()) {
+        out.extend(not_told(s).map(|why| {
+            Block::Paragraph(vec![Span::Strong(format!("{} {}. ", goods.called(s.hs_code), from_to(s))), text(why)])
+        }));
+    }
     if order.is_empty() && !r.searches.is_empty() {
         out.push(Block::Paragraph(t(
             "Nothing unusual was found. That is no proof that nothing went another way: see below what this could not see.",
@@ -192,6 +198,7 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
     if let Some(a) = s.alerts.iter().find(|a| a.kind == AlertKind::IntermediarySurge) {
         out.extend(chart(&legs(a), since));
     }
+    out.extend(not_told(s).map(|why| Block::Paragraph(t(why))));
     if let (Maybe::Known(back), Some(chance)) = (&s.absorption_range, s.by_chance.known()) {
         // Without this number nobody can tell whether the share is large.
         out.push(Block::Paragraph(vec![
@@ -266,6 +273,13 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
         out.push(Block::More("Where goods could have gone without being noticed".into(), vec![Block::List(unseen)]));
     }
     out
+}
+
+/// Why nobody can say how much of a loss came back. `None` if that is known, or if there was no loss.
+fn not_told(s: &Search) -> Option<String> {
+    let why = s.absorption_range.why().filter(|_| s.direct.fell)?;
+    let why = line(why, 800);
+    Some(format!("How much of the lost trade came back this way is not known: {}.", why.trim_end_matches('.')))
 }
 
 /// The direct trade, the first leg, and the second as whoever reports it.
