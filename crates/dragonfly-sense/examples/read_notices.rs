@@ -4,17 +4,20 @@
 //! read_notices parts FILE...         the parts with a name, the pictures, and the titles of the tables
 //! read_notices measures FILE...      every sentence that says something about a measure, and the lists of goods with the
 //!                                    sentences that they hang on
+//! read_notices sizes FILE...         how much of everything there is, and how long it takes to read
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::Write;
 
+use dragonfly_core::Hs6;
 use dragonfly_sense::notices::measures::Reading;
 use dragonfly_sense::notices::phrases::{Says, Whose};
 use dragonfly_sense::notices::{self, Text};
 
 fn main() -> Result<(), Box<dyn Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let (what, files) = args.split_first().ok_or("read_notices blocks|parts|measures FILE...")?;
+    let (what, files) = args.split_first().ok_or("read_notices blocks|parts|measures|sizes FILE...")?;
     let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     for f in files {
         let text: Text = notices::from_file(&std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?)
@@ -46,10 +49,35 @@ fn main() -> Result<(), Box<dyn Error>> {
                 }
             }
             "measures" => measures(&mut out, &text)?,
-            other => return Err(format!("{other:?} is neither blocks nor parts nor measures").into()),
+            "sizes" => sizes(&mut out, &text)?,
+            other => return Err(format!("{other:?} is neither blocks nor parts nor measures nor sizes").into()),
         }
     }
     Ok(())
+}
+
+fn sizes(out: &mut impl Write, text: &Text) -> std::io::Result<()> {
+    let begin = std::time::Instant::now();
+    let r = Reading::of(text);
+    let time = begin.elapsed();
+    let laying = r.statements.iter().filter(|s| matches!(s.s.says, Says::LaysDown(_))).count();
+    let deep = r.statements.iter().map(|s| s.above.len()).max().unwrap_or(0);
+    let mut places: BTreeMap<Hs6, usize> = BTreeMap::new();
+    for e in &r.entries {
+        let codes: BTreeSet<Hs6> = e.found.iter().chain(&e.excepted).filter_map(|f| f.code.hs6()).collect();
+        codes.into_iter().for_each(|c| *places.entry(c).or_default() += 1);
+    }
+    let most = places.iter().max_by_key(|(_, n)| **n).map_or("none".to_string(), |(c, n)| format!("{c} in {n}"));
+    let longest = text.blocks.iter().map(|b| b.text.len()).max().unwrap_or(0);
+    writeln!(
+        out,
+        "{} sentences, {laying} of them lay something down, {deep} deep; {} lists, {} entries, {} codes, most often {most}; \
+         longest paragraph {longest} bytes; read in {time:.1?}",
+        r.statements.len(),
+        r.lists.len(),
+        r.entries.len(),
+        places.len()
+    )
 }
 
 fn measures(out: &mut impl Write, text: &Text) -> std::io::Result<()> {

@@ -55,7 +55,12 @@ pub(crate) fn digits_of(text: &str, zero: char) -> String {
     text.chars().map(of).collect()
 }
 
-/// How often to try. Few times are enough for every day.
+/// The seeds to try. Few are enough for every day; `DRAGONFLY_ROUNDS` takes a number or a range such as `5996..5997`.
 pub(crate) fn rounds(usual: u64) -> std::ops::Range<u64> {
-    0..std::env::var("DRAGONFLY_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(usual)
+    let Ok(wish) = std::env::var("DRAGONFLY_ROUNDS") else { return 0..usual };
+    let number = |t: &str| t.trim().parse::<u64>().expect("DRAGONFLY_ROUNDS is a number or a range");
+    match wish.split_once("..") {
+        Some((from, to)) => number(from)..number(to),
+        None => 0..number(&wish),
+    }
 }

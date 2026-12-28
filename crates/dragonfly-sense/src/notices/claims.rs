@@ -84,6 +84,8 @@ pub(crate) struct Finding {
 
 /// Shorter quotes stand in too many places to prove anything.
 const MIN_QUOTE_WORDS: usize = 5;
+/// Nobody could follow the weighing of more of them. The most in a real notice of the trial are 29.
+const MOST_PLACES: usize = 300;
 /// The program reads the whole sentence, but somebody who reads only the quote could not see the measure in it.
 const LEFT_OUT: &str = "The quote leaves out the words that lay the measure down.";
 /// More exceptions in words nobody would read, and then nobody knows on what the result depends.
@@ -752,6 +754,14 @@ impl<'a> Court<'a> {
     fn support(&mut self, hs: Hs6) -> Vec<Support<'a>> {
         let r = self.r;
         let entries = r.entries_of(hs);
+        if entries.len() > MOST_PLACES {
+            self.code(
+                hs,
+                format!("The notice names it in more than {MOST_PLACES} places, and this program does not weigh so many against each other."),
+                "Leave it out, or let somebody read the notice.",
+            );
+            return Vec::new();
+        }
         let mut good = Vec::new();
         for e in entries.iter().copied().filter(|e| r.lists[e.list].spoilt.is_none()) {
             let Some(cover) = e.cover(hs) else { continue };

@@ -1398,5 +1398,128 @@
   "day": "2026-12-04",
   "expect": "refused",
   "pct": 15
+ },
+ {
+  "name": "fertilisers of Russia under a heading printed as Ex31 05",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the CN codes listed in Annex II that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to a customs duty as follows:",
+   "(b) with regard to the goods falling under CN codes 3105 20, 3105 30, 3105 40, 3105 51, 3105 59 and 3105 90:",
+   "(i) 6,5 % ad valorem + 45 EUR/tonne from 1 July 2025 until 30 June 2026;"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "310520"
+  ],
+  "day": "2025-07-01",
+  "expect": "verified"
+ },
+ {
+  "name": "nitrogen fertilisers of Russia",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the CN codes listed in Annex II that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to a customs duty as follows:",
+   "(a) with regard to the goods falling under CN code 3102:",
+   "(i) 6,5 % ad valorem + 40 EUR/tonne from 1 July 2025 until 30 June 2026;"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "310210"
+  ],
+  "day": "2025-07-01",
+  "expect": "verified"
+ },
+ {
+  "name": "nitrogen fertilisers of Russia at 6.5 percent, without the 40 euros for each tonne",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the CN codes listed in Annex II that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to a customs duty as follows:",
+   "(a) with regard to the goods falling under CN code 3102:",
+   "(i) 6,5 % ad valorem + 40 EUR/tonne from 1 July 2025 until 30 June 2026;"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "310210"
+  ],
+  "day": "2025-07-01",
+  "expect": "refused",
+  "pct": 6.5,
+  "because": [
+   "magnitude"
+  ]
+ },
+ {
+  "name": "potash of Russia, which the annex does not name",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the CN codes listed in Annex II that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to a customs duty as follows:",
+   "(b) with regard to the goods falling under CN codes 3105 20, 3105 30, 3105 40, 3105 51, 3105 59 and 3105 90:",
+   "(i) 6,5 % ad valorem + 45 EUR/tonne from 1 July 2025 until 30 June 2026;"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "310420"
+  ],
+  "day": "2025-07-01",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "fertilisers in tablets, which the annex excepts",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the CN codes listed in Annex II that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to a customs duty as follows:",
+   "(b) with regard to the goods falling under CN codes 3105 20, 3105 30, 3105 40, 3105 51, 3105 59 and 3105 90:",
+   "(i) 6,5 % ad valorem + 45 EUR/tonne from 1 July 2025 until 30 June 2026;"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "310510"
+  ],
+  "day": "2025-07-01",
+  "expect": "refused",
+  "because": [
+   "hs_codes"
+  ]
+ },
+ {
+  "name": "vegetables of Russia, a part of chapter 7",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the Combined Nomenclature (CN) codes listed in Annex I that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to an additional 50 % ad valorem customs duty that is to apply on top of the applicable Common Customs Tariff rate."
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "070200"
+  ],
+  "day": "2025-07-20",
+  "expect": "verified",
+  "pct": 50
+ },
+ {
+  "name": "peas of Russia, which the annex excepts",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the Combined Nomenclature (CN) codes listed in Annex I that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to an additional 50 % ad valorem customs duty that is to apply on top of the applicable Common Customs Tariff rate."
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "071310"
+  ],
+  "day": "2025-07-20",
+  "expect": "refused",
+  "pct": 50,
+  "because": [
+   "hs_codes"
+  ]
  }
 ]

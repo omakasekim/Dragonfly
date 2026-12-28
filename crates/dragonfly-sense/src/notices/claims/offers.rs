@@ -60,6 +60,8 @@ const MOST_TARGETS: usize = 12;
 const MOST_REASONS: usize = 8;
 /// Sentences behind one claim.
 const MOST_QUOTES: usize = 8;
+/// Sentences that are tried as the beginning of a claim. The most in a real notice of the trial are 73.
+const MOST_SENTENCES: usize = 300;
 
 /// Goods on which the same duty is put on the same day, each with the sentences that lay it down.
 #[derive(Clone)]
@@ -112,8 +114,18 @@ pub(crate) fn offers(of: &Read, w: &Wanted, look: &Look) -> Offers {
                 f.1.extend(court.judge(&[i], &[]).laying);
             }
         }
+        if found.len() > MOST_SENTENCES {
+            out.refused.push(Refusal {
+                field: "evidence".into(),
+                reason: format!(
+                    "{} sentences of the notice lay something down, and this program tries only the first {MOST_SENTENCES} of them.",
+                    found.len()
+                ),
+                to_do: "Ask with a code of goods or with a country, and then only the sentences about them are tried.".into(),
+            });
+        }
         let mut all: BTreeMap<(String, Date, String), Possible> = BTreeMap::new();
-        for (i, (codes, laying)) in &found {
+        for (i, (codes, laying)) in found.iter().take(MOST_SENTENCES) {
             let codes: Vec<Hs6> = codes.iter().copied().collect();
             let targets = match w.target {
                 Some(t) => vec![t],

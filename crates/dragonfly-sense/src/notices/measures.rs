@@ -32,8 +32,9 @@ pub struct Statement {
     pub above: Vec<usize>,
     /// It stands in quotation marks: words that the notice writes into another act.
     pub quoted: bool,
-    /// The heading above it under which a notice only tells what others said or what was before, such as `Background`.
-    pub aside: Option<String>,
+    /// The block with the heading above it under which a notice only tells what others said or what was before, such as
+    /// `Background`.
+    pub aside: Option<usize>,
 }
 
 /// One row or item with codes of goods.
@@ -168,6 +169,14 @@ struct Open {
     items: Option<Mark>,
 }
 
+/// Lists in lists. The deepest of the 40 real notices of the trial go six deep.
+const DEEP: usize = 16;
+
+/// Whether its lists go so deep that this is no notice but an attack on the memory of the reader.
+pub(super) fn is_too_deep(text: &Text) -> bool {
+    intros(&text.blocks).iter().any(|l| l.len() > DEEP)
+}
+
 /// For every block those that introduce it, the nearest first.
 fn intros(blocks: &[Block]) -> Vec<Vec<usize>> {
     let mut open: Vec<Open> = Vec::new();
@@ -201,7 +210,7 @@ fn intros(blocks: &[Block]) -> Vec<Vec<usize>> {
             },
         }
         out.push(open.iter().rev().map(|o| o.block).collect());
-        if b.kind == Kind::Paragraph && b.table.is_none() && ends_with_colon(&b.text) {
+        if b.kind == Kind::Paragraph && b.table.is_none() && ends_with_colon(&b.text) && open.len() <= DEEP {
             open.push(Open { block: i, own: m, items: None });
         }
     }
@@ -209,17 +218,17 @@ fn intros(blocks: &[Block]) -> Vec<Vec<usize>> {
 }
 
 /// The heading above a block that makes it an aside, if there is one.
-fn asides(text: &Text) -> Vec<Option<String>> {
-    let mut open: Vec<(u8, String, bool)> = Vec::new();
+fn asides(text: &Text) -> Vec<Option<usize>> {
+    let mut open: Vec<(u8, usize, bool)> = Vec::new();
     let mut out = Vec::with_capacity(text.blocks.len());
-    for b in &text.blocks {
+    for (i, b) in text.blocks.iter().enumerate() {
         if let Kind::Heading(level) = b.kind {
             open.retain(|(l, _, _)| *l < level);
             // The title of the whole notice can speak of comments and hold a decision all the same.
             let aside = level > 1 && ASIDE.is_match(&b.text);
-            open.push((level, b.text.clone(), aside));
+            open.push((level, i, aside));
         }
-        out.push(open.iter().find(|o| o.2).map(|o| o.1.clone()));
+        out.push(open.iter().find(|o| o.2).map(|o| o.1));
     }
     out
 }
@@ -248,34 +257,61 @@ fn introduced(before: &str) -> Words {
     if INSERTS.is_match(before) && !SAID.is_match(last) { Words::Inserted } else { Words::Others }
 }
 
-/// Where the quotation begins that a place of a text stands in, if it begins in this text.
-fn quotation(text: &str, at: usize) -> Option<usize> {
-    let mut double: Vec<usize> = Vec::new();
-    let (mut single, mut straight) = (None, None);
-    let mut before = ' ';
-    let mut all = text[..at].char_indices().peekable();
-    while let Some((i, c)) = all.next() {
-        let next = all.peek().map_or(' ', |n| n.1);
-        match c {
-            '“' | '«' | '„' => double.push(i),
-            '”' | '»' => drop(double.pop()),
-            // The sign is also that of `People’s`.
-            '‘' if !before.is_alphanumeric() => single = single.or(Some(i)),
-            '’' if !next.is_alphanumeric() => single = None,
-            // Behind a figure it stands for inches.
-            '"' if !before.is_ascii_digit() => straight = if straight.is_some() { None } else { Some(i) },
-            _ => {}
-        }
-        before = c;
-    }
-    double.first().copied().into_iter().chain(single).chain(straight).min()
+/// Who speaks where in one paragraph.
+struct Voices<'t> {
+    text: &'t str,
+    /// Where a quotation begins or ends, and behind that place the beginning of the one that one stands in.
+    changes: Vec<(usize, Option<usize>)>,
+    sentences: Vec<Range<usize>>,
+    /// Who speaks in the quotation that begins here.
+    known: HashMap<usize, Words>,
 }
 
-/// Who speaks at a place of a block that does not begin inside a quote.
-fn speaker(text: &str, at: usize) -> Words {
-    let Some(mark) = quotation(text, at) else { return Words::Own };
-    let sentence = sentences(text).into_iter().find(|s| s.contains(&mark)).map_or(0, |s| s.start);
-    introduced(&text[sentence..mark])
+impl<'t> Voices<'t> {
+    fn of(text: &'t str) -> Voices<'t> {
+        let mut changes = Vec::new();
+        let mut double: Vec<usize> = Vec::new();
+        let (mut single, mut straight, mut inside) = (None, None, None);
+        let mut before = ' ';
+        let mut all = text.char_indices().peekable();
+        while let Some((i, c)) = all.next() {
+            let next = all.peek().map_or(' ', |n| n.1);
+            match c {
+                '“' | '«' | '„' => double.push(i),
+                '”' | '»' => drop(double.pop()),
+                // The sign is also that of `People’s`.
+                '‘' if !before.is_alphanumeric() => single = single.or(Some(i)),
+                '’' if !next.is_alphanumeric() => single = None,
+                // Behind a figure it stands for inches.
+                '"' if !before.is_ascii_digit() => straight = if straight.is_some() { None } else { Some(i) },
+                _ => {}
+            }
+            before = c;
+            let now = double.first().copied().into_iter().chain(single).chain(straight).min();
+            if now != inside {
+                changes.push((i + c.len_utf8(), now));
+                inside = now;
+            }
+        }
+        Voices { text, changes, sentences: sentences(text), known: HashMap::new() }
+    }
+
+    /// Where the quotation begins that a place stands in, if it begins in this paragraph.
+    fn quotation(&self, at: usize) -> Option<usize> {
+        let n = self.changes.partition_point(|(from, _)| *from <= at);
+        self.changes[..n].last().and_then(|c| c.1)
+    }
+
+    /// Who speaks at a place of a paragraph that does not begin inside a quote.
+    fn at(&mut self, at: usize) -> Words {
+        let Some(mark) = self.quotation(at) else { return Words::Own };
+        *self.known.entry(mark).or_insert_with(|| {
+            let n = self.sentences.partition_point(|s| s.end <= mark);
+            let start = self.sentences.get(n).map_or(0, |s| s.start.min(mark));
+            // Nobody introduces a quote with so many words, and then it is not the notice that speaks.
+            if mark - start > 2000 { Words::Others } else { introduced(&self.text[start..mark]) }
+        })
+    }
 }
 
 /// Whose words the blocks begin with. A quote goes on until its closing mark, also over several blocks.
@@ -302,9 +338,12 @@ fn words(blocks: &[Block]) -> Vec<Words> {
                 now
             } else {
                 // One that begins in the middle and introduces a list goes on in the list.
-                if ends_with_colon(t) && t.contains('“') && quotation(t, t.len()).is_some() {
-                    now = speaker(t, t.len());
-                    open = true;
+                if ends_with_colon(t) && t.contains('“') {
+                    let mut voices = Voices::of(t);
+                    if voices.quotation(t.len()).is_some() {
+                        now = voices.at(t.len());
+                        open = true;
+                    }
                 }
                 Words::Own
             };
@@ -529,7 +568,7 @@ impl Reading {
                 introduces: false,
                 above: above.clone(),
                 quoted: words[i] == Words::Inserted,
-                aside: asides[i].clone(),
+                aside: asides[i],
             };
             match b.kind {
                 Kind::Row => {
@@ -569,6 +608,7 @@ impl Reading {
                         .extend(codes::in_text(&b.text).into_iter().filter(|f| !f.is_national()).map(|f| (i, f)));
                     let all = sentences(&b.text);
                     let last = all.len().saturating_sub(1);
+                    let mut voices: Option<Voices> = None;
                     for (n, at) in all.into_iter().enumerate() {
                         let introduces = n == last && ends_with_colon(&b.text) && b.table.is_none();
                         let own = &b.text[at.clone()];
@@ -586,14 +626,17 @@ impl Reading {
                         }
                         if !b.binding {
                             s.says = Says::Nothing;
-                        } else if let Some(aside) = asides[i].as_ref().filter(|_| s.says.act().is_some()) {
+                        } else if let Some(aside) = asides[i].filter(|_| s.says.act().is_some()) {
                             s.says = Says::Reports;
-                            s.word = format!("the heading {aside:?}");
+                            let words: String = text.blocks[aside].text.chars().take(120).collect();
+                            s.word = format!("the heading {words:?}");
                         } else if s.says.act().is_some() {
                             // The words that lay something down can stand in a quote that begins in this very paragraph. Those
                             // that a sentence above has given to an item stand there.
                             let by = match words[i] {
-                                Words::Own if s.text == own => speaker(&b.text, at.start + s.laying.start),
+                                Words::Own if s.text == own => {
+                                    voices.get_or_insert_with(|| Voices::of(&b.text)).at(at.start + s.laying.start)
+                                }
                                 by => by,
                             };
                             if by == Words::Others {

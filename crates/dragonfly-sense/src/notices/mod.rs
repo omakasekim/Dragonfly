@@ -281,18 +281,41 @@ fn later(about: &About, noted: Vec<Later>, d: &Document) -> Result<(Vec<Later>, 
 
 fn read(about: &About, d: &Document) -> Result<Text, Failure> {
     if about.registry != Registry::FederalRegister {
-        return europe::read(&d.text(europe::MAX_TEXT)?);
+        return readable(europe::read(&d.text(europe::MAX_TEXT)?)?);
     }
     let (text, numbers) = federal::read(&d.text(federal::MAX_TEXT)?)?;
     if !numbers.contains(&about.number) {
         return Err(Failure(format!("the text at the address of {} is that of {}", about.number, numbers.join(", "))));
+    }
+    readable(text)
+}
+
+/// Paragraphs, rows and headings. The longest of the 40 real notices of the trial has 2,285.
+const MOST_BLOCKS: usize = 50_000;
+/// Annexes, and parts of them.
+const MOST_PARTS: usize = 500;
+
+/// Refuses a text that would keep this program busy for hours. No real notice comes near these limits.
+fn readable(text: Text) -> Result<Text, Failure> {
+    if text.blocks.len() > MOST_BLOCKS {
+        return Err(Failure(format!(
+            "the notice has more than {MOST_BLOCKS} paragraphs, and this program does not read it"
+        )));
+    }
+    if text.parts.len() > MOST_PARTS {
+        return Err(Failure(format!(
+            "the notice has more than {MOST_PARTS} annexes, and this program does not read it"
+        )));
+    }
+    if measures::is_too_deep(&text) {
+        return Err("the lists of the notice go deeper into each other than this program reads".into());
     }
     Ok(text)
 }
 
 /// The text of a notice in the form in which its journal gives it out, whatever it says about itself.
 pub fn from_file(content: &str) -> Result<Text, Failure> {
-    if content.contains("<html") { europe::read(content) } else { Ok(federal::read(content)?.0) }
+    readable(if content.contains("<html") { europe::read(content)? } else { federal::read(content)?.0 })
 }
 
 /// Why there is no notice.

@@ -131,6 +131,8 @@ const DOTTED: &str = r"[0-9]{4}\.[0-9]{2}(?:\.[0-9]{2}(?:[0-9]{2})?(?:\.[0-9]{2}
 /// `8703 80 10`, with any kind of space.
 const SPACED: &str = r"[0-9]{4}(?:[ \x{a0}\x{2009}\x{202f}][0-9]{2}){1,3}";
 const PLAIN: &str = r"[0-9]{10}|[0-9]{8}|[0-9]{6}|[0-9]{4}";
+/// `31 05`: a heading in pairs of digits, as the Official Journal prints one now and then. Never two chapters.
+const PAIRS: &str = r"[0-9]{2}(?:[ \x{a0}\x{2009}\x{202f}][0-9]{2}){1,4}";
 
 static DOTTED_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(DOTTED).expect("a pattern"));
 
@@ -144,7 +146,7 @@ static CUE: LazyLock<Regex> = LazyLock::new(|| {
 
 static CODE_HERE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"^[\s\x{{a0}}]*["“”‘’'(]*[\s\x{{a0}}]*(?P<ex>(?i:ex)[\s\x{{a0}}]+)?(?P<code>{DOTTED}|{SPACED}|{PLAIN}|[0-9]{{1,2}})"#
+        r#"^[\s\x{{a0}}]*["“”‘’'(]*[\s\x{{a0}}]*(?P<ex>(?i:ex)[\s\x{{a0}}]*)?(?P<code>{DOTTED}|{SPACED}|{PLAIN}|{PAIRS}|[0-9]{{1,2}})"#
     ))
     .expect("a pattern")
 });
@@ -186,18 +188,30 @@ fn is_number(text: &str, at: &Range<usize>) -> bool {
             .any(|w| after.trim_start().starts_with(w))
 }
 
-/// The codes in a list that begins at a place of the text. `chapters` says whether two digits are a code there.
-fn list(text: &str, from: usize, mut chapters: bool, out: &mut Vec<Found>) -> usize {
+/// What so few digits can be that they are no heading.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Chapters {
+    No,
+    /// `07` in a column of codes. A single digit there is the number of a line, or what is left of a longer code.
+    TwoDigits,
+    /// Behind the word "chapter".
+    Any,
+}
+
+/// The codes in a list that begins at a place of the text.
+fn list(text: &str, from: usize, mut chapters: Chapters, out: &mut Vec<Found>) -> usize {
     let mut at = from;
     let mut range = false;
     loop {
         let Some(c) = CODE_HERE.captures(&text[at..]) else { return at };
         let m = c.name("code").expect("it is in the pattern");
         let here = at + m.start()..at + m.end();
-        let short = digits(m.as_str()).len() < 4;
-        let Some(code) = code(m.as_str()).filter(|_| !(short && !chapters) && !is_number(text, &here)) else {
-            return at;
+        let fits = match digits(m.as_str()).len() {
+            1 => chapters == Chapters::Any,
+            2 => chapters >= Chapters::TwoDigits,
+            _ => true,
         };
+        let Some(code) = code(m.as_str()).filter(|_| fits && !is_number(text, &here)) else { return at };
         match out.last_mut().filter(|l| range && l.to.is_none() && l.code < code) {
             Some(last) => {
                 last.at.end = here.end;
@@ -213,7 +227,11 @@ fn list(text: &str, from: usize, mut chapters: bool, out: &mut Vec<Found>) -> us
         }
         range = b.name("range").is_some();
         let word = b.get(0).expect("the whole match").as_str().to_ascii_lowercase();
-        chapters = word.contains("chapter") || (chapters && !word.contains("heading"));
+        if word.contains("chapter") {
+            chapters = Chapters::Any;
+        } else if word.contains("heading") {
+            chapters = Chapters::No;
+        }
         at = next;
     }
 }
@@ -223,22 +241,30 @@ fn list(text: &str, from: usize, mut chapters: bool, out: &mut Vec<Found>) -> us
 pub fn in_text(text: &str) -> Vec<Found> {
     let mut out: Vec<Found> = Vec::new();
     let mut at = 0;
+    let (mut cue, mut dotted) = (CUE.find(text), DOTTED_CODE.find(text));
     loop {
-        let cue = CUE.find_at(text, at);
-        let dotted = DOTTED_CODE.find_at(text, at);
+        // What was found further on still stands there. Looking for it again each time would take for ever in a long text.
+        if cue.is_some_and(|c| c.start() < at) {
+            cue = CUE.find_at(text, at);
+        }
+        if dotted.is_some_and(|d| d.start() < at) {
+            dotted = DOTTED_CODE.find_at(text, at);
+        }
         let (from, chapters) = match (cue, dotted) {
-            (Some(c), Some(d)) if d.start() < c.end() => (d.start(), false),
-            (Some(c), _) => (c.end(), c.as_str().to_ascii_lowercase().starts_with("chapter")),
-            (None, Some(d)) => (d.start(), false),
+            (Some(c), Some(d)) if d.start() < c.end() => (d.start(), Chapters::No),
+            (Some(c), _) if c.as_str().to_ascii_lowercase().starts_with("chapter") => (c.end(), Chapters::Any),
+            (Some(c), _) => (c.end(), Chapters::No),
+            (None, Some(d)) => (d.start(), Chapters::No),
             (None, None) => break,
         };
         let before = out.len();
         // The word `ex` before digits with points belongs to them.
-        let from = match text[..from].trim_end().strip_suffix("ex") {
+        let start = match text[..from].trim_end().strip_suffix("ex") {
             Some(b) if b.len() >= at && !b.ends_with(char::is_alphanumeric) => b.len(),
             _ => from,
         };
-        let end = list(text, from, chapters, &mut out);
+        let end = list(text, start, chapters, &mut out);
+        // Whatever was there, it goes on behind it and never at the same place again.
         at = if out.len() > before {
             end
         } else {
@@ -256,13 +282,19 @@ pub fn in_text(text: &str) -> Vec<Found> {
 pub fn in_cell(cell: &str) -> Vec<Found> {
     let mut out = Vec::new();
     let start = cell.len() - cell.trim_start_matches(|c: char| c.is_whitespace() || c == '\u{a0}' || c == '*').len();
-    let end = list(cell, start, true, &mut out);
-    let rest = cell[end.min(cell.len())..].trim_matches(|c: char| {
+    let end = list(cell, start, Chapters::TwoDigits, &mut out);
+    let rest = &cell[end.min(cell.len())..];
+    let sign = |c: char| {
         c.is_whitespace()
             || c.is_ascii_digit()
             || matches!(c, '\u{a0}' | '"' | '“' | '”' | '‘' | '’' | '*' | '.' | ',' | ';' | '(' | ')')
-    });
-    if rest.is_empty() && !out.is_empty() { out } else { in_text(cell) }
+    };
+    // The number of a footnote can follow. More digits are the rest of something that nobody has understood, and behind a
+    // chapter every digit without brackets is.
+    let chapter = out.last().is_some_and(|l| l.to.as_ref().unwrap_or(&l.code).0.len() == 2);
+    let note = digits(rest).len();
+    let whole = rest.chars().all(sign) && note <= if chapter && !rest.contains('(') { 0 } else { 2 };
+    if whole && !out.is_empty() { out } else { in_text(cell) }
 }
 
 #[cfg(test)]
@@ -281,6 +313,10 @@ mod tests {
     fn codes_in_running_text() {
         for (text, codes) in [
             ("(1) 8541.42.00", vec!["85414200"]),
+            ("products of ex8541.42.00 and ex 8541.43.00", vec!["ex 85414200", "ex 85414300"]),
+            ("CN codes ex8541 42 00 and ex 8542", vec!["ex 85414200", "ex 8542"]),
+            ("headings 31 05 and 72 08, and chapters 84 and 85", vec!["3105", "7208", "84", "85"]),
+            ("ex $8541.42 and ex8541.42.00.1.2 and complex 8541.42.00", vec!["85414200"]),
             (
                 "described in statistical reporting numbers 6307.90.9842 or 6307.90.9844",
                 vec!["6307909842", "6307909844"],
@@ -339,6 +375,19 @@ mod tests {
             ("8541.42.00 (1)", vec!["85414200"]),
             ("HTSUS 8716.39.0090", vec!["8716390090"]),
             ("25", vec!["25"]),
+            ("07", vec!["07"]),
+            ("07 (1)", vec!["07"]),
+            // From Annex II to Regulation (EU) 2025/1227: a part of heading 3105 and not of chapter 31.
+            ("Ex31 05", vec!["ex 3105"]),
+            ("31 05 10 00", vec!["31051000"]),
+            ("31 5", vec![]),
+            ("8541.42.00 12", vec!["85414200"]),
+            ("8541.42.00 123", vec!["85414200"]),
+            // The number of a line, a misprint, and digits that nobody understands.
+            ("9", vec![]),
+            ("9;903.99.02", vec![]),
+            ("85, 903", vec![]),
+            ("chapter 9", vec!["09"]),
             ("25 %", vec![]),
             ("Tungsten carbide, 99.9 pure", vec![]),
         ] {

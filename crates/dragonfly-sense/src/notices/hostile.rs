@@ -4,7 +4,7 @@
 use dragonfly_core::{Party, Provenance, Timestamp};
 
 use super::claims::{Claim, Offer, Wanted, examine_and_help, offers};
-use super::draft::{Draft, notice, on, party};
+use super::draft::{Draft, notice, on as on_day, party};
 use super::phrases::Act;
 use super::*;
 use crate::damage::{Dice, digits_of, rounds};
@@ -91,17 +91,20 @@ const TEXT: &str = "Products of Tokelau listed in Annex A to this notice shall b
 
 fn read(d: &Draft) -> Option<Read> {
     let about = federal::about(&d.about.to_string()).ok()?.0;
-    let text = federal::read(&d.xml()).ok()?.0;
+    Some(put_together(about, federal::read(&d.xml()).ok()?.0))
+}
+
+fn put_together(about: About, text: Text) -> Read {
     let source = Provenance {
-        source: "federal_register".into(),
-        url: d.url().into(),
+        source: about.registry.as_str().into(),
+        url: about.text_url.clone(),
         fetched_at: Timestamp::UNIX_EPOCH,
         last_modified: None,
-        sha256: d.hash(),
+        sha256: ContentHash::of(b"made up"),
         bytes: 0,
         licence: String::new(),
     };
-    Some(Read::new(Notice { about, text, later: Vec::new(), later_left: 0, asked: source.clone(), source }))
+    Read::new(Notice { about, text, later: Vec::new(), later_left: 0, asked: source.clone(), source })
 }
 
 /// All words of the text one after the other.
@@ -176,7 +179,7 @@ fn damaged_quotes() {
             acts: vec![[Act::Duty, Act::Duty, Act::ExportBan][dice.below(3)]],
             codes: &codes[first..=last.min(codes.len() - 1)],
             duty: [None, Some(25.0), Some(10.0), Some(35.0)][dice.below(4)],
-            day: on(dice.pick(&["2025-07-01", "2025-07-01", "2025-08-01"])),
+            day: on_day(dice.pick(&["2025-07-01", "2025-07-01", "2025-08-01"])),
             quotes: vec![("quote".into(), &quote)],
             blanket: dice.below(2) == 0,
         };
@@ -262,8 +265,122 @@ fn damaged_answers() {
         let mut on = |t: &str| dice.damage(t, &marks);
         let _ = (federal::about(&on(&n.about.to_string())), federal::found(&on(&list)));
         let _ = (europe::about(&on(results)), europe::later(&on(results)), europe::found(&on(results)));
-        for t in [federal::read(&on(&n.xml())).ok().map(|t| t.0), europe::read(&on(act)).ok()].into_iter().flatten() {
-            let _ = crate::notices::measures::Reading::of(&t);
+        if let Ok((t, _)) = federal::read(&on(&n.xml())) {
+            let _ = measures::Reading::of(&t);
+        }
+        if let Ok(t) = europe::read(&on(act)) {
+            let mut about = europe::about(results).unwrap();
+            about.signed = Some(on_day("2025-06-20"));
+            let r = put_together(about, t);
+            let text = whole(&r);
+            let w = Wanted { source: Party::Eu, ..wanted(None) };
+            offers(&r, &w, &|_| None).all.iter().for_each(|o| stands_there(o, &text, seed));
+        }
+    }
+}
+
+/// What would keep the program busy for hours is not weighed, and the answer says so.
+#[test]
+fn too_much_of_everything() {
+    let duty = "Products of Tokelau classified in 8542.31.00 shall be subject to an additional duty of 25 percent on or after July 1, 2025.";
+    let tkl = || wanted(Some(party("TKL")));
+    let r = read(&notice(&format!("{duty}\n").repeat(301))).unwrap();
+    let o = offers(&r, &tkl(), &|_| None);
+    assert!(o.all.is_empty());
+    let why: Vec<&str> = o.refused.iter().map(|r| r.reason.as_str()).collect();
+    assert!(why[0].contains("tries only the first 300") && why[1].contains("in more than 300 places"), "{why:?}");
+    let r = read(&notice(&format!("{duty}\n").repeat(300))).unwrap();
+    assert_eq!(offers(&r, &tkl(), &|_| None).all.len(), 1);
+    // Lists in lists.
+    let deep = |n: usize| {
+        let n = notice(&"(1) as follows:\n(a) as follows:\n".repeat(n));
+        readable(federal::read(&n.xml()).unwrap().0).map(|t| t.blocks.len())
+    };
+    assert_eq!(deep(8), Ok(17));
+    assert!(deep(9).unwrap_err().0.contains("deeper into each other"));
+    let parts: String = (0..=MOST_PARTS).map(|i| format!("# Annex {}\nx\n", i + 1)).collect();
+    let parts = federal::read(&notice(&parts).xml()).unwrap().0;
+    assert!(readable(parts).unwrap_err().0.contains("more than 500 annexes"));
+    let long = notice(&"x\n".repeat(MOST_BLOCKS));
+    assert!(readable(federal::read(&long.xml()).unwrap().0).unwrap_err().0.contains("more than 50000 paragraphs"));
+}
+
+/// Long texts of all shapes that could make a reader slow or fill the memory, each once more with twice the length: a number
+/// near 4 at the end says that the time grows with the square. By hand with
+/// `DRAGONFLY_LONG=10 cargo test --release long_texts -- --ignored --nocapture`.
+#[test]
+#[ignore = "takes a minute, and is there to be looked at"]
+fn long_texts() {
+    let long: usize = std::env::var("DRAGONFLY_LONG").ok().and_then(|n| n.parse().ok()).unwrap_or(1);
+    let duty = "Products of Tokelau classified in 8542.31.00 shall be subject to an additional duty of 25 percent on or after July 1, 2025";
+    let list = "Products of Tokelau listed in Annex A shall be subject to an additional duty of 25 percent on or after July 1, 2025.";
+    let exempt = "except as provided for in heading 9903.99.01, ";
+    let comment = "One comment says: “All products of Tokelau shall be subject to an additional duty of 99 percent.” ";
+    type Shape<'s> = (&'s str, Box<dyn Fn(usize) -> String + 's>);
+    let shapes: Vec<Shape> = vec![
+        ("the measure again and again", Box::new(|n| format!("{duty}.\n").repeat(n))),
+        ("the same in one paragraph", Box::new(|n| format!("{duty}. ").repeat(n))),
+        ("one sentence with many codes", Box::new(|n| format!("{duty}: 8542.32.00{}", ", 8542.31.00".repeat(5 * n)))),
+        (
+            "a long table",
+            Box::new(|n| {
+                let rows = "| 8542.31.00 | Chips, other than those of 8542.31.00.10 |\n".repeat(5 * n);
+                format!("{list}\n# Annex A\n| HTSUS | Description |\n{rows}")
+            }),
+        ),
+        ("lists in lists", Box::new(|n| "(1) as follows:\n(a) as follows:\n".repeat(n))),
+        ("many headings", Box::new(|n| "# Background to the request for comments\n8542.31.00\n".repeat(n))),
+        ("many exceptions", Box::new(|n| format!("{duty}, {}", exempt.repeat(5 * n)))),
+        ("no space", Box::new(|n| "x".repeat(500 * n))),
+        (
+            "many countries",
+            Box::new(|n| "Tokelau, Niue, the European Union, China, Republic of Korea and Japan; ".repeat(5 * n)),
+        ),
+        ("many quotes", Box::new(|n| comment.repeat(n))),
+        (
+            "many parts",
+            Box::new(|n| {
+                let part = |i| {
+                    format!(
+                        "# Annex {i}\n8542.31.00\nGoods listed in Annex {i} shall be subject to an additional duty.\n"
+                    )
+                };
+                (0..n).map(part).collect()
+            }),
+        ),
+    ];
+    for (name, text) in shapes {
+        let mut times = Vec::new();
+        for n in [500 * long, 1000 * long] {
+            let n = notice(&text(n));
+            let begin = std::time::Instant::now();
+            let t = match federal::read(&n.xml()).and_then(|t| readable(t.0)) {
+                Ok(t) => t,
+                Err(e) => {
+                    println!("{name}: refused after {:.1?}: {e}", begin.elapsed());
+                    continue;
+                }
+            };
+            let parsed = begin.elapsed();
+            let r = put_together(federal::about(&n.about.to_string()).unwrap().0, t);
+            let read = begin.elapsed();
+            let o = offers(&r, &wanted(Some(party("TKL"))), &|_| None);
+            let all = begin.elapsed();
+            println!(
+                "{name}: {} KB, {} sentences, {} lists: parsed {parsed:.1?}, read {read:.1?}, {} offers after {all:.1?}",
+                n.text.len() / 1024,
+                r.reading.statements.len(),
+                r.reading.lists.len(),
+                o.all.len()
+            );
+            times.push((read - parsed, all - read));
+        }
+        if let [(a, b), (c, d)] = times[..] {
+            println!(
+                "    reading {:.1}, offers {:.1}",
+                c.as_secs_f64() / a.as_secs_f64(),
+                d.as_secs_f64() / b.as_secs_f64()
+            );
         }
     }
 }
