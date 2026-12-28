@@ -120,7 +120,7 @@ dragonfly find 2024/2754                  # what the Official Journal says, and 
 dragonfly run shk_32024r2754_chn_1        # from the evidence to the brief
 ```
 
-The first run asks UN Comtrade some ninety questions, one after the other, which takes about a quarter of an hour. Then it says:
+The first run asks UN Comtrade some ninety questions, one after the other, which takes fifteen to thirty minutes. Then it says:
 
 ```
 - Which part of the trade the measure stops is not known here. Output of 10 billion EUR a year hangs

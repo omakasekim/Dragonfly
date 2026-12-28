@@ -562,14 +562,8 @@ pub mod tests {
     fn what_is_left_is_said_only_where_it_can_be_told() {
         let range = |low, central, high| Range { low, central, high };
         let part = |r: &ContagionReport, share: Range| {
-            let (id, total) = (r.shock_id.clone(), r.total.clone());
-            let f = Feedback {
-                shock_id: id,
-                absorption_ratio: share,
-                before: total.clone(),
-                after: total,
-                report: r.clone(),
-            };
+            let (id, total) = (r.shock_id.clone(), r.total);
+            let f = Feedback { shock_id: id, absorption_ratio: share, before: total, after: total, report: r.clone() };
             doc::markdown("x", &feedback(Some(&f), None, &Facts::default()))
         };
         let mut r = report("demand");
@@ -582,7 +576,7 @@ pub mod tests {
         let lost = r.total.output_delta;
         r.absorption_ratio = Maybe::Known(0.0);
         for (left, said) in [(lost.high, "0 % of the lost trade was seen"), (0.0, "it cannot be told how much")] {
-            let mut total = r.total.clone();
+            let mut total = r.total;
             total.output_delta = range(lost.low, lost.central, left);
             r.total_dampened = Maybe::Known(total);
             let m = doc::markdown("x", &dampened(&r));
