@@ -281,7 +281,8 @@ fn notice(n: &OfficialNotice) -> Vec<Block> {
         }
     }
     if !conditions.is_empty() {
-        out.push(Block::Paragraph(t("What is computed from this holds only if:")));
+        // Each of them is a sentence of its own, and only some begin with "This holds only if".
+        out.push(Block::Paragraph(t("To keep in mind with everything that is computed from this:")));
         out.push(list(&mut conditions.iter().map(|c| line(c, 600))));
     }
     if !n.shocks.is_empty() && !n.refused.is_empty() {
@@ -342,7 +343,35 @@ fn ready(r: &Ready) -> Vec<Span> {
 
 #[cfg(test)]
 mod tests {
+    use dragonfly_sense::gate::{Countries, Goods, Outcome};
+
     use super::*;
+    use crate::doc;
+
+    /// What stands above a condition must not make another one of it.
+    #[test]
+    fn conditions_stand_under_words_that_fit_all_of_them() {
+        let mut n: OfficialNotice = serde_json::from_value(json!({
+            "number": "32024R2754", "title": "A duty", "kind": "Implementing regulation", "citations": [],
+            "published": "2024-10-29", "signed": null, "dates": "", "page": "https://example.org/a",
+            "url": "https://example.org/a", "sha256": "ab".repeat(32), "shocks": [], "shocks_left": 0, "refused": [],
+            "needs_country": false, "later": [], "later_in_all": 0, "later_asked_on": "2026-12-28", "named_by": 0, "pictures": 0
+        }))
+        .unwrap();
+        let text = |n: &OfficialNotice| doc::markdown("x", &notice(n));
+        assert!(!text(&n).contains("To keep in mind"), "{}", text(&n));
+        let rates = "The notice names a rate for each producer, from 7.8 to 35.3 percent, and this shock names none.";
+        n.shocks = vec![Ready {
+            shock: story::tests::shock(),
+            outcome: Outcome::Verified,
+            goods: Goods::Listed,
+            countries: Countries::Named,
+            conditions: vec![rates.into()],
+            codes_left: 0,
+        }];
+        let m = text(&n);
+        assert!(m.contains(&format!("computed from this:\n\n- {rates}\n")) && !m.contains("only if"), "{m}");
+    }
 
     #[test]
     fn titles_say_what_an_act_does() {
