@@ -3,14 +3,14 @@
 //! The export files themselves stay in the store, and which of them belong to a day stands in its records. The tables are
 //! only made from these two and can be made again at any time.
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 use std::time::Duration;
 
 use dragonfly_core::duckdb::types::{TimeUnit, Value, ValueRef};
-use dragonfly_core::duckdb::{self, Connection, params};
+use dragonfly_core::duckdb::{self, Appender, Connection, params};
 use dragonfly_core::{
-    ContentHash, Country, Date, Failure, Fetch, FetchError, Maybe, Planned, Request, Store, Timestamp,
+    ContentHash, Country, Date, Document, Failure, Fetch, FetchError, Maybe, Planned, Request, Store, Timestamp,
 };
 use md5::Digest;
 use serde::{Deserialize, Serialize};
@@ -32,6 +32,8 @@ const LAYOUT: i32 = 1;
 /// input of everything here.
 pub const RECORD: &str = "gdelt_day";
 const NAMED: usize = 20;
+/// So many rows wait in memory before they go into the tables.
+const WAITING: usize = if cfg!(test) { 2 } else { 20_000 };
 
 const TABLES: &str = r#"
 create table if not exists sense_gdelt_layout (layout integer);
@@ -230,14 +232,16 @@ fn make_again(store: &Store, c: &Connection) -> Result<LoadReport, Failure> {
     let mut report = LoadReport::default();
     for id in store.ids(RECORD)? {
         let Some(day) = store.get::<DayRecord>(RECORD, &id)? else { continue };
+        let mut ready = Vec::new();
         for f in &day.files {
             let Some(d) = f.sha256.map(|h| store.document(&h)).transpose()?.flatten() else {
                 report.missing += 1;
                 continue;
             };
             let file = ExportFile { stream: day.stream, stamp: f.stamp, bytes: f.bytes, md5: from_hex(&f.md5)? };
-            insert(c, &file, &d.bytes(f.bytes)?, d.provenance.sha256, &mut report)?;
+            ready.push(Ready { file, sha256: d.provenance.sha256, archive: Archive::Stored(d) });
         }
+        insert(c, &ready, &mut report)?;
         keep_day(c, &day)?;
     }
     Ok(report)
@@ -268,126 +272,242 @@ fn keep_day(c: &Connection, day: &DayRecord) -> Result<(), Failure> {
     .map_err(say)
 }
 
+/// A file on its way into the tables.
+struct Ready<'a> {
+    file: ExportFile,
+    sha256: ContentHash,
+    archive: Archive<'a>,
+}
+
+/// A day has a hundred files, so what was fetched stays on the disk until it is its turn.
+enum Archive<'a> {
+    Bytes(&'a [u8]),
+    Stored(Document),
+}
+
+impl Ready<'_> {
+    fn text(&self) -> Result<String, Failure> {
+        let text = match &self.archive {
+            Archive::Bytes(b) => unzip(b),
+            Archive::Stored(d) => d.bytes(self.file.bytes).map_err(Failure::from).and_then(|b| unzip(&b)),
+        };
+        text.map_err(|e| Failure(format!("{}: {e}", self.file.name())))
+    }
+}
+
 /// Puts one file into the tables, whole or not at all. One that is there already is replaced.
 pub fn load(store: &Store, file: &ExportFile, archive: &[u8]) -> Result<LoadReport, Failure> {
     let mut report = LoadReport::default();
-    insert(open(store)?, file, archive, ContentHash::of(archive), &mut report)?;
+    let ready = Ready { file: file.clone(), sha256: ContentHash::of(archive), archive: Archive::Bytes(archive) };
+    insert(open(store)?, &[ready], &mut report)?;
     Ok(report)
 }
 
-fn insert(
-    c: &Connection,
-    file: &ExportFile,
-    archive: &[u8],
-    sha256: ContentHash,
-    report: &mut LoadReport,
-) -> Result<(), Failure> {
-    let named = |e: Failure| Failure(format!("{}: {e}", file.name()));
-    let text = unzip(archive).map_err(named)?;
-    let (stream, stamp, day) = (file.stream.as_str(), at(file.stamp), on(file.day()));
-    let t = c.unchecked_transaction().map_err(say)?;
-    for table in ["file", "flaw", "article", "event"] {
-        c.execute(&format!("delete from sense_gdelt_{table} where stream = ? and stamp = ?"), params![stream, stamp])
-            .map_err(say)?;
+/// Puts files of one stream into the tables, all of them or none. Those that are there already are replaced. They stand by
+/// time: of an event that comes twice, the first is kept.
+///
+/// They come by the day and not one by one, because DuckDB plans every statement anew, and for a small file that takes much
+/// longer than what the statement does.
+fn insert(c: &Connection, ready: &[Ready], report: &mut LoadReport) -> Result<(), Failure> {
+    if ready.is_empty() {
+        return Ok(());
     }
-    // GDELT counts its events, so the numbers of a file lie together. Only a file that breaks into the numbers of another
-    // one can repeat its rows, and then the ones that are there are looked at one by one.
-    let mut there: HashSet<u64> = HashSet::new();
-    let mut seen: HashSet<u64> = HashSet::new();
-    let mut articles: BTreeSet<u64> = BTreeSet::new();
-    let ids: Vec<u64> = rows(&text).filter_map(|(_, r)| Some(r.ok()?.global_event_id)).collect();
-    let (low, high) = (ids.iter().min().copied(), ids.iter().max().copied());
-    let mut q = c.prepare("select count(*) from sense_gdelt_file where first_id <= ? and last_id >= ?").map_err(say)?;
-    let overlaps: i64 = q.query_row(params![high, low], |r| r.get(0)).map_err(say)?;
-    if overlaps > 0 {
-        let mut q = c
-            .prepare(r#"select "GLOBALEVENTID" from sense_gdelt_event where "GLOBALEVENTID" between ? and ?"#)
+    let t = c.unchecked_transaction().map_err(say)?;
+    // All old rows go before any number is compared, or an event that has moved from one file to another would be in none.
+    forget(c, ready)?;
+    let mut tables = Tables::open(c)?;
+    for r in ready {
+        tables.add(r, report)?;
+    }
+    tables.flush()?;
+    drop(tables);
+    t.commit().map_err(say)
+}
+
+/// Removes the rows of those of the files that are there already.
+fn forget(c: &Connection, ready: &[Ready]) -> Result<(), Failure> {
+    let stamps = || ready.iter().map(|r| r.file.stamp);
+    let (Some(stream), Some(first), Some(last)) =
+        (ready.first().map(|r| r.file.stream), stamps().min(), stamps().max())
+    else {
+        return Ok(());
+    };
+    let mut q = c
+        .prepare("select epoch_us(stamp) from sense_gdelt_file where stream = ? and stamp between ? and ?")
+        .map_err(say)?;
+    let there = q.query_map(params![stream.as_str(), at(first), at(last)], |r| r.get::<_, i64>(0)).map_err(say)?;
+    let there: HashSet<i64> = there.collect::<Result<_, _>>().map_err(say)?;
+    for stamp in stamps().filter(|s| there.contains(&s.as_microsecond())) {
+        for table in ["file", "flaw", "article", "event"] {
+            c.execute(
+                &format!("delete from sense_gdelt_{table} where stream = ? and stamp = ?"),
+                params![stream.as_str(), at(stamp)],
+            )
             .map_err(say)?;
-        for id in q.query_map(params![low, high], |r| r.get::<_, u64>(0)).map_err(say)? {
-            there.insert(id.map_err(say)?);
         }
     }
-    let (mut good, mut broken, mut repeated) = (0u32, 0u32, 0u32);
-    let mut events = c.appender("sense_gdelt_event").map_err(say)?;
-    let mut flaws = c.appender("sense_gdelt_flaw").map_err(say)?;
-    for (line, row) in rows(&text) {
-        let flaw = match row {
-            Ok(e) if e.date_added != file.stamp => super::Flaw::OtherFile.to_string(),
-            Ok(e) if there.contains(&e.global_event_id) || !seen.insert(e.global_event_id) => {
-                repeated += 1;
-                let what = format!("event {} is there already", e.global_event_id);
-                flaws.append_row(params![stream, stamp, line as u32, what]).map_err(say)?;
-                report.name(format!("{}, line {line}: {what}", file.name()));
-                continue;
-            }
-            Ok(e) => {
-                good += 1;
-                let article = article(e.source_url).expect("its address was looked at when the row was read");
-                articles.insert(article);
-                let code = |a: super::Actor| match a.country() {
-                    Some(_) if a.country_code.is_empty() => a.code.get(..3).unwrap_or_default().to_string(),
-                    _ => a.country_code.to_string(),
-                };
-                let (one, two) = (code(e.actor1), code(e.actor2));
-                if one.is_empty() || two.is_empty() || one == two {
+    Ok(())
+}
+
+/// The tables while files are put into them.
+struct Tables<'c> {
+    c: &'c Connection,
+    files: Appender<'c>,
+    flaws: Appender<'c>,
+    articles: Appender<'c>,
+    events: Appender<'c>,
+    /// How many rows have gone into the four since they were emptied into the tables.
+    waiting: usize,
+    /// The first and the last number of each file that was there before.
+    ranges: Vec<(u64, u64)>,
+    /// The numbers of the events that have been added since. The tables need not have them yet.
+    added: HashSet<u64>,
+}
+
+impl<'c> Tables<'c> {
+    fn open(c: &'c Connection) -> Result<Tables<'c>, Failure> {
+        let mut q =
+            c.prepare("select first_id, last_id from sense_gdelt_file where first_id is not null").map_err(say)?;
+        let ranges = q.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(say)?;
+        let ranges = ranges.collect::<Result<_, _>>().map_err(say)?;
+        let of = |table: &str| c.appender(&format!("sense_gdelt_{table}")).map_err(say);
+        Ok(Tables {
+            c,
+            files: of("file")?,
+            flaws: of("flaw")?,
+            articles: of("article")?,
+            events: of("event")?,
+            waiting: 0,
+            ranges,
+            added: HashSet::new(),
+        })
+    }
+
+    fn flush(&mut self) -> Result<(), Failure> {
+        for a in [&mut self.files, &mut self.flaws, &mut self.articles, &mut self.events] {
+            a.flush().map_err(say)?;
+        }
+        self.waiting = 0;
+        Ok(())
+    }
+
+    /// The numbers from `low` to `high` that events of other files have.
+    ///
+    /// GDELT counts its events, so the numbers of a file lie together. Only a file that breaks into the numbers of another
+    /// one can repeat its rows, and then the ones that are there are looked at one by one.
+    fn taken(&self, low: u64, high: u64) -> Result<HashSet<u64>, Failure> {
+        if !self.ranges.iter().any(|(first, last)| *first <= high && *last >= low) {
+            return Ok(HashSet::new());
+        }
+        let mut q = self
+            .c
+            .prepare(r#"select "GLOBALEVENTID" from sense_gdelt_event where "GLOBALEVENTID" between ? and ?"#)
+            .map_err(say)?;
+        let ids = q.query_map(params![low, high], |r| r.get(0)).map_err(say)?;
+        ids.collect::<Result<_, _>>().map_err(say)
+    }
+
+    fn flaw(&mut self, file: &ExportFile, line: usize, what: &str, report: &mut LoadReport) -> Result<(), Failure> {
+        let row = params![file.stream.as_str(), at(file.stamp), line as u32, what];
+        self.flaws.append_row(row).map_err(say)?;
+        self.waiting += 1;
+        report.name(format!("{}, line {line}: {what}", file.name()));
+        Ok(())
+    }
+
+    fn add(&mut self, ready: &Ready, report: &mut LoadReport) -> Result<(), Failure> {
+        let file = &ready.file;
+        let text = ready.text()?;
+        let (stream, stamp, day) = (file.stream.as_str(), at(file.stamp), on(file.day()));
+        let ids = || rows(&text).filter_map(|(_, r)| Some(r.ok()?.global_event_id));
+        let (low, high) = ids().fold((None, None), |(low, high): (Option<u64>, Option<u64>), id| {
+            (Some(low.map_or(id, |l| l.min(id))), Some(high.map_or(id, |h| h.max(id))))
+        });
+        let there = low.zip(high).map(|(l, h)| self.taken(l, h)).transpose()?.unwrap_or_default();
+        let mut seen: HashSet<u64> = HashSet::new();
+        let mut articles: BTreeSet<u64> = BTreeSet::new();
+        let (mut good, mut broken, mut repeated) = (0u32, 0u32, 0u32);
+        for (line, row) in rows(&text) {
+            let e = match row {
+                Ok(e) if e.date_added == file.stamp => e,
+                Ok(_) => {
+                    broken += 1;
+                    self.flaw(file, line, &super::Flaw::OtherFile.to_string(), report)?;
                     continue;
                 }
-                let iso = |a: super::Actor| a.country().map(Country::iso3);
-                events
-                    .append_row(params![
-                        stream,
-                        day,
-                        stamp,
-                        article,
-                        iso(e.actor1),
-                        iso(e.actor2),
-                        e.global_event_id,
-                        on(e.day),
-                        e.actor1.code,
-                        e.actor1.name,
-                        one,
-                        e.actor2.code,
-                        e.actor2.name,
-                        two,
-                        e.is_root_event,
-                        e.event_code,
-                        e.event_base_code,
-                        e.event_root_code,
-                        e.quad_class,
-                        e.goldstein_scale,
-                        e.num_mentions,
-                        e.num_sources,
-                        e.num_articles,
-                        e.avg_tone,
-                        e.source_url
-                    ])
-                    .map_err(say)?;
+                Err(flaw) => {
+                    broken += 1;
+                    self.flaw(file, line, &flaw.to_string(), report)?;
+                    continue;
+                }
+            };
+            let id = e.global_event_id;
+            if there.contains(&id) || self.added.contains(&id) || !seen.insert(id) {
+                repeated += 1;
+                self.flaw(file, line, &format!("event {id} is there already"), report)?;
                 continue;
             }
-            Err(flaw) => flaw.to_string(),
-        };
-        broken += 1;
-        flaws.append_row(params![stream, stamp, line as u32, flaw]).map_err(say)?;
-        report.name(format!("{}, line {line}: {flaw}", file.name()));
+            good += 1;
+            let article = article(e.source_url).expect("its address was looked at when the row was read");
+            articles.insert(article);
+            let code = |a: super::Actor| match a.country() {
+                Some(_) if a.country_code.is_empty() => a.code.get(..3).unwrap_or_default().to_string(),
+                _ => a.country_code.to_string(),
+            };
+            let (one, two) = (code(e.actor1), code(e.actor2));
+            if one.is_empty() || two.is_empty() || one == two {
+                continue;
+            }
+            let iso = |a: super::Actor| a.country().map(Country::iso3);
+            self.events
+                .append_row(params![
+                    stream,
+                    day,
+                    stamp,
+                    article,
+                    iso(e.actor1),
+                    iso(e.actor2),
+                    id,
+                    on(e.day),
+                    e.actor1.code,
+                    e.actor1.name,
+                    one,
+                    e.actor2.code,
+                    e.actor2.name,
+                    two,
+                    e.is_root_event,
+                    e.event_code,
+                    e.event_base_code,
+                    e.event_root_code,
+                    e.quad_class,
+                    e.goldstein_scale,
+                    e.num_mentions,
+                    e.num_sources,
+                    e.num_articles,
+                    e.avg_tone,
+                    e.source_url
+                ])
+                .map_err(say)?;
+            self.added.insert(id);
+            self.waiting += 1;
+        }
+        for x in &articles {
+            self.articles.append_row(params![stream, day, stamp, *x]).map_err(say)?;
+        }
+        let (sha256, md5) = (ready.sha256.to_string(), hex(&file.md5));
+        self.files
+            .append_row(params![stream, stamp, day, sha256, md5, low, high, good, broken, repeated])
+            .map_err(say)?;
+        self.waiting += articles.len() + 1;
+        if self.waiting >= WAITING {
+            self.flush()?;
+        }
+        report.files += 1;
+        report.rows += u64::from(good);
+        report.broken += u64::from(broken);
+        report.repeated += u64::from(repeated);
+        Ok(())
     }
-    drop(events);
-    drop(flaws);
-    let mut a = c.appender("sense_gdelt_article").map_err(say)?;
-    for x in &articles {
-        a.append_row(params![stream, day, stamp, *x]).map_err(say)?;
-    }
-    drop(a);
-    c.execute(
-        "insert into sense_gdelt_file values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        params![stream, stamp, day, sha256.to_string(), hex(&file.md5), low, high, good, broken, repeated],
-    )
-    .map_err(say)?;
-    t.commit().map_err(say)?;
-    report.files += 1;
-    report.rows += u64::from(good);
-    report.broken += u64::from(broken);
-    report.repeated += u64::from(repeated);
-    Ok(())
 }
 
 fn request(f: &ExportFile) -> Request {
@@ -455,27 +575,33 @@ pub fn sync(
         days.entry(f.day()).or_default().push(f);
     }
     for (day, files) in days {
-        for f in files.iter().filter(|f| new.contains(&f.stamp)) {
-            match store_one(c, fetch, f, &mut report) {
-                Ok(()) => {}
+        let mut ready = Vec::new();
+        for f in files.iter().copied().filter(|f| new.contains(&f.stamp)) {
+            match get(fetch, f) {
+                Ok(d) => {
+                    ready.push(Ready { file: f.clone(), sha256: d.provenance.sha256, archive: Archive::Stored(d) })
+                }
                 Err(Trouble::File(why)) => {
                     report.missing += 1;
                     report.name(why);
                 }
-                Err(Trouble::Server(why)) => report.stopped = Some(why),
-                Err(Trouble::Here(e)) => return Err(e),
-            }
-            if report.stopped.is_some() {
-                break;
+                Err(Trouble::Server(why)) => {
+                    report.stopped = Some(why);
+                    break;
+                }
             }
             done += f.bytes;
             told(done, total);
         }
-        let mut record = DayRecord { stream: listing.stream, day, over: listing.of_day(day).1, files: Vec::new() };
-        for f in &files {
-            let sha256 = there(c, f)?;
-            record.files.push(FileRecord { stamp: f.stamp, bytes: f.bytes, md5: hex(&f.md5), sha256 });
-        }
+        insert(c, &ready, &mut report)?;
+        let there = there(c, listing.stream, day)?;
+        let files = files.iter().map(|f| {
+            let md5 = hex(&f.md5);
+            let sha256 = there.get(&f.stamp.as_microsecond()).filter(|(m, _)| *m == md5).map(|(_, hash)| *hash);
+            FileRecord { stamp: f.stamp, bytes: f.bytes, md5, sha256 }
+        });
+        let over = listing.of_day(day).1;
+        let record = DayRecord { stream: listing.stream, day, over, files: files.collect() };
         let id = format!("{}_{}", listing.stream.as_str(), day.strftime("%Y%m%d"));
         if store.get::<DayRecord>(RECORD, &id)?.as_ref() != Some(&record) {
             store.put(RECORD, &id, &record)?;
@@ -488,13 +614,22 @@ pub fn sync(
     Ok(report)
 }
 
-/// The file that is in the tables for this quarter of an hour, if it is the one that the list means.
-fn there(c: &Connection, f: &ExportFile) -> Result<Option<ContentHash>, Failure> {
-    let mut q =
-        c.prepare("select sha256 from sense_gdelt_file where stream = ? and stamp = ? and md5 = ?").map_err(say)?;
-    let mut rows = q.query(params![f.stream.as_str(), at(f.stamp), hex(&f.md5)]).map_err(say)?;
-    let hash: Option<String> = rows.next().map_err(say)?.map(|r| r.get(0)).transpose().map_err(say)?;
-    hash.map(|h| h.parse()).transpose()
+/// The files of a day that are in the tables: MD5 and SHA-256 of each under its quarter of an hour.
+fn there(c: &Connection, stream: Stream, day: Date) -> Result<HashMap<i64, (String, ContentHash)>, Failure> {
+    let mut q = c
+        .prepare("select epoch_us(stamp), md5, sha256 from sense_gdelt_file where stream = ? and day = ?")
+        .map_err(say)?;
+    let rows = q
+        .query_map(params![stream.as_str(), on(day)], |r| {
+            Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
+        })
+        .map_err(say)?;
+    let mut out = HashMap::new();
+    for row in rows {
+        let (stamp, md5, sha256) = row.map_err(say)?;
+        out.insert(stamp, (md5, sha256.parse()?));
+    }
+    Ok(out)
 }
 
 enum Trouble {
@@ -502,10 +637,11 @@ enum Trouble {
     File(String),
     /// The others would go the same way.
     Server(String),
-    Here(Failure),
 }
 
-fn store_one(c: &Connection, fetch: &dyn Fetch, f: &ExportFile, report: &mut LoadReport) -> Result<(), Trouble> {
+/// Fetches a file and looks whether it is what the list says and can be read. What cannot does not reach the others of its
+/// day.
+fn get(fetch: &dyn Fetch, f: &ExportFile) -> Result<Document, Trouble> {
     let d = fetch.fetch(&request(f)).map_err(|e| match e {
         FetchError::NotFound { .. } => Trouble::File(format!("{}: the list names it, but it is not there", f.name())),
         FetchError::TooLarge { .. } => Trouble::File(format!("{}: it is larger than the list says", f.name())),
@@ -515,10 +651,10 @@ fn store_one(c: &Connection, fetch: &dyn Fetch, f: &ExportFile, report: &mut Loa
     if bytes.len() as u64 != f.bytes || md5::Md5::digest(&bytes)[..] != f.md5 {
         return Err(Trouble::File(format!("{}: size or MD5 are not those in the list", f.name())));
     }
-    if let Err(e) = unzip(&bytes) {
-        return Err(Trouble::File(format!("{}: {e}", f.name())));
+    match unzip(&bytes) {
+        Ok(_) => Ok(d),
+        Err(e) => Err(Trouble::File(format!("{}: {e}", f.name()))),
     }
-    insert(c, f, &bytes, d.provenance.sha256, report).map_err(Trouble::Here)
 }
 
 /// What is there of some days, both included. A day of which nothing is there is missing in the answer.
@@ -882,6 +1018,70 @@ mod tests {
         assert_eq!(pair(&store), [1, 2, 8]);
         // 1, 2, 3, 4 and 9.
         assert_eq!(days(&store, Stream::English, d(DAY), d(DAY)).unwrap()[0].articles, 5);
+    }
+
+    #[test]
+    fn an_event_that_moves_between_two_changed_files_is_not_lost() {
+        let (_t, store) = store();
+        go(&store, &server().open(), DAY, DAY);
+        assert_eq!(pair(&store), [1, 2, 6]);
+        // Now the first file has the event of the second one, and the second has another.
+        let mut s = server();
+        s.put(0, &[row(1, 0, "USA", "TKL", "https://example.org/1"), row(6, 0, "USA", "TKL", "https://example.org/1")]);
+        s.put(1, &[row(7, 1, "FRA", "TKL", "https://example.org/5")]);
+        let r = go(&store, &s.open(), DAY, DAY);
+        assert_eq!((r.files, r.rows, r.repeated), (2, 3, 0));
+        assert_eq!(pair(&store), [1, 6]);
+    }
+
+    #[test]
+    fn a_number_is_repeated_wherever_it_was_first() {
+        // The next day has the numbers 1 and 6 once more, and 9 and 10 for the first time, 9 in two of its files.
+        let next = |id, quarter: i64, two| {
+            let url = format!("https://example.org/next/{id}");
+            Row { happened: d("2025-05-23"), ..row(id, 96 + quarter, "USA", two, &url) }
+        };
+        let mut s = server();
+        s.put(96, &[next(1, 0, "TKL"), next(9, 0, "TKL")]);
+        s.put(97, &[next(6, 1, "TKL"), next(9, 1, "TKL"), next(10, 1, "FRA")]);
+        s.1.fill(d("2025-05-23"), 96).unwrap().fill(d("2025-05-24"), 1).unwrap();
+        let expected = [
+            "20250523000000.export.CSV.zip, line 1: event 1 is there already",
+            "20250523001500.export.CSV.zip, line 1: event 6 is there already",
+            "20250523001500.export.CSV.zip, line 2: event 9 is there already",
+        ];
+        // Whether the days come together or one after the other.
+        let (_t, one) = store();
+        let r = go(&one, &s.open(), DAY, "2025-05-23");
+        assert_eq!((r.files, r.rows, r.repeated, &r.flaws[..]), (192, 9, 3, &expected.map(String::from)[..]));
+        let (_t, two) = store();
+        assert_eq!(go(&two, &s.open(), DAY, DAY).repeated, 0);
+        assert_eq!(go(&two, &s.open(), "2025-05-23", "2025-05-23").flaws, expected);
+        for store in [&one, &two] {
+            assert_eq!(pair(store), [1, 2, 6, 9]);
+            let sql = "select count(*) from sense_gdelt_event where day = '2025-05-23'";
+            assert_eq!(store.tables().unwrap().query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap(), 2);
+        }
+    }
+
+    #[test]
+    fn a_file_alone_replaces_itself_and_nothing_else() {
+        let (_t, store) = store();
+        go(&store, &server().open(), DAY, DAY);
+        let line = row(20, 1, "USA", "TKL", "https://example.org/20").line();
+        let archive = crate::made_up::zipped("export.CSV", line.as_bytes()).unwrap();
+        let file = ExportFile {
+            stream: Stream::English,
+            stamp: at(1),
+            bytes: archive.len() as u64,
+            md5: md5::Md5::digest(&archive).into(),
+        };
+        let r = load(&store, &file, &archive).unwrap();
+        assert_eq!((r.files, r.rows), (1, 1));
+        assert_eq!(pair(&store), [1, 2, 20]);
+        // One that cannot be read leaves everything as it was.
+        assert!(load(&store, &file, b"no archive").unwrap_err().0.contains("20250522001500.export.CSV.zip"));
+        assert_eq!(pair(&store), [1, 2, 20]);
     }
 
     #[test]
