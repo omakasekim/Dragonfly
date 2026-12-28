@@ -1,6 +1,6 @@
 //! One good, one origin and one destination: how the direct trade fell, and through whom the goods could go instead.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dragonfly_core::{
     Basis, BeforeAfter, Country, Date, EvasionAlert, Hs6, HsRevision, Maybe, Month, Period, Provenance, Range, ShockId,
@@ -16,7 +16,7 @@ use crate::field::{Field, Judgement, Way};
 use crate::freight::Freight;
 use crate::gather::{Sources, Wanted};
 use crate::say::{count, deviations, list, percent, usd};
-use crate::surge::{Change, THRESHOLD};
+use crate::surge::{self, Change, Legs, THRESHOLD};
 use crate::table::Table;
 
 /// How many months are judged if nobody says something else. More of them give fewer false alarms, and hide what ends soon.
@@ -92,9 +92,10 @@ pub struct Direct {
 pub struct Looked {
     pub country: Country,
     pub verdict: Verdict,
-    /// One sentence with the numbers.
+    /// The numbers in a few sentences: what it got, and what it sold to the destination.
     pub detail: String,
-    /// Origin to this country, and from there to the destination by its own report.
+    /// Origin to this country, and from there to the destination: by its own report, or if it has none by that of the
+    /// destination.
     pub series: Vec<TradeSeries>,
 }
 
@@ -119,6 +120,36 @@ pub enum Verdict {
 pub struct NotKnown {
     pub country: Country,
     pub why: String,
+}
+
+/// A country of which only the second half of the way is known: the destination buys clearly more there since the measure, but
+/// what it got from the origin was not published. It may have sent on what came from there, or sold more goods of its own.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HalfSeen {
+    pub country: Country,
+    /// What the destination bought there, a month.
+    pub before_usd: f64,
+    pub after_usd: f64,
+    pub z_score_vs_baseline: Maybe<f64>,
+    /// How much of what the direct trade has lost this would make up for, if all of the rise had come from the origin.
+    pub share_of_drop: f64,
+    /// By the report of the destination.
+    pub series: TradeSeries,
+}
+
+/// If more of what the direct trade has lost than this can have gone through countries that do not publish what they got, nobody
+/// knows how much came back. Less would change little: chance alone gives several percent.
+pub(crate) const HIDDEN: f64 = 0.1;
+
+/// What can be said about countries of which the first half of the way is not known.
+struct Silent {
+    not_known: Vec<NotKnown>,
+    half_seen: Vec<HalfSeen>,
+    /// The most that those can have sent on that are half seen, and all whose sales are above the threshold: as a share of what
+    /// the direct trade has lost.
+    likely: f64,
+    most: f64,
 }
 
 /// A country whose trade goes up and down so much that goods could pass through it without an alert.
@@ -154,13 +185,21 @@ pub struct Search {
     /// How many third countries were put to the test, and how many got nothing in the baseline.
     pub tested: u32,
     pub without_trade: u32,
+    /// Who could not be tested, and why: those of which some months are missing, and those that publish nothing and sell this
+    /// good to the destination. Of whom the destination buys the most, the first.
     pub not_known: Vec<NotKnown>,
+    /// Those among them of which the destination buys clearly more: for good, not only at the same time of every year, not only
+    /// dearer, and not next to nothing. The largest rise first. How often chance alone does that was not measured, so there is no
+    /// alert.
+    pub half_seen: Vec<HalfSeen>,
     /// The largest first.
     pub unseen: Vec<Unseen>,
     pub by_chance: Maybe<ByChance>,
-    /// How much of the direct drop came back through all alerts that are at least moderate. Unknown if nothing fell.
+    /// How much of the direct drop came back through all alerts that are at least moderate. Unknown if nothing fell, and if more
+    /// than a tenth of it can have come back through countries that are only half seen.
     pub rerouting_absorption_ratio: Maybe<f64>,
-    /// From what both legs of the way show for certain to all that is above the threshold.
+    /// From what both legs of the way show for certain to all that is above the threshold, with the sales of countries of which
+    /// only the second half is known. Unknown whenever the ratio is.
     pub absorption_range: Maybe<Range>,
     pub notes: Vec<String>,
     pub sources: Vec<Provenance>,
@@ -275,21 +314,37 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
         alerts.extend(judge.gap(*way, pairs.len(), &Freight::of(&margins, importer)));
     }
     alerts.sort_by_key(|a| std::cmp::Reverse(a.strength));
-    let notes = judge.notes();
+    let silent = judge.silent();
+    let notes = judge.notes(&silent.half_seen);
     let direct = &found.direct;
     let drop = -direct.rise();
     let fell = drop > direct.usual();
     let absorbed = if !fell {
         Err(format!("the direct trade of {} did not fall by more than it goes up and down all the time", case.good))
-    } else if found.tested + found.without_trade == 0 {
+    } else if found.tested + found.without_trade == 0 && silent.half_seen.is_empty() {
         Err("the trade of no third country is known".into())
     } else {
+        // Not `sum`, which makes -0 of nothing. Adding 0 to that helps only until the optimiser takes it out.
         let sum = |least: Strength, of: fn(&Range) -> f64| {
-            found.findings.iter().filter(|f| f.strength() >= least).map(|f| of(&f.absorption)).sum::<f64>().min(1.0)
+            let shares = found.findings.iter().filter(|f| f.strength() >= least).map(|f| of(&f.absorption));
+            shares.fold(0.0, |all: f64, share| all + share).min(1.0)
         };
         let central = sum(Strength::Moderate, |r| r.central);
-        Range::around(central, sum(Strength::Strong, |r| r.low), sum(Strength::Weak, |r| r.high))
-            .ok_or_else(|| "it cannot be computed".to_string())
+        let (low, high) = (sum(Strength::Strong, |r| r.low), (sum(Strength::Weak, |r| r.high) + silent.most).min(1.0));
+        if silent.likely > HIDDEN {
+            let who: Vec<Country> = silent.half_seen.iter().map(|h| h.country).collect();
+            Err(format!(
+                "{} sold {} clearly more than before, and what came there from {} is not published. Between {} and {} of what the \
+                 direct trade has lost can have come back",
+                list(&who, 5),
+                case.destination,
+                case.origin,
+                percent(low),
+                percent(high)
+            ))
+        } else {
+            Range::around(central, low, high).ok_or_else(|| "it cannot be computed".to_string())
+        }
     };
     Ok(Search {
         shock_id: case.shock_id.clone(),
@@ -312,7 +367,8 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
         likely_intermediaries: likely,
         tested: found.tested as u32,
         without_trade: found.without_trade as u32,
-        not_known: found.untested.iter().map(|(c, why)| NotKnown { country: *c, why: why.clone() }).collect(),
+        not_known: silent.not_known,
+        half_seen: silent.half_seen,
         unseen: found
             .blind
             .iter()
@@ -390,44 +446,122 @@ impl Judge<'_> {
             .ok()
     }
 
+    /// If the origin is silent, only the importers can say what they got from it, and who does not say it is found by what it
+    /// sells to the destination.
+    fn silent(&self) -> Silent {
+        let (o, d, whole) = (self.case.origin, self.case.destination, self.span.all());
+        let (baseline, judged) = (self.span.baseline, self.span.judged);
+        let mut not_known: BTreeMap<Country, (f64, String)> =
+            self.found.untested.iter().map(|(country, why)| (*country, (0.0, why.clone()))).collect();
+        let mut out = Silent { not_known: vec![], half_seen: vec![], likely: 0.0, most: 0.0 };
+        for country in self.table.senders(d, whole).into_iter().filter(|c| *c != o) {
+            let first = self.table.flow(o, country, self.span.seen_by, whole);
+            let Err(why) = Change::of_usd(&first, baseline, judged) else { continue };
+            let series = self.table.flow(country, d, Side::Importer, whole);
+            let bought = Change::of_usd(&series, baseline, judged);
+            not_known.insert(country, (bought.as_ref().map_or(0.0, |c| c.after), why));
+            let Some(bought) = bought.ok().filter(|c| surge::is_flagged(&self.found.direct, c)) else { continue };
+            let weight = Change::of_kg(&series, baseline, judged);
+            let legs = Legs { first: bought, weight, second: Err("it is the second leg itself".into()) };
+            let Some(share) = surge::absorption(&self.found.direct, &legs) else { continue };
+            out.most += share.high;
+            // The same questions as to a first leg, but for the one whether all the others have grown as well: when the direct
+            // trade ends the destination buys more from everybody, and that excludes nothing.
+            if surge::check(&self.found.direct, &legs, None).first_leg().contains(&Some(false)) {
+                continue;
+            }
+            out.likely += share.high;
+            let z = || Maybe::unknown("nothing was bought there in the baseline, or the same in every month");
+            out.half_seen.push(HalfSeen {
+                country,
+                before_usd: legs.first.before,
+                after_usd: legs.first.after,
+                z_score_vs_baseline: legs.first.z().map_or_else(z, Maybe::Known),
+                share_of_drop: share.central,
+                series,
+            });
+        }
+        out.half_seen.sort_by(|a, b| b.share_of_drop.total_cmp(&a.share_of_drop));
+        let mut not_known: Vec<_> = not_known.into_iter().collect();
+        not_known.sort_by(|(_, (a, _)), (_, (b, _))| b.total_cmp(a));
+        out.not_known = not_known.into_iter().map(|(country, (_, why))| NotKnown { country, why }).collect();
+        out
+    }
+
     /// What became of a country that was named beforehand.
     fn look(&self, country: Country) -> Looked {
         let whole = self.span.all();
         let first = self.table.flow(self.case.origin, country, self.span.seen_by, whole);
-        let onward = self.table.flow(country, self.case.destination, Side::Exporter, whole);
-        let (verdict, detail) = match Change::of_usd(&first, self.span.baseline, self.span.judged) {
+        let change = |s: &TradeSeries| Change::of_usd(s, self.span.baseline, self.span.judged);
+        let own = self.table.flow(country, self.case.destination, Side::Exporter, whole);
+        let theirs = self.table.flow(country, self.case.destination, Side::Importer, whole);
+        let onward = if change(&own).is_err() && change(&theirs).is_ok() { theirs } else { own };
+        // Also where the country got no more than before: what it sells more must then come from somewhere else.
+        let sold = change(&onward).map_or_else(
+            |_| String::new(),
+            |c| {
+                let sold = if onward.side == Side::Importer {
+                    format!("What {} says it bought there", onward.reporter)
+                } else {
+                    format!("What it says it sold to {}", onward.partner)
+                };
+                let how = c.z().map_or_else(String::new, |z| format!(", {}", deviations(z)));
+                format!(" {sold} went from {} to {} a month{how}.", usd(c.before), usd(c.after))
+            },
+        );
+        let (verdict, got) = match change(&first) {
             Err(why) => (Verdict::Unknown, format!("What {country} got is not known: {why}.")),
             Ok(c) if c.before == 0.0 && c.after == 0.0 => {
                 (Verdict::NoTrade, format!("{country} got nothing in these months, before and after."))
             }
             Ok(c) => {
-                let alert = self.found.findings.iter().any(|f| f.country == country);
                 let how = c.z().map_or_else(|| "with nothing in the baseline to compare it with".into(), deviations);
-                let went =
-                    format!("What {country} got went from {} to {} a month: {how}.", usd(c.before), usd(c.after));
-                if alert {
-                    (Verdict::Alert, went)
-                } else if !c.exceeds(THRESHOLD) {
-                    (Verdict::Usual, went)
-                } else if self.found.direct.rise() >= 0.0 {
-                    (Verdict::Rose, format!("{went} There is no alert, because the direct trade did not fall."))
+                let verdict = if self.found.findings.iter().any(|f| f.country == country) {
+                    Verdict::Alert
+                } else if c.exceeds(THRESHOLD) {
+                    Verdict::Rose
                 } else {
-                    let why = "it came in too few months, or is next to nothing beside what the direct trade has lost";
-                    (Verdict::Rose, format!("{went} There is no alert, because {why}."))
-                }
+                    Verdict::Usual
+                };
+                (verdict, format!("What {country} got went from {} to {} a month: {how}.", usd(c.before), usd(c.after)))
             }
         };
-        Looked { country, verdict, detail, series: vec![first, onward] }
+        let why = match verdict {
+            Verdict::Rose if self.found.direct.rise() >= 0.0 => {
+                " There is no alert, because the direct trade did not fall."
+            }
+            Verdict::Rose => {
+                " There is no alert, because it came in too few months, or is next to nothing beside what the direct trade \
+                 has lost."
+            }
+            _ => "",
+        };
+        Looked { country, verdict, detail: format!("{got}{sold}{why}"), series: vec![first, onward] }
     }
 
-    fn notes(&self) -> Vec<String> {
+    fn notes(&self, half_seen: &[HalfSeen]) -> Vec<String> {
         let (o, t) = (self.case.origin, self.case.destination);
         let mut out = Vec::new();
         if self.span.seen_by == Side::Importer {
             out.push(format!(
-                "{o} has not published these months, so all of this is what the importers say. Countries that have not \
-                 published them either cannot be seen at all."
+                "{o} has not published these months, so all of this is what the importers say. Of countries that have not \
+                 published them either only the second half of the way can be seen."
             ));
+        }
+        for h in half_seen.iter().take(5) {
+            let how = h.z_score_vs_baseline.known().map_or_else(String::new, |z| format!(", {}", deviations(*z)));
+            out.push(format!(
+                "What {t} buys from {c} went from {} to {} a month{how}. What {c} got from {o} is not published, so nobody can \
+                 tell here whether it sent on goods from {o} or sold more of its own. The rise is as large as {} of what the \
+                 direct trade has lost.",
+                usd(h.before_usd),
+                usd(h.after_usd),
+                percent(h.share_of_drop),
+                c = h.country,
+            ));
+        }
+        if half_seen.len() > 5 {
+            out.push(format!("The same goes for {} more.", count(half_seen.len() - 5, "country", "countries")));
         }
         let judged = self.span.judged;
         let missing =

@@ -1,5 +1,14 @@
 //! Numbers in sentences.
 
+/// What is rounded to nothing has no sign.
+fn rounded(v: f64, digits: usize) -> String {
+    let s = format!("{v:.digits$}");
+    match s.strip_prefix('-') {
+        Some(rest) if rest.bytes().all(|b| matches!(b, b'0' | b'.')) => rest.into(),
+        _ => s,
+    }
+}
+
 /// `3.4 million USD`.
 pub fn usd(v: f64) -> String {
     let a = v.abs();
@@ -11,7 +20,7 @@ pub fn usd(v: f64) -> String {
     };
     let n = v / by;
     let digits = if by == 1.0 || n.abs() >= 99.95 { 0 } else { 1 };
-    format!("{n:.digits$} {unit}")
+    format!("{} {unit}", rounded(n, digits))
 }
 
 /// `3.4 tons`, `120 kg`.
@@ -20,7 +29,7 @@ pub fn weight(kg: f64) -> String {
         a if a >= 999.5e6 => format!("{:.1} million tons", kg / 1e9),
         a if a >= 99_950.0 => format!("{:.0} tons", kg / 1e3),
         a if a >= 999.5 => format!("{:.1} tons", kg / 1e3),
-        _ => format!("{kg:.0} kg"),
+        _ => format!("{} kg", rounded(kg, 0)),
     }
 }
 
@@ -29,14 +38,17 @@ pub fn deviations(z: f64) -> String {
     if z.abs() > 1000.0 {
         format!("more than {} standard deviations", if z < 0.0 { -1000 } else { 1000 })
     } else {
-        format!("{z:.1} standard deviations")
+        format!("{} standard deviations", rounded(z, 1))
     }
 }
 
-/// A share as `12 %`, with one digit more where it is small.
+/// A share as `12 %`, with one digit more where it is small. Next to nothing is not nothing.
 pub fn percent(share: f64) -> String {
-    let p = share * 100.0;
-    if p.abs() >= 9.95 || p == 0.0 { format!("{p:.0} %") } else { format!("{p:.1} %") }
+    match share * 100.0 {
+        p if p > 0.0 && p < 0.05 => "less than 0.1 %".into(),
+        p if p.abs() >= 9.95 || p == 0.0 => format!("{} %", rounded(p, 0)),
+        p => format!("{} %", rounded(p, 1)),
+    }
 }
 
 /// `1 month`, `2 months`.
@@ -76,6 +88,12 @@ mod tests {
             assert_eq!(usd(v), says);
         }
         assert_eq!([0.0, 0.004, 0.0996, 0.6, -1.0].map(percent), ["0 %", "0.4 %", "10 %", "60 %", "-100 %"]);
+        // Nothing has no sign, and next to nothing is not nothing.
+        assert_eq!([-0.0, -0.0001, 0.0004].map(percent), ["0 %", "0.0 %", "less than 0.1 %"]);
+        assert_eq!(
+            (usd(-0.3), weight(-0.2), deviations(-0.04)),
+            ("0 USD".into(), "0 kg".into(), "0.0 standard deviations".into())
+        );
         assert_eq!(
             [0.4, 999.6, 99_949.0, 99_951.0, 2.5e9].map(weight),
             ["0 kg", "1.0 tons", "99.9 tons", "100 tons", "2.5 million tons"]

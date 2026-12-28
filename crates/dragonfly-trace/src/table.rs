@@ -316,6 +316,14 @@ impl Table {
             .collect()
     }
 
+    /// Everybody from whom a country got goods in one of these months, by its own report.
+    pub fn senders(&self, to: Country, period: Period) -> BTreeSet<Country> {
+        let cells = self.cells.keys().filter(|(m, side, _, _)| *side == Side::Importer && period.contains(*m));
+        let of_members = self.comext.iter().filter(|c| c.question.side == Side::Importer).flat_map(|c| c.pairs(period));
+        let pairs = cells.map(|&(_, _, reporter, partner)| (reporter, partner)).chain(of_members);
+        pairs.filter(|(reporter, partner)| *reporter == to && *partner != to).map(|(_, partner)| partner).collect()
+    }
+
     /// Which part of what a country reports stands under no country: secret, not specified, ships' stores.
     pub fn unnamed_share(&self, reporter: Country, side: Side, period: Period) -> Option<f64> {
         let (mut named, mut unnamed) = (0.0, 0.0);

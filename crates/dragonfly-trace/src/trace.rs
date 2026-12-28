@@ -18,6 +18,7 @@ use crate::freight::Freight;
 use crate::gather::{Sources, Wanted, table_from};
 use crate::mirror::Mirror;
 use crate::rates;
+use crate::say;
 use crate::search::{self, Case, Search};
 use crate::surge::THRESHOLD;
 use crate::table::{Table, number};
@@ -65,7 +66,7 @@ pub struct Traced {
     /// Who was found in the most goods first.
     pub through: Vec<Through>,
     /// How much of the direct drop of all goods came back through third countries: what goes back to stage 2. Unknown if
-    /// nothing fell.
+    /// nothing fell, or if it is unknown for goods with more than a tenth of the drop.
     pub absorption_ratio: Maybe<f64>,
     pub absorption_range: Maybe<Range>,
     pub notes: Vec<String>,
@@ -404,6 +405,8 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
     let mut through: BTreeMap<Country, Through> = BTreeMap::new();
     // By what the direct trade has lost, so that a large good counts for more than a small one.
     let (mut lost, mut sums, mut absorbed, mut unchanged) = (0.0, [0.0; 3], 0, Vec::new());
+    // Goods whose direct trade fell, while nobody knows how much of it came back.
+    let (mut lost_hidden, mut hidden) = (0.0, Vec::new());
     for s in &searches {
         for a in &s.alerts {
             // A gap tells that two reports differ, not that more goods went there.
@@ -419,14 +422,18 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
                 Strength::Weak => t.weak.push(s.hs_code),
             }
         }
+        let drop = s.direct.before_usd - s.direct.after_usd;
         match s.absorption_range.known() {
             Some(r) => {
-                let drop = s.direct.before_usd - s.direct.after_usd;
                 lost += drop;
                 for (sum, share) in sums.iter_mut().zip([r.low, r.central, r.high]) {
                     *sum += share * drop;
                 }
                 absorbed += 1;
+            }
+            None if s.direct.fell => {
+                lost_hidden += drop;
+                hidden.push(s.hs_code);
             }
             None => unchanged.push(s.hs_code),
         }
@@ -435,21 +442,41 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
     through.sort_by_key(|t| {
         std::cmp::Reverse((t.strong.len(), t.moderate.len(), t.weak.len(), std::cmp::Reverse(t.country)))
     });
-    let range = Range::new(sums[0] / lost, sums[1] / lost, sums[2] / lost);
-    let nothing =
-        if searches.is_empty() { "nothing could be searched for" } else { "in no good the direct trade fell clearly" };
-    let range = range.ok_or(nothing);
+    let all = lost + lost_hidden;
+    let range = if lost_hidden > search::HIDDEN * all {
+        Err(format!(
+            "for {} it is not known, and that is {} of what the direct trade in all goods has lost",
+            say::list(&hidden, 5),
+            say::percent(lost_hidden / all)
+        ))
+    } else {
+        // Of what is not known all can have come back, or nothing.
+        Range::new(sums[0] / all, sums[1] / all, (sums[2] + lost_hidden) / all).ok_or_else(|| {
+            if searches.is_empty() {
+                "nothing could be searched for"
+            } else {
+                "in no good the direct trade fell clearly"
+            }
+            .to_string()
+        })
+    };
     let mut notes = vec![NO_PROOF.to_string()];
-    if absorbed > 0 && !unchanged.is_empty() {
+    if range.is_ok() && !unchanged.is_empty() {
         notes.push(format!(
-            "The ratio is about {}. For {} it is not known, because the direct trade did not fall clearly, or nobody reports.",
-            crate::say::count(absorbed, "good", "goods"),
-            crate::say::list(&unchanged, 5)
+            "The ratio is about {}. In {} the direct trade did not fall clearly.",
+            say::count(absorbed + hidden.len(), "good", "goods"),
+            say::list(&unchanged, 5)
+        ));
+    }
+    if range.is_ok() && !hidden.is_empty() {
+        notes.push(format!(
+            "How much of the trade in {} came back is not known. The upper end of the range counts all of it, the ratio nothing.",
+            say::list(&hidden, 5)
         ));
     }
     Traced {
         shock_id,
-        absorption_ratio: range.map_or_else(Maybe::unknown, |r| Maybe::Known(r.central)),
+        absorption_ratio: range.as_ref().map_or_else(Maybe::unknown, |r| Maybe::Known(r.central)),
         absorption_range: range.map_or_else(Maybe::unknown, Maybe::Known),
         searches,
         not_searched,
@@ -515,7 +542,7 @@ pub fn plan(
         source: comtrade::SOURCE.into(),
         what: format!(
             "monthly trade in {}: about twenty seconds for each question, and at most {} questions a day",
-            crate::say::count(items.len(), "good", "goods"),
+            say::count(items.len(), "good", "goods"),
             comtrade::DAILY
         ),
         host: "comtradeapi.un.org".into(),

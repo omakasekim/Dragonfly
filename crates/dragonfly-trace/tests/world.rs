@@ -144,6 +144,7 @@ fn two_fifths_go_around_and_nothing_else_does() {
     assert_eq!(quiet.alerts, []);
     assert!(quiet.direct.fell);
     assert_eq!(quiet.rerouting_absorption_ratio, Maybe::Known(0.0));
+    assert!(quiet.rerouting_absorption_ratio.known().unwrap().is_sign_positive(), "it would be shown as -0 %");
     let verdicts: Vec<Verdict> = quiet.likely_intermediaries.iter().map(|l| l.verdict).collect();
     assert_eq!(verdicts, [Verdict::Usual, Verdict::NoTrade, Verdict::Usual, Verdict::NoTrade]);
 
@@ -269,6 +270,115 @@ fn if_the_origin_is_silent_the_importers_are_heard() {
     let ratio = *t.searches[0].rerouting_absorption_ratio.known().unwrap();
     assert!((ratio - 0.4).abs() < 0.03, "{ratio}");
     assert!(t.searches[1].alerts.is_empty());
+}
+
+#[test]
+fn of_a_silent_country_the_second_half_of_the_way_is_shown() {
+    let code = |iso3: &str| json!(c(iso3).comtrade().unwrap());
+    let after = |r: &Value| r["period"].to_string().trim_matches('"') > "202506";
+    // Neither the origin nor Niue publishes anything. The United States still say what they buy there.
+    let silent = |_: bool, r: &mut Value| r["reporterCode"] != code("TKL") && r["reporterCode"] != code("NIU");
+    let (_dir, store) = store();
+    let t = watch(&store, &changed(&store, &silent));
+    let s = &t.searches[0];
+    assert_eq!((s.seen_by, surges(s)), (Side::Importer, vec![]));
+    // Of whom they buy the most, the first: Niue is not lost at the end of a long list.
+    assert_eq!(s.not_known[0].country, c("NIU"), "{:?}", s.not_known);
+    assert!(s.not_known[0].why.contains("NIU has not published 2024-07"), "{:?}", s.not_known[0]);
+    let [half] = &s.half_seen[..] else { panic!("{:?}", s.half_seen) };
+    assert_eq!((half.country, half.series.side, half.series.partner), (c("NIU"), Side::Importer, c("NIU")));
+    let rise = 1e3 * fraction(&expected()["trade"]["854231"]["2026-01..2026-06"]["surge_out_of_NIU_kusd"]);
+    let freight = 1.06;
+    let seen = half.after_usd - half.before_usd;
+    assert!((seen / (rise * freight) - 1.0).abs() < 0.02, "{seen}");
+    assert!((half.share_of_drop - 0.4).abs() < 0.02, "{half:?}");
+    // It is no alert. But a ratio of 0 would be wrong: two fifths of what was lost can have come back.
+    assert!(s.alerts.is_empty());
+    let why = s.rerouting_absorption_ratio.why().unwrap();
+    assert!(why.starts_with("NIU sold USA clearly more than before"), "{why}");
+    assert!(why.contains("Between 0 % and 4") && s.absorption_range.known().is_none(), "{why}");
+    assert!(s.notes.iter().any(|n| n.starts_with("What USA buys from NIU went from")), "{:?}", s.notes);
+    let looked = s.likely_intermediaries.iter().find(|l| l.country == c("NIU")).unwrap();
+    assert_eq!((looked.verdict, looked.series[1].side), (Verdict::Unknown, Side::Importer));
+    assert!(looked.detail.contains("What USA says it bought there went from"), "{}", looked.detail);
+    // Of the good for which nothing goes around, Niue is not known either, and there is nothing to show.
+    let quiet = &t.searches[1];
+    assert!(
+        quiet.not_known.iter().any(|n| n.country == c("NIU")) && quiet.half_seen.is_empty(),
+        "{:?}",
+        quiet.half_seen
+    );
+    assert_eq!(quiet.rerouting_absorption_ratio, Maybe::Known(0.0));
+    // Of both goods together the first has lost 15 of 19.5 million, and nobody knows how much of it came back.
+    let why = t.absorption_ratio.why().unwrap();
+    assert!(why.contains("for 854231 it is not known, and that is 77 %"), "{why}");
+    assert!(t.absorption_range.known().is_none());
+
+    // If it can only have been little, there is a ratio, and the upper end of the range has it.
+    let little = |list: bool, r: &mut Value| {
+        if !list && after(r) && r["partnerCode"] == code("NIU") && r["reporterCode"] == code("USA") {
+            for v in ["primaryValue", "cifvalue", "netWgt"] {
+                r[v] = r[v].as_f64().map_or(Value::Null, |x| json!(x * 0.28));
+            }
+        }
+        silent(list, r)
+    };
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &little));
+    let s = &t.searches[0];
+    let [half] = &s.half_seen[..] else { panic!("{:?}", s.not_known) };
+    assert!((0.05..0.09).contains(&half.share_of_drop), "{half:?}");
+    let range = s.absorption_range.known().unwrap();
+    assert_eq!((s.rerouting_absorption_ratio.known(), range.low), (Some(&0.0), 0.0));
+    assert!((half.share_of_drop..0.1).contains(&range.high), "{range:?}");
+    // A good that hides everything but is small beside the other does not hide the total, and counts in its upper end.
+    let small = |list: bool, r: &mut Value| {
+        if !list && r["cmdCode"] == "854231" {
+            for v in ["primaryValue", "cifvalue", "fobvalue", "netWgt"] {
+                r[v] = r[v].as_f64().map_or(Value::Null, |x| json!(x / 100.0));
+            }
+        }
+        silent(list, r)
+    };
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &small));
+    assert!(t.searches[0].rerouting_absorption_ratio.known().is_none() && t.absorption_ratio == Maybe::Known(0.0));
+    let high = t.absorption_range.known().unwrap().high;
+    let quiet = t.searches[1].absorption_range.known().unwrap().high;
+    assert!((high - (quiet * 4.5 + 0.15) / 4.65).abs() < 0.002, "{high} {quiet}");
+    assert!(t.notes.iter().any(|n| n.contains("trade in 854231 came back is not known")), "{:?}", t.notes);
+
+    // The same kilograms at a higher price are no goods that went around.
+    let dearer = |list: bool, r: &mut Value| {
+        if !list && after(r) && r["partnerCode"] == code("NIU") && r["reporterCode"] == code("USA") {
+            r["netWgt"] = json!((r["netWgt"].as_f64().unwrap() / 7.0).round());
+        }
+        silent(list, r)
+    };
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &dearer));
+    assert!(t.searches[0].half_seen.is_empty(), "{:?}", t.searches[0].half_seen);
+    // Nor is there anything to go around if the direct trade has grown.
+    let more = |list: bool, r: &mut Value| {
+        if !list && after(r) && r["partnerCode"] == code("TKL") && r["reporterCode"] == code("USA") {
+            for v in ["primaryValue", "cifvalue", "netWgt"] {
+                r[v] = r[v].as_f64().map_or(Value::Null, |x| json!(x * 10.0));
+            }
+        }
+        silent(list, r)
+    };
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &more));
+    let s = &t.searches[0];
+    assert!(s.half_seen.is_empty() && s.not_known.iter().any(|n| n.country == c("NIU")));
+    assert!(s.rerouting_absorption_ratio.known().is_none());
+    // Where the origin tells what it sent to Niue, the first half is known, whatever Niue keeps to itself.
+    let told = |_: bool, r: &mut Value| r["reporterCode"] != code("NIU");
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &told));
+    let s = &t.searches[0];
+    assert_eq!((s.seen_by, s.half_seen.len(), s.not_known.len()), (Side::Exporter, 0, 0), "{:?}", s.not_known);
+    assert_eq!(surges(s), [("NIU", Strength::Strong)]);
 }
 
 #[test]

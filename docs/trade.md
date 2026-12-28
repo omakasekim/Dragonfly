@@ -69,7 +69,24 @@ UN Comtrade gets nothing from some countries, and little from others. This is wh
 - Russia had published nothing after December 2021, Belarus nothing after March 2022, and the United Arab Emirates no month after
   December 2019. Taiwan does not report to the United Nations.
 
-A search names every country that it could not look at. If the origin itself is silent, the importers are asked instead.
+If the origin itself is silent, the importers are asked instead. Of a third country that is silent too only **the second half of the
+way** can be seen: what the destination says it buys there. A search names each of these countries under `not_known`, those that
+sell the most first. A country stands under `half_seen` too if its sales rose by more than three deviations, and this lasts, is not
+only the season or the price, and is at least 1 % of what the direct trade has lost. That is no alert, because there are two
+explanations: it has sent on goods of the origin, or sold more of its own. It is not asked whether others sold more as well. After a
+ban or a high tariff the destination buys more from everybody.
+
+If more than a tenth of the loss can have come back through such countries, the share that was routed around is **not known**, and
+the result says between which limits it lies.
+
+**An example: laptops (847130) from China to the United States**, September 2025 to February 2026 against the twelve months before
+the first tariff of 2025, asked on 28 December 2026. The direct trade fell from 2.9 billion to 134 million dollars a month. Of the
+88 countries that say what came from China 7 are flagged, where chance alone gives 4. All 7 alerts are weak, and none is about more
+than 0.6 % of the loss. But Vietnam does not say what came from China, and the United States bought there for 2.4 instead of 1.2
+billion a month, a rise as large as 44 % of the loss. So the answer is "not known, between 0 and 57 %", and not "0 %". About others
+more is known. Thailand sells the United States laptops for ten times as much as before and got only a fifth more from China. Mexico
+sells for almost four times as much and got less. By these reports most of what they sell more did not come from China as finished
+laptops. (Source: UN Comtrade.)
 
 ## The search for ways around
 
@@ -78,8 +95,8 @@ It is given a good, an origin, a destination and the day of the measure.
 - **Baseline:** the twelve months before the month of the measure.
 - **Judged:** the last six published months, at most a year after the measure, or the months that you name. The month of the measure
   itself counts for neither side, unless the measure began on its first day.
-- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, the importers are. Then
-  countries that have not published them either cannot be seen, and the result says so.
+- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, the importers are. Then only
+  half of the way is known for countries that have not published them either, see above.
 
 The rule of the specification flags a third country if the direct trade fell and the mean of its judged months lies more than
 **three standard deviations** above the mean of its baseline. A country that got nothing in the baseline has no deviation. It is
@@ -151,21 +168,23 @@ keep some of it secret, or value them differently; the goods were still on their
 
 `rerouting_absorption_ratio = rise into the third country / fall of the direct trade`
 
-It lies between 0 and 1, and is unknown if the direct trade did not fall clearly. A country cannot have passed on more than it sent
-on. So where the second leg is known, the smaller of the two rises counts.
+It lies between 0 and 1. It is unknown if the direct trade did not fall clearly, and if more than a tenth of the loss can have come
+back through countries of which only half of the way is known. A country cannot have passed on more than it sent on. So where the
+second leg is known, the smaller of the two rises counts.
 
 It has a range. The low end takes only what both legs show beyond their usual ups and downs, set against the largest fall that the
 numbers allow. The high end takes all of the first leg against the smallest fall: a country may not report everything that it sends
 on.
 
 For a whole search the ratio adds up all strong and moderate alerts. The range goes from the strong ones alone to everything above
-the threshold. For a whole shock the goods are weighted by what the direct trade has lost.
+the threshold. For a whole shock the goods are weighted by what the direct trade has lost. If it is not known for goods with more
+than a tenth of that loss, it is not known for the shock.
 
 ## What it cannot see
 
 - Goods that cross a border under another code, or inside other goods.
 - Goods that the third country has worked on. They have another origin afterwards, and mostly another code.
-- Trade that nobody reports: smuggling, or goods between two silent countries.
+- Trade that nobody reports: smuggling, or what went from one silent country to another.
 - A detour that begins at another seller. A search looks at one origin, but inside the EU the goods can go to another member first.
 - What passes through a country that always trades much of the good, up to the rise that the result names under `unseen`.
 - Yesterday. Most countries publish a month two to four months after its end, and some much later.
