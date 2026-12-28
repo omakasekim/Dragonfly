@@ -323,6 +323,37 @@ pub mod tests {
         }
     }
 
+    /// The shock of the made-up world, as somebody proposes it who has not looked anything up.
+    fn rumour() -> Value {
+        let mut v = serde_json::to_value(crate::story::tests::shock()).unwrap();
+        v.as_object_mut().unwrap().remove("conditions");
+        v
+    }
+
+    #[test]
+    fn a_shock_that_nothing_proves_is_refused_with_the_reason() {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = made_up_engine(d.path());
+        let r = answer(&mut e, "emit_policy_shock", rumour());
+        assert_eq!((&r["outcome"], &r["shock"], &r["goods"]), (&json!("refused"), &Value::Null, &Value::Null));
+        let first = &r["refused"][0];
+        assert_eq!(first["field"], "evidence[0]", "{r}");
+        assert!(first["reason"].as_str().unwrap().contains("has not fetched this document"), "{first}");
+        assert!(first["to_do"].as_str().unwrap().contains("verify_policy_registry"), "{first}");
+        assert!(e.store.ids(tools::SHOCKS).unwrap().is_empty(), "nothing is kept");
+        // The conditions are written by the program, whoever else sends them.
+        let mut with = rumour();
+        with["conditions"] = json!([]);
+        assert!(ask(&mut e, "emit_policy_shock", with.clone()).unwrap()["refused"].as_array().unwrap().len() == 1);
+        with["conditions"] = json!(["Trust me."]);
+        let r = ask(&mut e, "emit_policy_shock", with).unwrap();
+        assert!(r["refused"].as_array().unwrap().iter().any(|r| r["field"] == "conditions"), "{r}");
+        // Not even a refusal: the arguments make no sense.
+        let mut no_sense = rumour();
+        no_sense["magnitude"] = json!({"type": "ad_valorem_pct", "value": "a lot"});
+        assert!(ask(&mut e, "emit_policy_shock", no_sense).unwrap_err().contains("the arguments are wrong"));
+    }
+
     /// Whatever the schema refuses, the type refuses as well, and the other way round.
     #[test]
     fn wrong_arguments_are_refused_by_both() {
@@ -527,7 +558,9 @@ pub mod tests {
                     Err(why) => assert!(why.len() > 10 && !why.contains("panicked"), "{} {q}: {why:?}", t.name),
                 }
             }
-            assert!(answers > 0 || t.name == "update_elasticity_feedback", "{}: nothing was ever answered", t.name);
+            // The one wants a share that was measured, the other a whole shock: nobody hits these by chance.
+            let hard = ["update_elasticity_feedback", "emit_policy_shock"].contains(&t.name);
+            assert!(answers > 0 || hard, "{}: nothing was ever answered", t.name);
         }
         assert_eq!(e.store.audit_log(1, 9999).unwrap().len(), CALLS * TOOLS.len(), "each stands in the log");
     }
