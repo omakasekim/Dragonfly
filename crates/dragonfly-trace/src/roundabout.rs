@@ -408,7 +408,8 @@ impl Work<'_> {
                     direct: BeforeAfter { before: j.direct.before, after: j.direct.after },
                     tested: (j.tested + j.without_trade) as u32,
                     passed: passed.into_iter().map(|f| f.country).collect(),
-                    by_chance: chance::expected(j.tested, j.without_trade, baseline, judged).map(|by| by.moderate),
+                    by_chance: chance::expected(j.tested, j.without_trade, baseline, judged, Side::Exporter)
+                        .map(|by| by.moderate),
                 })
             }
         };

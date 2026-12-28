@@ -3,7 +3,7 @@
 
 use dragonfly_core::{Country, Hs6, HsRevision, Month, Period, Range, Side, Strength, TradeSeries};
 
-use crate::surge::{self, Change, Checks, Legs};
+use crate::surge::{self, Change, Checks, Half, Legs};
 use crate::table::Table;
 
 /// The way through one third country.
@@ -79,6 +79,54 @@ pub struct Finding {
 impl Finding {
     pub fn strength(&self) -> Strength {
         self.checks.strength()
+    }
+}
+
+/// If more of what the direct trade has lost than this can have gone through countries that do not publish what they got, nobody
+/// knows how much came back. Less would change little: chance alone gives several percent.
+pub const HIDDEN: f64 = 0.1;
+
+/// Countries of which it is known what they sold to the destination, and not what they got from the origin.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sellers {
+    /// How many could have been flagged, because they sold something in the baseline, and how many had sold nothing.
+    pub tested: usize,
+    pub without_trade: usize,
+    /// Those above the threshold, with their places among all that were judged.
+    pub found: Vec<(usize, Half)>,
+}
+
+impl Sellers {
+    /// `sales` is what the destination says it bought from each of them.
+    pub fn judge<'s>(
+        direct: &Change,
+        sales: impl IntoIterator<Item = &'s TradeSeries>,
+        baseline: Period,
+        judged: Period,
+    ) -> Sellers {
+        let mut out = Sellers::default();
+        for (i, series) in sales.into_iter().enumerate() {
+            let Ok(bought) = Change::of_usd(series, baseline, judged) else { continue };
+            *(if bought.highest > 0.0 { &mut out.tested } else { &mut out.without_trade }) += 1;
+            let half = surge::half(direct, bought, || Change::of_kg(series, baseline, judged));
+            out.found.extend(half.map(|h| (i, h)));
+        }
+        out
+    }
+
+    /// Those that pass every question that can be put to them.
+    pub fn half_seen(&self) -> impl Iterator<Item = &(usize, Half)> {
+        self.found.iter().filter(|(_, h)| h.passed)
+    }
+
+    /// The most that can have gone through all that are above the threshold, as a share of what the direct trade has lost.
+    pub fn most(&self) -> f64 {
+        self.found.iter().fold(0.0, |all, (_, h)| all + h.share.high)
+    }
+
+    /// Whether so much can have gone through those that are half seen that nobody knows how much came back.
+    pub fn hide_the_ratio(&self) -> bool {
+        self.half_seen().fold(0.0, |all, (_, h)| all + h.share.high) > HIDDEN
     }
 }
 

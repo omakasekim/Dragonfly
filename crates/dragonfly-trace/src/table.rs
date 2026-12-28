@@ -202,6 +202,14 @@ impl Table {
         }
     }
 
+    /// The last month that a country had published on its trade with `partner` when the documents were fetched.
+    pub fn latest(&self, reporter: Country, side: Side, partner: Country) -> Option<Month> {
+        match self.comext(reporter, side, partner) {
+            Some((c, _)) => c.latest(reporter, partner),
+            None => self.releases.as_ref()?.latest(number(reporter)?),
+        }
+    }
+
     fn comext(&self, reporter: Country, side: Side, partner: Country) -> Option<(&Comext, &Rates)> {
         let tells = |c: &&Comext| is_member(reporter) && c.question.asks(reporter, side, partner);
         self.comext.iter().find(tells).zip(self.rates.as_ref())

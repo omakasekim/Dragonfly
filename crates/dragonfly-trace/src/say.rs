@@ -51,6 +51,15 @@ pub fn percent(share: f64) -> String {
     }
 }
 
+/// A number that is expected in the mean: `2.4`, `0.09`. Next to nothing is not nothing.
+pub fn expected(n: f64) -> String {
+    match n {
+        n if n > 0.0 && n < 0.005 => "less than 0.01".into(),
+        n if n > 0.0 && n < 0.995 => rounded(n, 2),
+        n => rounded(n, if n == 0.0 { 0 } else { 1 }),
+    }
+}
+
 /// `1 month`, `2 months`.
 pub fn count(n: usize, one: &str, more: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { more })
@@ -99,6 +108,10 @@ mod tests {
             ["0 kg", "1.0 tons", "99.9 tons", "100 tons", "2.5 million tons"]
         );
         assert_eq!([4.249, 1e9].map(deviations), ["4.2 standard deviations", "more than 1000 standard deviations"]);
+        assert_eq!(
+            [0.0, 0.0001, 0.094, 0.994, 0.996, 12.34].map(expected),
+            ["0", "less than 0.01", "0.09", "0.99", "1.0", "12.3"]
+        );
         assert_eq!(count(1, "month", "months"), "1 month");
         assert_eq!((list::<u8>(&[], 3), list(&[1], 3), list(&[1, 2], 3)), ("".into(), "1".into(), "1 and 2".into()));
         assert_eq!(list(&[1, 2, 3, 4], 2), "1, 2 and 2 more");

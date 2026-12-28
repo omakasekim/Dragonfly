@@ -84,16 +84,17 @@ explanations: it has sent on goods of the origin, or sold more of its own. It is
 ban or a high tariff the destination buys more from everybody.
 
 If more than a tenth of the loss can have come back through such countries, the share that was routed around is **not known**, and
-the result says between which limits it lies.
+the result says between which limits it lies. How often chance alone makes a country look like this was measured, and stands beside
+it: over half a year 0.21 of 100 countries.
 
 **An example: laptops (847130) from China to the United States**, September 2025 to February 2026 against the twelve months before
 the first tariff of 2025, asked on 28 December 2026. The direct trade fell from 2.9 billion to 134 million dollars a month. Of the
-88 countries that say what came from China 7 are flagged, where chance alone gives 4. All 7 alerts are weak, and none is about more
+88 countries that say what came from China 7 are flagged, where chance alone gives 6. All 7 alerts are weak, and none is about more
 than 0.6 % of the loss. But Vietnam does not say what came from China, and the United States bought there for 2.4 instead of 1.2
-billion a month, a rise as large as 44 % of the loss. So the answer is "not known, between 0 and 57 %", and not "0 %". About others
-more is known. Thailand sells the United States laptops for ten times as much as before and got only a fifth more from China. Mexico
-sells for almost four times as much and got less. By these reports most of what they sell more did not come from China as finished
-laptops. (Source: UN Comtrade.)
+billion a month, a rise as large as 44 % of the loss. Of the 48 countries that do not say it chance alone would let 0.3 look like
+this. So the answer is "not known, between 0 and 57 %", and not "0 %". About others more is known. Thailand sells the United States
+laptops for ten times as much as before and got only a fifth more from China. Mexico sells for almost four times as much and got
+less. By these reports most of what they sell more did not come from China as finished laptops. (Source: UN Comtrade.)
 
 ## The search for ways around
 
@@ -102,8 +103,10 @@ It is given a good, an origin, a destination and the day of the measure.
 - **Baseline:** the twelve months before the month of the measure.
 - **Judged:** the last six published months, at most a year after the measure, or the months that you name. The month of the measure
   itself counts for neither side, unless the measure began on its first day.
-- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, the importers are. Then only
-  half of the way is known for countries that have not published them either, see above.
+- **Who is asked:** the origin, about what it sent to everybody. If it has not published these months, the importers are. They are
+  asked too if the origin fell silent soon after the measure, so that they have at least three of the months and at least twice as
+  many as the origin. Then only half of the way is known for countries that have not published them either, see above. And chance
+  finds more in what the importers report, which the expected numbers take into account.
 
 The rule of the specification flags a third country if the direct trade fell and the mean of its judged months lies more than
 **three standard deviations** above the mean of its baseline. A country that got nothing in the baseline has no deviation. It is
@@ -210,7 +213,7 @@ Against things that the program did not make itself. Each of these can be run ag
 - **Two publishers of the same trade.** What Germany sold to Russia is the same at Eurostat and at UN Comtrade, as said above.
 - **The rules a second time.** [second.py](../crates/dragonfly-trace/tests/second.py) was written from this page, in Python and with
   exact fractions. It makes up 360 cases, and the tests of the program compare every number and every check.
-- **The false alarms a second time.** [calibration.md](calibration.md): 260 numbers, computed again from the stored answers.
+- **The false alarms a second time.** [calibration.md](calibration.md): 468 numbers, computed again from the stored answers.
 - **The example a second time.** Every number of [roundabout.md](roundabout.md) comes out of
   [roundabout.py](../crates/dragonfly-trace/tests/roundabout.py) too, which reads the same answers.
 - **What must hold for any trade.** A month that nobody knows is left out, never counted as nothing, and named in the alert; twice

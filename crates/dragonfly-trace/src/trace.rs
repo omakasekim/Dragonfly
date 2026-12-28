@@ -14,6 +14,7 @@ use crate::baseline::YearBefore;
 use crate::chance;
 use crate::comext::{self, is_member};
 use crate::comtrade::{self, Question, When};
+use crate::field::HIDDEN;
 use crate::freight::Freight;
 use crate::gather::{Sources, Wanted, table_from};
 use crate::mirror::{LEAST, Mirror};
@@ -477,7 +478,7 @@ fn traced(shock_id: ShockId, searches: Vec<Search>, not_searched: Vec<NotSearche
         std::cmp::Reverse((t.strong.len(), t.moderate.len(), t.weak.len(), std::cmp::Reverse(t.country)))
     });
     let all = lost + lost_hidden;
-    let range = if lost_hidden > search::HIDDEN * all {
+    let range = if lost_hidden > HIDDEN * all {
         Err(format!(
             "for {} it is not known, and that is {} of what the direct trade in all goods has lost",
             say::list(&hidden, 5),

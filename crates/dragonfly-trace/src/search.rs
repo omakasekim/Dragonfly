@@ -12,11 +12,11 @@ use crate::Stop;
 use crate::alerts::{self, Context};
 use crate::chance::{self, ByChance};
 use crate::comtrade;
-use crate::field::{Field, Judgement, Way};
+use crate::field::{Field, Judgement, Sellers, Way};
 use crate::freight::Freight;
 use crate::gather::{Sources, Wanted};
-use crate::say::{count, deviations, list, percent, usd};
-use crate::surge::{self, Change, Legs, THRESHOLD};
+use crate::say::{count, deviations, expected, list, percent, usd};
+use crate::surge::{Change, LASTING_FROM, THRESHOLD};
 use crate::table::Table;
 
 /// How many months are judged if nobody says something else. More of them give fewer false alarms, and hide what ends soon.
@@ -138,18 +138,11 @@ pub struct HalfSeen {
     pub series: TradeSeries,
 }
 
-/// If more of what the direct trade has lost than this can have gone through countries that do not publish what they got, nobody
-/// knows how much came back. Less would change little: chance alone gives several percent.
-pub(crate) const HIDDEN: f64 = 0.1;
-
 /// What can be said about countries of which the first half of the way is not known.
 struct Silent {
     not_known: Vec<NotKnown>,
     half_seen: Vec<HalfSeen>,
-    /// The most that those can have sent on that are half seen, and all whose sales are above the threshold: as a share of what
-    /// the direct trade has lost.
-    likely: f64,
-    most: f64,
+    sellers: Sellers,
 }
 
 /// A country whose trade goes up and down so much that goods could pass through it without an alert.
@@ -189,9 +182,10 @@ pub struct Search {
     /// good to the destination. Of whom the destination buys the most, the first.
     pub not_known: Vec<NotKnown>,
     /// Those among them of which the destination buys clearly more: for good, not only at the same time of every year, not only
-    /// dearer, and not next to nothing. The largest rise first. How often chance alone does that was not measured, so there is no
-    /// alert.
+    /// dearer, and not next to nothing. The largest rise first. Where the goods came from nobody can see, so there is no alert.
     pub half_seen: Vec<HalfSeen>,
+    /// How many of those that are not known would be half seen in the mean where nothing is known to have happened.
+    pub half_seen_by_chance: Maybe<f64>,
     /// The largest first.
     pub unseen: Vec<Unseen>,
     pub by_chance: Maybe<ByChance>,
@@ -205,7 +199,10 @@ pub struct Search {
     pub sources: Vec<Provenance>,
 }
 
-/// Which months a search has to compare, as far as they are published.
+/// Which months a search has to compare, as far as they are published, and who reports them.
+///
+/// The seller knows where everything went, and it is one report. So he is believed if he can be. But a seller who falls silent
+/// soon after the measure leaves one or two months of which nobody can say whether anything lasts, while the buyers go on.
 fn span(case: &Case, sources: &Sources) -> Result<Span, Stop> {
     let unknown = |why: String| Stop::Unknown(why);
     if case.origin == case.destination {
@@ -223,27 +220,40 @@ fn span(case: &Case, sources: &Sources) -> Result<Span, Stop> {
         return Err(unknown(format!("{p} begins before {first}, the first whole month with the measure")));
     }
     let reach = first.plus(REACH - 1).ok_or_else(far)?;
-    let mut said = Vec::new();
+    let wished = case.period.map_or(JUDGED, |p| p.len() as i32);
+    let (mut said, mut few) = (Vec::new(), None);
     for (seen_by, reporter, partner) in
         [(Side::Exporter, case.origin, case.destination), (Side::Importer, case.destination, case.origin)]
     {
         let last = sources.latest(reporter, seen_by, partner, case.good)?;
-        let judged = match (last, case.period) {
+        let (judged, known) = match (last, case.period) {
             // Half of the asked months are enough to say something, and what is missing is said.
-            (Some(last), Some(p)) if p.first() <= last && (last.since(p.first()) + 1) * 2 >= p.len() as i32 => Some(p),
+            (Some(last), Some(p)) => (Some(p), last.min(p.last()).since(p.first()) + 1),
             (Some(last), None) if last >= first => {
                 let last = last.min(reach);
-                Period::new(last.plus(1 - JUDGED).unwrap_or(first).max(first), last)
+                let from = last.plus(1 - JUDGED).unwrap_or(first).max(first);
+                (Period::new(from, last), last.since(from) + 1)
             }
-            _ => None,
+            _ => (None, 0),
         };
-        if let Some(judged) = judged {
-            return Ok(Span { baseline, first, judged, seen_by });
+        let Some(judged) = judged.filter(|p| known > 0 && known * 2 >= p.len() as i32) else {
+            said.push(match last {
+                None => format!("{reporter} publishes no monthly trade"),
+                Some(last) => format!("{reporter} has published nothing after {last}"),
+            });
+            continue;
+        };
+        let span = Span { baseline, first, judged, seen_by };
+        match few {
+            // The buyer may know at least twice as much.
+            None if seen_by == Side::Exporter && known * 2 <= wished => few = Some((span, known)),
+            None => return Ok(span),
+            Some((_, less)) if known >= LASTING_FROM as i32 && known >= less * 2 => return Ok(span),
+            Some(_) => {}
         }
-        said.push(match last {
-            None => format!("{reporter} publishes no monthly trade"),
-            Some(last) => format!("{reporter} has published nothing after {last}"),
-        });
+    }
+    if let Some((span, _)) = few {
+        return Ok(span);
     }
     let wanted = case.period.map_or_else(|| format!("since {first}"), |p| format!("in {p}"));
     Err(unknown(format!("the direct trade {wanted} is not known: {}", list(&said, 2))))
@@ -293,11 +303,12 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
     let field = Field::of(table, case.origin, case.destination, span.seen_by, span.all());
     let found = field.judge(span.baseline, span.judged)?;
     // It was measured where the direct trade had fallen. Without that no country can be flagged, by chance or otherwise.
-    let by_chance = if found.direct.rise() < 0.0 {
-        chance::expected(found.tested, found.without_trade, span.baseline, span.judged)
-    } else {
-        Maybe::unknown("the direct trade did not fall, so no country could be flagged")
-    };
+    let no_fall =
+        (found.direct.rise() >= 0.0).then_some("the direct trade did not fall, so no country could be flagged");
+    let by_chance = no_fall.map_or_else(
+        || chance::expected(found.tested, found.without_trade, span.baseline, span.judged, span.seen_by),
+        Maybe::unknown,
+    );
     let margins = table.freight_by_importer();
     let judge = Judge { case, span, field: &field, found: &found, by_chance: &by_chance, table };
     let mut alerts = Vec::new();
@@ -315,7 +326,11 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
     }
     alerts.sort_by_key(|a| std::cmp::Reverse(a.strength));
     let silent = judge.silent();
-    let notes = judge.notes(&silent.half_seen);
+    let half_seen_by_chance = no_fall.map_or_else(
+        || chance::half_seen(silent.sellers.tested, silent.sellers.without_trade, span.baseline, span.judged),
+        Maybe::unknown,
+    );
+    let notes = judge.notes(&silent, &half_seen_by_chance);
     let direct = &found.direct;
     let drop = -direct.rise();
     let fell = drop > direct.usual();
@@ -330,8 +345,9 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
             shares.fold(0.0, |all: f64, share| all + share).min(1.0)
         };
         let central = sum(Strength::Moderate, |r| r.central);
-        let (low, high) = (sum(Strength::Strong, |r| r.low), (sum(Strength::Weak, |r| r.high) + silent.most).min(1.0));
-        if silent.likely > HIDDEN {
+        let (low, high) =
+            (sum(Strength::Strong, |r| r.low), (sum(Strength::Weak, |r| r.high) + silent.sellers.most()).min(1.0));
+        if silent.sellers.hide_the_ratio() {
             let who: Vec<Country> = silent.half_seen.iter().map(|h| h.country).collect();
             Err(format!(
                 "{} sold {} clearly more than before, and what came there from {} is not published. Between {} and {} of what the \
@@ -369,6 +385,7 @@ fn evaluate(case: &Case, span: Span, table: &Table) -> Result<Search, String> {
         without_trade: found.without_trade as u32,
         not_known: silent.not_known,
         half_seen: silent.half_seen,
+        half_seen_by_chance,
         unseen: found
             .blind
             .iter()
@@ -453,39 +470,35 @@ impl Judge<'_> {
         let (baseline, judged) = (self.span.baseline, self.span.judged);
         let mut not_known: BTreeMap<Country, (f64, String)> =
             self.found.untested.iter().map(|(country, why)| (*country, (0.0, why.clone()))).collect();
-        let mut out = Silent { not_known: vec![], half_seen: vec![], likely: 0.0, most: 0.0 };
+        let mut half_known: Vec<(Country, TradeSeries)> = Vec::new();
         for country in self.table.senders(d, whole).into_iter().filter(|c| *c != o) {
             let first = self.table.flow(o, country, self.span.seen_by, whole);
             let Err(why) = Change::of_usd(&first, baseline, judged) else { continue };
             let series = self.table.flow(country, d, Side::Importer, whole);
-            let bought = Change::of_usd(&series, baseline, judged);
-            not_known.insert(country, (bought.as_ref().map_or(0.0, |c| c.after), why));
-            let Some(bought) = bought.ok().filter(|c| surge::is_flagged(&self.found.direct, c)) else { continue };
-            let weight = Change::of_kg(&series, baseline, judged);
-            let legs = Legs { first: bought, weight, second: Err("it is the second leg itself".into()) };
-            let Some(share) = surge::absorption(&self.found.direct, &legs) else { continue };
-            out.most += share.high;
-            // The same questions as to a first leg, but for the one whether all the others have grown as well: when the direct
-            // trade ends the destination buys more from everybody, and that excludes nothing.
-            if surge::check(&self.found.direct, &legs, None).first_leg().contains(&Some(false)) {
-                continue;
-            }
-            out.likely += share.high;
-            let z = || Maybe::unknown("nothing was bought there in the baseline, or the same in every month");
-            out.half_seen.push(HalfSeen {
-                country,
-                before_usd: legs.first.before,
-                after_usd: legs.first.after,
-                z_score_vs_baseline: legs.first.z().map_or_else(z, Maybe::Known),
-                share_of_drop: share.central,
-                series,
-            });
+            not_known.insert(country, (Change::of_usd(&series, baseline, judged).map_or(0.0, |c| c.after), why));
+            half_known.push((country, series));
         }
-        out.half_seen.sort_by(|a, b| b.share_of_drop.total_cmp(&a.share_of_drop));
+        let sellers = Sellers::judge(&self.found.direct, half_known.iter().map(|(_, s)| s), baseline, judged);
+        let mut half_seen: Vec<HalfSeen> = sellers
+            .half_seen()
+            .map(|(i, half)| {
+                let ((country, series), bought) = (&half_known[*i], &half.legs.first);
+                let z = || Maybe::unknown("nothing was bought there in the baseline, or the same in every month");
+                HalfSeen {
+                    country: *country,
+                    before_usd: bought.before,
+                    after_usd: bought.after,
+                    z_score_vs_baseline: bought.z().map_or_else(z, Maybe::Known),
+                    share_of_drop: half.share.central,
+                    series: series.clone(),
+                }
+            })
+            .collect();
+        half_seen.sort_by(|a, b| b.share_of_drop.total_cmp(&a.share_of_drop));
         let mut not_known: Vec<_> = not_known.into_iter().collect();
         not_known.sort_by(|(_, (a, _)), (_, (b, _))| b.total_cmp(a));
-        out.not_known = not_known.into_iter().map(|(country, (_, why))| NotKnown { country, why }).collect();
-        out
+        let not_known = not_known.into_iter().map(|(country, (_, why))| NotKnown { country, why }).collect();
+        Silent { not_known, half_seen, sellers }
     }
 
     /// What became of a country that was named beforehand.
@@ -539,15 +552,33 @@ impl Judge<'_> {
         Looked { country, verdict, detail: format!("{got}{sold}{why}"), series: vec![first, onward] }
     }
 
-    fn notes(&self, half_seen: &[HalfSeen]) -> Vec<String> {
+    fn notes(&self, silent: &Silent, half_seen_by_chance: &Maybe<f64>) -> Vec<String> {
+        let half_seen = &silent.half_seen;
         let (o, t) = (self.case.origin, self.case.destination);
+        let (judged, side) = (self.span.judged, self.span.seen_by);
+        let (reporter, partner) = if side == Side::Exporter { (o, t) } else { (t, o) };
+        let known =
+            |s: &TradeSeries| judged.months().filter(|m| s.at(*m).is_some_and(|m| m.usd.known().is_some())).count();
         let mut out = Vec::new();
-        if self.span.seen_by == Side::Importer {
+        if side == Side::Importer {
+            let told = match known(&self.field.direct_mirrored) {
+                0 => "has not published these months".to_string(),
+                n => format!("has published only {n} of these {} months", judged.len()),
+            };
             out.push(format!(
-                "{o} has not published these months, so all of this is what the importers say. Of countries that have not \
-                 published them either only the second half of the way can be seen. How many alerts chance alone gives was \
-                 measured on what sellers report, so here it is only a guide."
+                "{o} {told}, so all of this is what the importers say. Of countries that have not published them either only the \
+                 second half of the way can be seen."
             ));
+        }
+        let too_few = if judged.len() < LASTING_FROM { ", too few to say whether anything lasts" } else { "" };
+        let months = count(judged.len(), "month", "months");
+        if judged.len() < JUDGED as usize && self.table.latest(reporter, side, partner) == Some(judged.last()) {
+            let last = judged.last();
+            out.push(format!(
+                "{reporter} has published nothing after {last}, so only {months} can be judged{too_few}."
+            ));
+        } else if !too_few.is_empty() {
+            out.push(format!("Judged {} only {months}{too_few}.", if judged.len() == 1 { "is" } else { "are" }));
         }
         for h in half_seen.iter().take(5) {
             let how = h.z_score_vs_baseline.known().map_or_else(String::new, |z| format!(", {}", deviations(*z)));
@@ -564,9 +595,15 @@ impl Judge<'_> {
         if half_seen.len() > 5 {
             out.push(format!("The same goes for {} more.", count(half_seen.len() - 5, "country", "countries")));
         }
-        let judged = self.span.judged;
-        let missing =
-            judged.months().filter(|m| self.field.direct.at(*m).is_none_or(|m| m.usd.known().is_none())).count();
+        if let Some(n) = half_seen_by_chance.known().filter(|_| !half_seen.is_empty()) {
+            let sellers = silent.sellers.tested + silent.sellers.without_trade;
+            out.push(format!(
+                "Of {} of which only the sales to {t} are known {} would look like this if nothing had happened.",
+                count(sellers, "country", "countries"),
+                expected(*n)
+            ));
+        }
+        let missing = judged.len() - known(&self.field.direct);
         if missing > 0 {
             out.push(format!(
                 "Of the direct trade {} of {} are not known.",
@@ -574,10 +611,7 @@ impl Judge<'_> {
                 count(judged.len(), "judged month", "judged months")
             ));
         }
-        let reporter = if self.span.seen_by == Side::Exporter { o } else { t };
-        if let Some(share) =
-            self.table.unnamed_share(reporter, self.span.seen_by, self.span.all()).filter(|s| *s >= 0.01)
-        {
+        if let Some(share) = self.table.unnamed_share(reporter, side, self.span.all()).filter(|s| *s >= 0.01) {
             out.push(format!(
                 "{} of what {reporter} reports about this good stands under no country: secret, or not specified.",
                 percent(share)

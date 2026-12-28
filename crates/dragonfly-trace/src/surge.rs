@@ -14,7 +14,7 @@ const KNOWN_BEFORE: usize = 9;
 /// So many judged months have to lie above all of the baseline: two of three.
 const LASTING: (usize, usize) = (2, 3);
 /// Fewer judged months cannot show whether something lasts.
-const LASTING_FROM: usize = 3;
+pub const LASTING_FROM: usize = 3;
 /// A rise that is less than this share of what the direct trade has lost cannot matter.
 const SIZE: f64 = 0.01;
 /// The second leg follows the first with a delay, and carries the goods of other origins too. So it is enough if it rises by
@@ -248,6 +248,29 @@ pub fn absorption(direct: &Change, legs: &Legs) -> Option<Range> {
     let high = first + legs.first.usual();
     let (small_drop, large_drop) = (drop - direct.usual(), drop + direct.usual());
     Range::around(share(central, drop), share(low, large_drop), share(high, small_drop))
+}
+
+/// What the destination bought from a country of which nobody knows what it got from the origin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Half {
+    /// The purchases stand in the place of a first leg.
+    pub legs: Legs,
+    /// How much of the lost trade they would make up for, if all of the rise had come from the origin.
+    pub share: Range,
+    /// Whether it passes the questions that are put to a first leg, but for one: whether all the others have grown as well.
+    /// When the direct trade ends the destination buys more from everybody, and that excludes nothing.
+    pub passed: bool,
+}
+
+/// The second half of a way whose first half cannot be seen. `None` unless it is above the threshold.
+pub fn half(direct: &Change, bought: Change, weight: impl FnOnce() -> Result<Change, String>) -> Option<Half> {
+    if !is_flagged(direct, &bought) {
+        return None;
+    }
+    let legs = Legs { first: bought, weight: weight(), second: Err("it is the second leg itself".into()) };
+    let share = absorption(direct, &legs)?;
+    let passed = !check(direct, &legs, None).first_leg().contains(&Some(false));
+    Some(Half { legs, share, passed })
 }
 
 /// The smallest rise a month that would be flagged.

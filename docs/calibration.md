@@ -67,6 +67,41 @@ The longer ago the baseline is, the more has changed for other reasons. Six judg
 Every search takes the rates for its own months from this measurement (`src/chance.csv` has all 156 combinations) and writes the
 expected number beside what it found.
 
+## If the origin publishes nothing
+
+Then a search has to ask the importers. Is that as good? What Germany sold to the other members of the EU both sides report. So the
+same ways through the members were judged twice, by what Germany says it has sent and by what the others say has arrived.
+
+| Judged months | Reported by | Searches | Countries tested | Of 100 above three deviations | Of 100 passed the checks | Ratio of all above three deviations | Ratio of those that passed |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | the seller | 35,623 | 824,882 | 3.64 | 0.03 | 0.46 | 0.005 |
+| 1 | the buyers | 35,356 | 806,426 | 3.99 | 0.06 | 0.50 | 0.006 |
+| 3 | the seller | 33,502 | 776,793 | 2.53 | 0.21 | 0.33 | 0.035 |
+| 3 | the buyers | 32,555 | 742,175 | 3.24 | 0.30 | 0.39 | 0.046 |
+| 6 | the seller | 31,080 | 720,088 | 2.52 | 0.10 | 0.31 | 0.017 |
+| 6 | the buyers | 30,259 | 689,087 | 3.66 | 0.14 | 0.40 | 0.024 |
+| 12 | the seller | 28,712 | 664,553 | 2.91 | 0.09 | 0.33 | 0.016 |
+| 12 | the buyers | 27,701 | 629,559 | 4.26 | 0.15 | 0.43 | 0.024 |
+
+**It is not as good.** Over half a year the buyers' reports give 1.4 times as many false alarms. In all 156 combinations of months
+there were more of them, between 1.1 and 1.65 times as many. So a search that relies on the buyers multiplies the rates of the
+sections above by what came out here for its own months (`src/chance_sides.csv`).
+
+Of a third country that publishes nothing either, only the second half of the way can be seen: what the destination buys there. How
+often does that look as if something had gone through it (`half_seen` in [trade.md](trade.md))? Here Germany, Italy and Czechia are
+the destinations. The six countries from which each of them bought the most take turns as the origin, and all others are taken to be
+silent.
+
+| Judged months | Searches | Countries tested | Of 100 above three deviations | Of 100 half seen | Half seen in a search | Of 100 searches the ratio would not be known |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 25,372 | 667,369 | 4.34 | 0.10 | 0.04 | 2.2 |
+| 3 | 24,551 | 652,784 | 4.03 | 0.35 | 0.13 | 9.1 |
+| 6 | 23,228 | 615,750 | 4.71 | 0.21 | 0.07 | 5.5 |
+| 12 | 21,768 | 572,661 | 5.91 | 0.23 | 0.08 | 5.7 |
+
+So even if nobody else published anything, chance alone would hide the ratio in only 5.5 of 100 searches over half a year. In a real
+search only some countries are silent, and it says how many of them would be half seen by chance (`half_seen_by_chance`).
+
 ## What is found, and what is missed
 
 The same trade once more, but from the first judged month on the direct trade falls to a tenth of what it was a year before. A part
@@ -121,16 +156,15 @@ So for a good with fewer than eight such importers the detector allows for anyth
 - The dates are not free of real shocks: sanctions on Russia from 2014 on, tariffs of 2018, the pandemic. Detours around them count
   as false alarms here, so the rates are rather too high.
 - Members of the EU report better than many other countries. Where reports are worse, there can be more false alarms.
-- All of this was measured on what the seller reports. If the origin publishes nothing, a search asks the importers instead. It then
-  shows the same rates, but whether they hold there was not measured, and the result says so. Nor was it measured how often chance
-  alone makes a country `half_seen` (see [trade.md](trade.md)).
+- How much worse the buyers' reports are was measured inside the EU, where there is no customs border. Elsewhere it can be more or
+  less. For ways through all countries it is an estimate: the rate of the seller's reports times what the EU gave.
 - The searches are not independent of each other. Their baselines overlap, and one large order can be behind several alerts.
 - Both legs could only be tested through the EU, and gaps only between its members, who have no customs border between them.
 
 ## Done twice, and to be done again
 
 [tests/calibration.py](../crates/dragonfly-trace/tests/calibration.py) computes the same from the same answers of Eurostat, with
-none of the code of the detector. 260 numbers were compared, and none differs.
+none of the code of the detector. 468 numbers were compared, and none differs.
 
 ```text
 cargo run --release -p dragonfly-trace --example calibrate -- FOLDER
@@ -138,9 +172,10 @@ python3 crates/dragonfly-trace/tests/calibration.py FOLDER
 cargo run --release -p dragonfly-trace --example freight -- FOLDER
 ```
 
-The first command fetches some 400 answers from Eurostat into FOLDER, without a key, which takes about an hour. Then it writes three
-tables there: `chance.csv` and `chance_gaps.csv`, with which the program is built, and `chance_found.csv`, which stands here as
-[calibration-found.csv](calibration-found.csv). Eurostat corrects its data, so later runs can differ a little. The third command
-asks UN Comtrade eighty questions for the table about freight, which takes half an hour.
+The first command fetches some 640 answers from Eurostat into FOLDER, without a key, which takes about an hour and a half. Then it
+writes five tables there: `chance.csv`, `chance_gaps.csv`, `chance_sides.csv` and `chance_halves.csv`, with which the program is
+built, and `chance_found.csv`, which stands here as [calibration-found.csv](calibration-found.csv). Eurostat corrects its data, so
+later runs can differ a little. The third command asks UN Comtrade eighty questions for the table about freight, which takes half an
+hour.
 
 Source of the trade data: Eurostat, Comext (DS-045409), (c) European Union, CC BY 4.0. Exchange rates: ECB statistics.

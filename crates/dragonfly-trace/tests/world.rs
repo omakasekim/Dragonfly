@@ -245,7 +245,7 @@ fn if_the_origin_is_silent_the_importers_are_heard() {
     let t = watch(&store, &world);
     let s = &t.searches[0];
     assert_eq!(s.seen_by, Side::Importer);
-    assert!(s.notes[0].contains("TKL has not published") && s.notes[0].ends_with("only a guide."), "{:?}", s.notes);
+    assert!(s.notes[0].starts_with("TKL has not published these months, so all of this is"), "{:?}", s.notes);
     assert_eq!((surges(s), &s.rerouting_absorption_ratio), (vec![], &Maybe::Known(0.0)));
     let niue = s.unseen.iter().find(|u| u.country == c("NIU")).unwrap();
     assert!(niue.up_to_usd > 1e6 && niue.share_of_drop > 1.0 / 15.0, "and it says how much can pass there: {niue:?}");
@@ -270,6 +270,66 @@ fn if_the_origin_is_silent_the_importers_are_heard() {
     let ratio = *t.searches[0].rerouting_absorption_ratio.known().unwrap();
     assert!((ratio - 0.4).abs() < 0.03, "{ratio}");
     assert!(t.searches[1].alerts.is_empty());
+}
+
+/// The seller's report goes before the buyers', but not if it ends one or two months after the measure and theirs go on.
+#[test]
+fn a_seller_who_falls_silent_after_the_measure_leaves_the_word_to_the_buyers() {
+    // The measure is in force since July 2025, and the others publish until June 2026.
+    let run = |ends: &[(&str, &str)], period: Option<&str>| {
+        let until = |_: bool, r: &mut Value| {
+            let month = r["period"].to_string().trim_matches('"').to_string();
+            !ends.iter().any(|(who, last)| r["reporterCode"] == c(who).comtrade().unwrap() && month.as_str() > *last)
+        };
+        let (_dir, store) = store();
+        let world = changed(&store, &until);
+        let t = Trace::new(&store, &world).unwrap();
+        let s = t.search(&case("854231", period)).unwrap();
+        // It can be computed again from its documents, and says the same.
+        assert_eq!(t.again(&s).unwrap(), s, "{ends:?}");
+        (s.seen_by, s.judged.to_string(), s.notes.join(" "))
+    };
+    let (seller, buyers) = (Side::Exporter, Side::Importer);
+    for (ends, period, seen_by, judged, says) in [
+        // Two or three of six months, and the buyers have all of them.
+        (&[("TKL", "202508")][..], None, buyers, "2026-01..2026-06", "TKL has not published these months, so"),
+        (&[("TKL", "202509")], None, buyers, "2026-01..2026-06", "TKL has not published these months, so"),
+        (&[("TKL", "202509"), ("USA", "202512")], None, buyers, "2025-07..2025-12", "only 3 of these 6 months, so"),
+        // Four of six, or two while the buyers have three: the seller knows where all of it went.
+        (
+            &[("TKL", "202510")],
+            None,
+            seller,
+            "2025-07..2025-10",
+            "nothing after 2025-10, so only 4 months can be judged.",
+        ),
+        (
+            &[("TKL", "202508"), ("USA", "202509")],
+            None,
+            seller,
+            "2025-07..2025-08",
+            "TKL has published nothing after 2025-08, so only 2 months can be judged, too few to say whether anything lasts.",
+        ),
+        // The same if somebody names the months. Only one or two are too few for every answer, whoever chose them.
+        (&[("TKL", "202509")], Some("2025-07..2025-12"), buyers, "2025-07..2025-12", "only 3 of these 6 months, so"),
+        (
+            &[("TKL", "202510")],
+            Some("2025-07..2025-12"),
+            seller,
+            "2025-07..2025-12",
+            "2 of 6 judged months are not known",
+        ),
+        (&[], Some("2025-08..2025-09"), seller, "2025-08..2025-09", "Judged are only 2 months, too few to say"),
+        (&[], Some("2025-08"), seller, "2025-08", "Judged is only 1 month, too few to say"),
+    ] {
+        let (who, months, notes) = run(ends, period);
+        assert_eq!((who, months.as_str()), (seen_by, judged), "{ends:?} {period:?}: {notes}");
+        assert!(notes.contains(says), "{ends:?} {period:?}: {notes}");
+    }
+    // Nothing of it is said where there is nothing to say.
+    let (who, months, notes) = run(&[], None);
+    assert_eq!((who, months.as_str()), (seller, "2026-01..2026-06"));
+    assert!(!notes.contains("judged") && !notes.contains("published"), "{notes}");
 }
 
 #[test]
@@ -298,6 +358,10 @@ fn of_a_silent_country_the_second_half_of_the_way_is_shown() {
     assert!(why.starts_with("NIU sold USA clearly more than before"), "{why}");
     assert!(why.contains("Between 0 % and 4") && s.absorption_range.known().is_none(), "{why}");
     assert!(s.notes.iter().any(|n| n.starts_with("What USA buys from NIU went from")), "{:?}", s.notes);
+    // How many would look like this by chance is said beside it: it is few of the few that sell the good.
+    let by_chance = *s.half_seen_by_chance.known().unwrap();
+    assert!(by_chance > 0.0 && by_chance < 0.2, "{by_chance}");
+    assert!(s.notes.iter().any(|n| n.contains("would look like this if nothing had happened")), "{:?}", s.notes);
     let looked = s.likely_intermediaries.iter().find(|l| l.country == c("NIU")).unwrap();
     assert_eq!((looked.verdict, looked.series[1].side), (Verdict::Unknown, Side::Importer));
     assert!(looked.detail.contains("What USA says it bought there went from"), "{}", looked.detail);
@@ -308,6 +372,7 @@ fn of_a_silent_country_the_second_half_of_the_way_is_shown() {
         "{:?}",
         quiet.half_seen
     );
+    assert!(!quiet.notes.iter().any(|n| n.contains("would look like this")), "{:?}", quiet.notes);
     assert_eq!(quiet.rerouting_absorption_ratio, Maybe::Known(0.0));
     // Of both goods together the first has lost 15 of 19.5 million, and nobody knows how much of it came back.
     let why = t.absorption_ratio.why().unwrap();
@@ -371,6 +436,7 @@ fn of_a_silent_country_the_second_half_of_the_way_is_shown() {
     let t = watch(&store, &changed(&store, &more));
     let s = &t.searches[0];
     assert!(s.half_seen.is_empty() && s.not_known.iter().any(|n| n.country == c("NIU")));
+    assert!(s.half_seen_by_chance.why().unwrap().contains("did not fall"), "{:?}", s.half_seen_by_chance);
     assert!(s.rerouting_absorption_ratio.known().is_none());
     // Where the origin tells what it sent to Niue, the first half is known, whatever Niue keeps to itself.
     let told = |_: bool, r: &mut Value| r["reporterCode"] != code("NIU");

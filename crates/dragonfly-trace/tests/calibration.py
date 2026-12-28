@@ -6,8 +6,8 @@ Eurostat and follows the rules as docs/trade.md tells them, without any code of 
 
     python3 crates/dragonfly-trace/tests/calibration.py FOLDER
 
-FOLDER is the one that the calibration has filled. The script ends with an error if a number of the three tables there
-differs from what comes out here. Of the table of surges it computes a few rows, because all of them would take hours.
+FOLDER is the one that the calibration has filled. The script ends with an error if a number of the five tables there
+differs from what comes out here. Of the two long ones it computes a few rows, because all of them would take hours.
 """
 
 import csv
@@ -36,6 +36,8 @@ MONTHS = [f"{y}-{m:02}" for y in range(2010, 2022) for m in range(1, 13)]
 AT = {m: i for i, m in enumerate(MONTHS)}
 SURGES = ("dates tested flagged passed new_tested new_flagged new_passed ratio_flagged ratio_passed "
           "both_dates both_tested both_passed both_new_tested both_new_passed both_ratio").split()
+HALVES = "dates tested flagged passed new_tested new_flagged new_passed hidden".split()
+SIDES = [*HALVES[:-1], "ratio_flagged", "ratio_passed"]
 
 
 class Answers:
@@ -160,7 +162,7 @@ class Change:
         self.season = np.where(np.isnan(J), 0.0, same).sum(1) / np.maximum(nj, 1)
 
 
-def judge(direct, first, second, b, j):
+def judge(direct, first, second, b, j, against_others=True):
     """Which ways are tested, flagged, pass the first leg, and pass both; and the ratios. None: no drop."""
     d = Change(direct[0][None], b, j)
     drop = -d.rise[0]
@@ -177,7 +179,7 @@ def judge(direct, first, second, b, j):
         & ((f.known < 3) | (3 * f.over >= 2 * f.known))
         & (np.isnan(f.season) | above(f.after - f.season, f.spread, 3))
         & (~w.ok | above(w.rise, w.spread, 3))
-        & ((before <= 0) | above(f.after - f.before * grown, f.spread * grown, 3))
+        & (not against_others or (before <= 0) | above(f.after - f.before * grown, f.spread * grown, 3))
     )
     both, ratio = np.zeros_like(passed), 0.0
     if second is not None:
@@ -186,6 +188,17 @@ def judge(direct, first, second, b, j):
         ratio = min(1.0, (np.minimum(f.rise, np.maximum(s.rise, 0))[both] / drop).clip(0, 1).sum())
     ratios = [min(1.0, f.rise[flagged].sum() / drop), min(1.0, f.rise[passed].sum() / drop), ratio]
     return f.ok & (f.highest > 0), f.ok & (f.highest == 0), flagged, passed, both, ratios
+
+
+def half(direct, sales, b, j):
+    """The same for countries of which only their sales are known, and whether these hide how much came back."""
+    result = judge(direct, sales, None, b, j, against_others=False)
+    if result is None:
+        return None
+    traded, new, flagged, passed, _, _ = result
+    d, s = Change(direct[0][None], b, j), Change(sales[:, 0], b, j)
+    most = (s.rise + s.usual)[passed] / (-d.rise[0] - d.usual[0])
+    return traded, new, flagged, passed, most.clip(0, 1).sum() > 0.1
 
 
 def sold(direct, b):
@@ -262,6 +275,8 @@ def one(job):
     surges = {row: dict.fromkeys(SURGES, 0.0) for row in ROWS}
     found = {(k, s): np.zeros(4) for k in WATCHED for s in SHARES}
     gaps = {k: np.zeros(5) for k in range(1, 13)}
+    halves = {row: np.zeros(len(HALVES)) for row in ROWS}
+    sides = {(row, side): np.zeros(len(SIDES)) for row in ROWS for side in (0, 1)}
     lot = int(good)
     nothing = np.zeros((2, len(MONTHS)))
 
@@ -291,6 +306,18 @@ def one(job):
             to["ratio_flagged"] += ratios[0]
             to["ratio_passed"] += ratios[1]
 
+    def counted(traded, new, flagged, passed):
+        return [1] + [(which & of).sum() for of in (traded, new) for which in (of, flagged, passed)]
+
+    for buyer, code in ORIGINS.items():
+        bought = {p: v for (_, p), v in reports.read(good, 1, reporter=code).items() if p != buyer}
+        for origin in sorted(sorted(bought), key=lambda c: -np.nansum(bought[c][0]))[:6]:
+            sales = np.array([bought[c] for c in sorted(bought) if c != origin]).reshape(-1, 2, len(MONTHS))
+            for row in ROWS:
+                for b, j in spans(row):
+                    result = half(bought[origin], sales, b, j) if sold(bought[origin], b) else None
+                    if result:
+                        halves[row] += [*counted(*result[:4]), result[4]]
     for origin, code in ORIGINS.items():
         sent = {p: v for (_, p), v in reports.read(good, 2, reporter=code).items()}
         countries = sorted(c for c in sent if c != origin)
@@ -323,6 +350,17 @@ def one(job):
                         if result:
                             found[k, s] += [1, result[2][way], result[3][way], result[4][way]]
         if origin == "DEU":
+            got = {importer: v for (importer, _), v in arrivals.items()}
+            for to in got:
+                for side, said in enumerate((sent, got)):
+                    direct = said[to] if to in said else quiet(origin, True, 2)
+                    ways = [said[c] for c in sorted(said) if c in EU and c not in (to, origin)]
+                    ways = np.array(ways).reshape(-1, 2, len(MONTHS))
+                    for row in ROWS:
+                        for b, j in spans(row):
+                            result = judge(direct, ways, None, b, j) if sold(direct, b) else None
+                            if result:
+                                sides[row, side] += [*counted(*result[:4]), *result[5][:2]]
             for (importer, _), arrived in sorted(arrivals.items()):
                 left = sent.get(importer)
                 if left is None:
@@ -332,7 +370,7 @@ def one(job):
                         result = gap(left, arrived, b, j)
                         if result:
                             sums += [1, *result]
-    return surges, found, gaps
+    return surges, found, gaps, halves, sides
 
 
 def main():
@@ -373,6 +411,22 @@ def main():
             sums = sum(p[2][int(r["months"])] for p in parts)
             for n, mine in zip(("pairs", "flagged", "usual", "moderate", "strong"), sums):
                 compare(f"gaps {r['months']} {n}", r[n], mine, 0)
+    with open(folder / "chance_halves.csv", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            row = int(r["gap"]), int(r["months"])
+            if row in ROWS:
+                for n, mine in zip(HALVES, sum(p[3][row] for p in parts)):
+                    compare(f"halves {row} {n}", r[n], mine, 0)
+    with open(folder / "chance_sides.csv", encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            row = int(r["gap"]), int(r["months"])
+            for side, prefix in enumerate(("", "buyers_") if row in ROWS else ()):
+                sums = sum(p[4][row, side] for p in parts)
+                for n, mine in zip(SIDES, sums):
+                    if n.startswith("ratio"):
+                        compare(f"sides {row} {prefix}{n}", r[prefix + n], mine / sums[0], 1e-5)
+                    else:
+                        compare(f"sides {row} {prefix}{n}", r[prefix + n], mine, 0)
     print(f"{compared} numbers compared, {wrong} differ")
     sys.exit(wrong > 0)
 
