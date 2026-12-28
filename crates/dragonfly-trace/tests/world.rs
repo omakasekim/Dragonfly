@@ -1,0 +1,484 @@
+//! The whole of stage 3 on the made-up world, where everything that has to come out was worked out by another program.
+
+use std::cell::RefCell;
+
+use dragonfly_core::world::{EXPECTED, World};
+use dragonfly_core::{
+    AlertKind, ContentHash, Country, Date, Document, EvasionAlert, Fetch, FetchError, HsRevision, Maybe, Month, Period,
+    PolicyShock, Provenance, Request, Side, Store, Strength, WatchItem, Web,
+};
+use dragonfly_trace::alerts::differences;
+use dragonfly_trace::search::{Case, Search, Verdict};
+use dragonfly_trace::trace::{self, NO_PROOF, Trace, Traced};
+use serde_json::{Value, json};
+
+fn store() -> (tempfile::TempDir, Store) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(dir.path()).unwrap();
+    (dir, store)
+}
+
+fn expected() -> Value {
+    serde_json::from_str(EXPECTED).unwrap()
+}
+
+/// A fraction such as `11/30`.
+fn fraction(v: &Value) -> f64 {
+    let s = v.as_str().unwrap();
+    let (a, b) = s.split_once('/').unwrap_or((s, "1"));
+    a.parse::<f64>().unwrap() / b.parse::<f64>().unwrap()
+}
+
+fn close(a: f64, b: f64) -> bool {
+    (a - b).abs() <= 1e-9 * a.abs().max(b.abs()).max(1.0)
+}
+
+fn c(iso3: &str) -> Country {
+    iso3.parse().unwrap()
+}
+
+fn p(period: &str) -> Period {
+    period.parse().unwrap()
+}
+
+fn item(good: &str) -> WatchItem {
+    WatchItem {
+        hs_code: good.parse().unwrap(),
+        hs_revision: HsRevision::Hs2022,
+        origin: c("TKL"),
+        destination: c("USA"),
+        likely_intermediaries: ["NIU", "NFK", "SPM", "VNM"].map(c).into(),
+        direct_usd: Maybe::unknown("made up"),
+        why: "made up".into(),
+    }
+}
+
+fn shock() -> PolicyShock {
+    serde_json::from_value(json!({
+        "shock_id": "shk_test", "timestamp_utc": "2025-07-01T00:00:00Z", "source_country": "USA",
+        "target_country": "TKL", "channel": "economic_trade", "instrument": "tariff", "hs_codes": ["854231", "854232"],
+        "magnitude": {"type": "ad_valorem_pct", "value": 25.0}, "confidence": 1.0, "evidence_urls": []
+    }))
+    .unwrap()
+}
+
+fn case(good: &str, period: Option<&str>) -> Case {
+    let since: Date = "2025-07-01".parse().unwrap();
+    Case::of(&item(good), since, None, period.map(p))
+}
+
+fn watch(store: &Store, fetch: &dyn Fetch) -> Traced {
+    trace::watch(store, fetch, &shock(), &[item("854231"), item("854232")], None).unwrap()
+}
+
+fn surges(s: &Search) -> Vec<(&str, Strength)> {
+    let surges = s.alerts.iter().filter(|a| a.kind == AlertKind::IntermediarySurge);
+    surges.map(|a| (a.intermediary_country.unwrap().iso3(), a.strength)).collect()
+}
+
+/// What the made-up world says, changed on the way. It is kept in the store as it arrives.
+struct Changed<'a> {
+    store: &'a Store,
+    world: World<'a>,
+    /// Decides over every record of an answer; the first argument tells whether it is a record of the list of releases.
+    keep: &'a dyn Fn(bool, &mut Value) -> bool,
+    asked: RefCell<Vec<String>>,
+}
+
+impl Fetch for Changed<'_> {
+    fn fetch(&self, r: &Request) -> Result<Document, FetchError> {
+        self.asked.borrow_mut().push(r.url.clone());
+        let d = self.world.fetch(r)?;
+        let mut v: Value = serde_json::from_slice(&d.bytes(1 << 26)?).unwrap();
+        let releases = r.url.contains("/getDA/");
+        let records: Vec<Value> = v["data"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .filter_map(|mut r| (self.keep)(releases, &mut r).then_some(r))
+            .collect();
+        v["count"] = json!(records.len());
+        v["data"] = json!(records);
+        let bytes = v.to_string().into_bytes();
+        let file = tempfile::NamedTempFile::new_in(self.store.partial()).unwrap();
+        std::fs::write(file.path(), &bytes).unwrap();
+        let provenance = Provenance { sha256: ContentHash::of(&bytes), bytes: bytes.len() as u64, ..d.provenance };
+        Ok(self.store.keep(&file.keep().unwrap().1, &provenance, None, None).unwrap())
+    }
+}
+
+fn changed<'a>(store: &'a Store, keep: &'a dyn Fn(bool, &mut Value) -> bool) -> Changed<'a> {
+    Changed { store, world: World::new(store), keep, asked: RefCell::default() }
+}
+
+fn is(r: &Value, reporter: &str, month: &str) -> bool {
+    let period = r["period"].as_str().map_or_else(|| r["period"].to_string(), str::to_string);
+    r["reporterCode"] == c(reporter).comtrade().unwrap() && period == month.replace('-', "")
+}
+
+#[test]
+fn two_fifths_go_around_and_nothing_else_does() {
+    let (_dir, store) = store();
+    let traced = watch(&store, &World::new(&store));
+    assert_eq!((traced.searches.len(), traced.not_searched.len()), (2, 0));
+    let s = &traced.searches[0];
+    assert_eq!((s.judged, s.baseline, s.seen_by), (p("2026-01..2026-06"), p("2024-07..2025-06"), Side::Exporter));
+    let want = &expected()["trade"]["854231"];
+    let now = &want["2026-01..2026-06"];
+    assert!(s.direct.fell && close(s.direct.before_usd - s.direct.after_usd, 1e3 * fraction(&now["drop_kusd"])));
+    assert_eq!(surges(s), [("NIU", Strength::Strong)]);
+    let a = &s.alerts[0];
+    let z = fraction(&now["surge_into_NIU_kusd"]) / fraction(&want["variance_into_NIU"]).sqrt();
+    assert!(close(*a.z_score_vs_baseline.known().unwrap(), z), "{:?} {z}", a.z_score_vs_baseline);
+    assert!(close(*a.rerouting_absorption_ratio.known().unwrap(), fraction(&expected()["absorption"])));
+    // The other program counts the gap at the border of the buyer, with freight; here it is without.
+    let a_month = 1e3 * fraction(&expected()["mirror_gap_TKL_NIU_854231_kusd"]) / 1.06;
+    assert!(close(a.mirror_gap_usd.known().unwrap().central, 6.0 * a_month), "{:?}", a.mirror_gap_usd);
+    assert_eq!(a.first_seen, Maybe::Known("2025-08".parse().unwrap()), "the goods arrive a month after they were sent");
+    // Goods get lost on the way to Niue too, and that is an alert of its own.
+    let gaps: Vec<&EvasionAlert> = s.alerts.iter().filter(|a| a.kind == AlertKind::MirrorGap).collect();
+    assert_eq!((gaps.len(), gaps[0].intermediary_country, gaps[0].strength), (1, Some(c("NIU")), Strength::Strong));
+
+    let quiet = &traced.searches[1];
+    assert_eq!(quiet.alerts, []);
+    assert!(quiet.direct.fell);
+    assert_eq!(quiet.rerouting_absorption_ratio, Maybe::Known(0.0));
+    let verdicts: Vec<Verdict> = quiet.likely_intermediaries.iter().map(|l| l.verdict).collect();
+    assert_eq!(verdicts, [Verdict::Usual, Verdict::NoTrade, Verdict::Usual, Verdict::NoTrade]);
+
+    // Two fifths of 15 million, and nothing of 4.5 million.
+    assert!(close(*traced.absorption_ratio.known().unwrap(), 0.4 * 15.0 / 19.5), "{:?}", traced.absorption_ratio);
+    assert_eq!(traced.through.len(), 1);
+    assert_eq!((traced.through[0].country, &traced.through[0].strong), (c("NIU"), &vec!["854231".parse().unwrap()]));
+    assert_eq!(traced.notes.iter().filter(|n| *n == NO_PROOF).count(), 1);
+}
+
+#[test]
+fn the_first_year_as_a_whole() {
+    let (_dir, store) = store();
+    let world = World::new(&store);
+    let s = Trace::new(&store, &world).unwrap().search(&case("854231", Some("2025-07..2026-06"))).unwrap();
+    let want = &expected()["trade"]["854231"]["2025-07..2026-06"];
+    assert_eq!(surges(&s), [("NIU", Strength::Strong)]);
+    // In the first month Niue had not sold on what it had just bought.
+    assert!(close(*s.rerouting_absorption_ratio.known().unwrap(), fraction(&want["out_of_NIU_of_drop"])));
+}
+
+#[test]
+fn it_comes_out_the_same_again() {
+    let (_dir, store) = store();
+    let first = watch(&store, &World::new(&store));
+    let bytes = |t: &Traced| serde_json::to_string(t).unwrap();
+    assert_eq!(bytes(&watch(&store, &World::new(&store))), bytes(&first), "with everything in the store");
+    assert_eq!(bytes(&watch(&store, &Web::new(&store).offline())), bytes(&first), "and without a network");
+    let read: Traced = serde_json::from_str(&bytes(&first)).unwrap();
+    assert_eq!(read, first);
+    let offline = Web::new(&store).offline();
+    let t = Trace::new(&store, &offline).unwrap();
+    for s in &read.searches {
+        assert_eq!(&t.again(s).unwrap(), s, "from the documents that it names");
+        assert!(!s.sources.is_empty());
+        for a in &s.alerts {
+            assert_eq!(differences(a), Vec::<String>::new());
+            assert_eq!(a.sources, s.sources);
+        }
+    }
+}
+
+#[test]
+fn a_changed_alert_is_noticed() {
+    let (_dir, store) = store();
+    let t = watch(&store, &World::new(&store));
+    let a = &t.searches[0].alerts[0];
+    let change = |by: &dyn Fn(&mut EvasionAlert)| {
+        let mut a = a.clone();
+        by(&mut a);
+        differences(&a)
+    };
+    assert!(change(&|_| {}).is_empty());
+    assert!(!change(&|a| a.z_score_vs_baseline = Maybe::Known(99.0)).is_empty());
+    assert!(!change(&|a| a.rerouting_absorption_ratio = Maybe::Known(0.41)).is_empty());
+    assert!(!change(&|a| a.strength = Strength::Weak).is_empty());
+    assert!(!change(&|a| a.basis.series[1].months[20].usd = Maybe::Known(1.0)).is_empty());
+    assert!(!change(&|a| a.basis.threshold = 2.0).is_empty());
+    assert!(!change(&|a| a.checks[6].passed = Maybe::unknown("no")).is_empty());
+    assert!(!change(&|a| a.hs_code = "854232".parse().unwrap()).is_empty());
+    assert!(!change(&|a| a.basis.series.truncate(3)).is_empty());
+}
+
+#[test]
+fn months_that_are_missing_raise_no_alarm() {
+    // Whoever does not report a month, or all of them: nothing new may come of it.
+    let months: Vec<Month> = p("2024-07..2026-06").months().collect();
+    let who = ["TKL", "USA", "NIU", "NFK", "SPM"];
+    let mut quieter = 0;
+    for reporter in who {
+        for gone in months.chunks(8).map(<[Month]>::to_vec).chain([months.clone()]) {
+            let hide = |_: bool, r: &mut Value| !gone.iter().any(|m| is(r, reporter, &m.to_string()));
+            let (_dir, store) = store();
+            let world = changed(&store, &hide);
+            let t = watch(&store, &world);
+            for s in &t.searches {
+                let found = surges(s);
+                assert!(
+                    found.is_empty() || (s.hs_code.as_str() == "854231" && matches!(found[..], [("NIU", _)])),
+                    "{reporter} without {gone:?}: {found:?}"
+                );
+                quieter += usize::from(s.hs_code.as_str() == "854231" && found.is_empty());
+                for a in &s.alerts {
+                    assert_eq!(a.intermediary_country, Some(c("NIU")), "{reporter} without {gone:?}: {a:?}");
+                }
+            }
+        }
+    }
+    assert!(quieter > 0, "without the reports nothing can be found either");
+}
+
+#[test]
+fn if_the_origin_is_silent_the_importers_are_heard() {
+    // Niue tells of only three eighths of what arrives, so that it seems to get hardly more than before.
+    let silent = |_: bool, r: &mut Value| r["reporterCode"] != c("TKL").comtrade().unwrap();
+    let (_dir, store) = store();
+    let world = changed(&store, &silent);
+    let t = watch(&store, &world);
+    let s = &t.searches[0];
+    assert_eq!(s.seen_by, Side::Importer);
+    assert!(s.notes[0].contains("TKL has not published"), "{:?}", s.notes);
+    assert_eq!((surges(s), &s.rerouting_absorption_ratio), (vec![], &Maybe::Known(0.0)));
+    let niue = s.unseen.iter().find(|u| u.country == c("NIU")).unwrap();
+    assert!(niue.up_to_usd > 1e6 && niue.share_of_drop > 1.0 / 15.0, "and it says how much can pass there: {niue:?}");
+    assert!(
+        !world.asked.borrow().iter().any(|u| u.contains("reporterCode=772")),
+        "nobody asks who is known to be silent"
+    );
+    // If it told of everything, it would be found just as well.
+    let honest = |list: bool, r: &mut Value| {
+        let arrives = !list && r["reporterCode"] == c("NIU").comtrade().unwrap() && r["flowCode"] == "M";
+        if arrives && r["period"].as_str().unwrap() > "202506" && r["cmdCode"] == "854231" {
+            for v in ["primaryValue", "cifvalue", "netWgt"] {
+                r[v] = json!(r[v].as_f64().unwrap() / 3.0 * 8.0);
+            }
+        }
+        silent(list, r)
+    };
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &honest));
+    assert_eq!(surges(&t.searches[0]), [("NIU", Strength::Strong)]);
+    // Now all is counted with freight, above and below the line.
+    let ratio = *t.searches[0].rerouting_absorption_ratio.known().unwrap();
+    assert!((ratio - 0.4).abs() < 0.03, "{ratio}");
+    assert!(t.searches[1].alerts.is_empty());
+}
+
+#[test]
+fn without_any_report_there_is_a_reason_and_no_result() {
+    let (_dir, store) = store();
+    let silent = |_: bool, r: &mut Value| !["TKL", "USA"].iter().any(|x| r["reporterCode"] == c(x).comtrade().unwrap());
+    let t = watch(&store, &changed(&store, &silent));
+    assert!(t.searches.is_empty() && t.absorption_ratio.known().is_none());
+    assert_eq!(t.not_searched.len(), 2);
+    assert!(t.not_searched[0].why.contains("TKL publishes no monthly trade"), "{}", t.not_searched[0].why);
+    // And if the last month is older than the measure:
+    let (_dir, store) = self::store();
+    let late = |_: bool, r: &mut Value| r["period"].to_string().trim_matches('"') < "202507";
+    let t = watch(&store, &changed(&store, &late));
+    assert!(t.not_searched[0].why.contains("has published nothing after 2025-06"), "{}", t.not_searched[0].why);
+}
+
+#[test]
+fn what_is_sent_on_elsewhere_or_is_only_dearer_is_weak() {
+    let after = |r: &Value| r["period"].to_string().trim_matches('"') > "202506";
+    let code = |iso3: &str| json!(c(iso3).comtrade().unwrap());
+    // Niue sells no more to the United States than before.
+    let keeps = |list: bool, r: &mut Value| {
+        if !list
+            && after(r)
+            && ((r["reporterCode"] == code("NIU") && r["flowCode"] == "X")
+                || (r["partnerCode"] == code("NIU") && r["flowCode"] == "M"))
+        {
+            for v in ["primaryValue", "cifvalue", "fobvalue", "netWgt"] {
+                r[v] = r[v].as_f64().map_or(Value::Null, |x| json!((x / 7.0).round()));
+            }
+        }
+        true
+    };
+    let (_dir, store) = store();
+    let t = watch(&store, &changed(&store, &keeps));
+    assert_eq!(surges(&t.searches[0]), [("NIU", Strength::Weak)]);
+    assert_eq!(t.searches[0].rerouting_absorption_ratio, Maybe::Known(0.0), "a weak alert does not dampen anything");
+    assert_eq!(t.absorption_ratio, Maybe::Known(0.0));
+    // The same weight as before, at four times the price.
+    let dearer = |list: bool, r: &mut Value| {
+        if !list && after(r) && r["partnerCode"] == code("NIU") && r["reporterCode"] == code("TKL") {
+            r["netWgt"] = json!((r["netWgt"].as_f64().unwrap() / 4.0).round());
+        }
+        true
+    };
+    let (_dir, store) = self::store();
+    let t = watch(&store, &changed(&store, &dearer));
+    let a = &t.searches[0].alerts.iter().find(|a| a.kind == AlertKind::IntermediarySurge).unwrap();
+    let weight = a.checks.iter().find(|c| c.name == "weight").unwrap();
+    assert_eq!((a.strength, &weight.passed), (Strength::Weak, &Maybe::Known(false)));
+}
+
+#[test]
+fn both_sides_of_a_corridor() {
+    let (_dir, store) = store();
+    let world = World::new(&store);
+    let k =
+        trace::corridor(&store, &world, "854231".parse().unwrap(), c("TKL"), c("NIU"), p("2024-01..2025-12")).unwrap();
+    let names: Vec<String> = k.series.iter().map(ToString::to_string).collect();
+    assert_eq!(
+        names,
+        [
+            "TKL exports to NIU, 854231",
+            "TKL imports from NIU, 854231",
+            "NIU exports to TKL, 854231",
+            "NIU imports from TKL, 854231"
+        ]
+    );
+    assert!(k.series.iter().all(|s| s.is_sound() && s.months.len() == 24));
+    assert_eq!(k.series[1].months[0].usd, Maybe::Known(0.0), "it buys nothing there, and says so");
+    assert_eq!(k.years.len(), 8);
+    for y in &k.years {
+        match (&y.usd, &y.months_usd) {
+            (Maybe::Known(year), Maybe::Known(months)) => assert!(close(*year, *months), "{y:?}"),
+            (Maybe::Unknown(_), Maybe::Known(months)) => assert_eq!(*months, 0.0, "{y:?}"),
+            _ => panic!("{y:?}"),
+        }
+    }
+    let ask = |good: &str, a: &str, b: &str, when: &str| {
+        trace::corridor(&store, &world, good.parse().unwrap(), c(a), c(b), p(when)).map_err(|e| e.0)
+    };
+    assert!(ask("854231", "TKL", "TKL", "2024").unwrap_err().contains("itself"));
+    assert!(ask("854231", "TKL", "NIU", "1990..2024").unwrap_err().contains("at most"));
+    assert!(ask("854299", "TKL", "NIU", "2024").unwrap_err().contains("no code of HS2022"));
+    // Nobody has published 2030.
+    let k = ask("854231", "TKL", "NIU", "2030-01").unwrap();
+    assert!(k.series.iter().all(|s| s.months[0].usd.why().is_some_and(|w| w.contains("has not published"))));
+}
+
+#[test]
+fn a_mirror_with_and_without_a_gap() {
+    let (_dir, store) = store();
+    let world = World::new(&store);
+    let ask = |good: &str, a: &str, b: &str, when: &str| {
+        trace::mirror(&store, &world, good.parse().unwrap(), c(a), c(b), p(when)).unwrap()
+    };
+    let late = ask("854231", "TKL", "NIU", "2026-01..2026-06");
+    let early = ask("854231", "TKL", "NIU", "2025-07..2025-12");
+    // In 2026 it has been there for half of the year before, and is no longer unusual.
+    assert_eq!(late.alert.as_ref().map(|a| a.strength), Some(Strength::Weak));
+    let a_month = 1e3 * fraction(&expected()["mirror_gap_TKL_NIU_854231_kusd"]) / 1.06;
+    assert!(close(late.gap_usd.known().unwrap().central, 6.0 * a_month), "{:?}", late.gap_usd);
+    for d in [&early, &late] {
+        let sum: f64 = d.months.iter().map(|m| m.gap_usd.known().unwrap().central).sum();
+        assert!(close(sum, d.gap_usd.known().unwrap().central));
+        assert!(close(*d.gap_share.known().unwrap(), 5.0 / 8.0), "{:?}", d.gap_share);
+    }
+    let d = early;
+    let a = d.alert.as_ref().unwrap();
+    assert_eq!((a.kind, a.strength, a.intermediary_country), (AlertKind::MirrorGap, Strength::Strong, None));
+    assert!(a.rerouting_absorption_ratio.known().is_none());
+    assert_eq!(differences(a), Vec::<String>::new());
+    assert!(!d.innocent_explanations.is_empty());
+    assert_eq!(d.notes[0], NO_PROOF);
+    // Between these two only freight is between the reports.
+    for (good, a, b) in [("854231", "TKL", "USA"), ("854232", "TKL", "NIU"), ("854231", "NIU", "USA")] {
+        let d = ask(good, a, b, "2026-01..2026-06");
+        assert_eq!(d.alert, None, "{good} {a} {b}: {:?}", d.gap_usd);
+        assert!(d.gap_usd.known().unwrap().includes_zero(), "{good} {a} {b}: {:?}", d.gap_usd);
+    }
+    // The last two months of Saint Pierre are not there yet: four of six can be compared.
+    let d = ask("854231", "TKL", "SPM", "2026-01..2026-06");
+    assert_eq!(d.months.iter().filter(|m| m.gap_usd.known().is_some()).count(), 4, "{:?}", d.months);
+    let d = ask("854231", "TKL", "SPM", "2026-05..2026-06");
+    assert!(d.gap_usd.why().unwrap().contains("SPM has not published 2026-05"), "{:?}", d.gap_usd);
+    assert_eq!((d.alert, d.checks), (None, vec![]));
+}
+
+#[test]
+fn a_plan_asks_nobody_and_counts_what_is_missing() {
+    let (_dir, store) = store();
+    let items = [item("854231"), item("854232")];
+    let before = trace::plan(&store, &shock(), &items, None).unwrap();
+    assert_eq!(before.len(), 1, "nobody here is in the EU");
+    assert_eq!((before[0].questions, before[0].stored), (73, None), "a guess, before anything is known");
+    assert!(before[0].bytes.known().is_none());
+    let world = changed(&store, &|_, _| true);
+    watch(&store, &world);
+    let asked = world.asked.borrow().len();
+    let done = trace::plan(&store, &shock(), &items, None).unwrap();
+    assert_eq!((done[0].questions, &done[0].bytes), (0, &Maybe::Known(0)));
+    assert!(done[0].stored.is_some());
+    // A year before and a year after, two questions each, for two goods; and once the list of what is published.
+    assert_eq!(asked, 2 * 24 * 2 + 1);
+    let mut german = item("854231");
+    german.origin = c("DEU");
+    let plan = trace::plan(&store, &shock(), &[german], None).unwrap();
+    assert_eq!((plan.len(), plan[1].questions), (2, 3), "{plan:?}");
+}
+
+#[test]
+fn an_error_of_the_network_ends_it_at_once() {
+    struct Broken<'a>(World<'a>, RefCell<usize>);
+    impl Fetch for Broken<'_> {
+        fn fetch(&self, r: &Request) -> Result<Document, FetchError> {
+            *self.1.borrow_mut() += 1;
+            if *self.1.borrow() > 5 {
+                return Err(FetchError::Broken { url: r.url.clone(), why: "stopped by the user".into() });
+            }
+            self.0.fetch(r)
+        }
+    }
+    let (_dir, store) = store();
+    let broken = Broken(World::new(&store), RefCell::new(0));
+    let e = trace::watch(&store, &broken, &shock(), &[item("854231"), item("854232")], None).unwrap_err();
+    assert!(e.0.contains("stopped by the user"), "{e}");
+    assert_eq!(*broken.1.borrow(), 6, "it goes on with nothing");
+}
+
+#[test]
+fn an_answer_that_cannot_be_read_spoils_only_its_good() {
+    let (_dir, store) = store();
+    let strange = |list: bool, r: &mut Value| {
+        if !list && r["cmdCode"] == "854231" && r["period"] == "202603" {
+            r["primaryValue"] = json!(-5);
+        }
+        true
+    };
+    let t = watch(&store, &changed(&store, &strange));
+    assert_eq!((t.searches.len(), t.not_searched.len()), (1, 1));
+    assert!(t.not_searched[0].why.contains("below zero"), "{}", t.not_searched[0].why);
+}
+
+#[test]
+fn questions_that_make_no_sense_have_an_answer() {
+    let (_dir, store) = store();
+    let world = World::new(&store);
+    let t = Trace::new(&store, &world).unwrap();
+    let no = |change: &dyn Fn(&mut Case), says: &str| {
+        let mut k = case("854231", None);
+        change(&mut k);
+        let e = t.search(&k).unwrap_err();
+        assert!(e.0.contains(says), "{e}");
+    };
+    no(&|k| k.destination = k.origin, "to itself");
+    no(&|k| k.good = "854299".parse().unwrap(), "is no code of HS2022");
+    no(&|k| k.period = Some(p("2025-06..2025-12")), "begins before 2025-07");
+    no(&|k| k.period = Some(p("2027")), "is not known");
+}
+
+#[test]
+fn a_measure_in_the_middle_of_a_month_is_judged_from_the_next_one() {
+    let (_dir, store) = store();
+    let world = World::new(&store);
+    let mut k = case("854231", None);
+    k.since = "2025-07-15".parse().unwrap();
+    let s = Trace::new(&store, &world).unwrap().search(&k).unwrap();
+    assert_eq!((s.baseline, s.judged), (p("2024-07..2025-06"), p("2026-01..2026-06")));
+    k.period = Some(p("2025-07..2025-12"));
+    let e = Trace::new(&store, &world).unwrap().search(&k).unwrap_err();
+    assert!(e.0.contains("the first whole month"), "{e}");
+}

@@ -32,8 +32,8 @@ const MAX_BYTES: u64 = 64 << 20;
 
 /// The member states of today. Eurostat counts trade as inside or outside of the EU by this list for all years.
 const MEMBERS: [&str; 27] = [
-    "AUT", "BEL", "BGR", "CYP", "CZE", "DEU", "DNK", "ESP", "EST", "FIN", "FRA", "GRC", "HRV", "HUN", "IRL", "ITA", "LTU",
-    "LUX", "LVA", "MLT", "NLD", "POL", "PRT", "ROU", "SVK", "SVN", "SWE",
+    "AUT", "BEL", "BGR", "CYP", "CZE", "DEU", "DNK", "ESP", "EST", "FIN", "FRA", "GRC", "HRV", "HUN", "IRL", "ITA",
+    "LTU", "LUX", "LVA", "MLT", "NLD", "POL", "PRT", "ROU", "SVK", "SVN", "SWE",
 ];
 
 pub fn is_member(country: Country) -> bool {
@@ -195,7 +195,8 @@ impl Cube {
         }
         let mut codes = Vec::new();
         for (name, &size) in stat.id.iter().zip(&stat.size) {
-            let index = &stat.dimension.get(name).ok_or_else(|| bad("a dimension without a description"))?.category.index;
+            let index =
+                &stat.dimension.get(name).ok_or_else(|| bad("a dimension without a description"))?.category.index;
             let list = match index {
                 Index::List(list) => list.clone(),
                 Index::Places(places) => {
@@ -206,7 +207,9 @@ impl Cube {
                     list
                 }
             };
-            if list.len() != size || list.iter().any(String::is_empty) || list.iter().collect::<BTreeSet<_>>().len() != size
+            if list.len() != size
+                || list.iter().any(String::is_empty)
+                || list.iter().collect::<BTreeSet<_>>().len() != size
             {
                 return Err(bad("the codes of a dimension"));
             }
@@ -293,15 +296,15 @@ pub struct Comext {
 impl Comext {
     pub fn fetch(fetch: &dyn Fetch, question: &Question) -> Result<Comext, Stop> {
         let (good, totals) = (fetch.fetch(&question.request())?, fetch.fetch(&totals_request(question.side))?);
-        Ok(Comext::of(&good, &totals)?)
+        Comext::of(&good, &totals)
     }
 
     /// From the stored answers to a question and to `totals_request`.
-    pub fn of(good: &Document, totals: &Document) -> Result<Comext, Failure> {
+    pub fn of(good: &Document, totals: &Document) -> Result<Comext, Stop> {
         let url = &good.provenance.url;
         let question = Question::read(url).ok_or_else(|| Failure(format!("{url} is no question to Comext")))?;
         if totals.provenance.url != totals_request(question.side).url {
-            return Err("the totals of Comext are about something else".into());
+            return Err(Failure::from("the totals of Comext are about something else").into());
         }
         let mut c = Comext::read(question, &good.bytes(MAX_BYTES)?, &totals.bytes(MAX_BYTES)?)?;
         c.sources = vec![good.provenance.clone(), totals.provenance.clone()];
@@ -388,5 +391,234 @@ impl Comext {
     /// Euros under no country of today.
     pub fn elsewhere(&self, reporter: Country, month: Month) -> f64 {
         self.elsewhere.get(&(reporter, month)).copied().unwrap_or(0.0)
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// Values by reporter, partner, indicator and month, in the form of JSON-stat 2.0 in which Eurostat answers.
+    pub fn stat(product: &str, side: Side, cells: &[(&str, &str, &str, &str, f64)]) -> Vec<u8> {
+        let codes = |of: fn(&(&str, &str, &str, &str, f64)) -> String| -> Vec<String> {
+            cells.iter().map(of).collect::<BTreeSet<_>>().into_iter().collect()
+        };
+        let dimensions = [
+            ("freq", vec!["M".into()]),
+            ("reporter", codes(|c| c.0.into())),
+            ("partner", codes(|c| c.1.into())),
+            ("product", vec![product.into()]),
+            ("flow", vec![flow(side).to_string()]),
+            ("indicators", codes(|c| c.2.into())),
+            ("time", codes(|c| c.3.into())),
+        ];
+        let place = |name: &str, code: &str| {
+            let (_, codes) = dimensions.iter().find(|d| d.0 == name).unwrap();
+            (codes.iter().position(|c| c == code).unwrap(), codes.len())
+        };
+        let mut value = BTreeMap::new();
+        for (r, p, i, t, v) in cells {
+            let mut n = 0;
+            for (name, code) in [
+                ("freq", "M"),
+                ("reporter", r),
+                ("partner", p),
+                ("product", product),
+                ("flow", &flow(side).to_string()),
+                ("indicators", i),
+                ("time", t),
+            ] {
+                let (at, size) = place(name, code);
+                n = n * size + at;
+            }
+            value.insert(n.to_string(), *v);
+        }
+        let index = |codes: &[String]| -> BTreeMap<String, usize> {
+            codes.iter().enumerate().map(|(i, c)| (c.clone(), i)).collect()
+        };
+        json!({
+            "version": "2.0", "class": "dataset", "id": dimensions.iter().map(|d| d.0).collect::<Vec<_>>(),
+            "size": dimensions.iter().map(|d| d.1.len()).collect::<Vec<_>>(), "value": value,
+            "dimension": dimensions.iter().map(|d| (d.0, json!({"category": {"index": index(&d.1)}}))).collect::<BTreeMap<_, _>>(),
+        })
+        .to_string()
+        .into_bytes()
+    }
+
+    /// Germany has delivered both months for the world outside, and only the first one for the EU.
+    pub fn totals(side: Side) -> Vec<u8> {
+        stat(
+            "TOTAL",
+            side,
+            &[
+                ("DE", OUTSIDE, EUROS, "2022-05", 9e9),
+                ("DE", OUTSIDE, EUROS, "2022-06", 9e9),
+                ("DE", INSIDE, EUROS, "2022-05", 9e9),
+                ("EU27_2020", OUTSIDE, EUROS, "2022-05", 9e9),
+                ("AT", OUTSIDE, EUROS, "2022-05", 0.0),
+            ],
+        )
+    }
+
+    fn germany() -> Question {
+        Question::of("DEU".parse().unwrap(), Side::Exporter, "870324".parse().unwrap())
+    }
+
+    fn read(cells: &[(&str, &str, &str, &str, f64)]) -> Result<Comext, Failure> {
+        Comext::read(germany(), &stat("870324", Side::Exporter, cells), &totals(Side::Exporter))
+    }
+
+    fn c(iso3: &str) -> Country {
+        iso3.parse().unwrap()
+    }
+
+    fn m(month: &str) -> Month {
+        month.parse().unwrap()
+    }
+
+    #[test]
+    fn values_weights_and_what_is_not_there() {
+        let k = read(&[
+            ("DE", "KG", EUROS, "2022-05", 500.0),
+            ("DE", "KG", WEIGHT, "2022-05", 2.5),
+            ("DE", "KZ", EUROS, "2022-06", 700.0),
+            ("DE", "AT", EUROS, "2022-05", 60.0),
+            ("DE", "QP", EUROS, "2022-05", 40.0),
+            ("DE", "QS", EUROS, "2022-05", 2.0),
+            ("DE", "WORLD", EUROS, "2022-05", 602.0),
+            ("DE", "EXT_EU27_2020", EUROS, "2022-05", 500.0),
+        ])
+        .unwrap();
+        let amount = |p: &str, month: &str| k.amount(c("DEU"), c(p), m(month));
+        assert_eq!(amount("KGZ", "2022-05"), Some(Amount { euros: 500.0, kg: Some(250.0) }));
+        assert_eq!(amount("KAZ", "2022-06"), Some(Amount { euros: 700.0, kg: None }), "a value without a weight");
+        assert_eq!(
+            amount("KGZ", "2022-06"),
+            Some(Amount { euros: 0.0, kg: Some(0.0) }),
+            "delivered, and nothing in it"
+        );
+        assert_eq!(amount("KGZ", "2022-07"), None, "not delivered is not nothing");
+        assert_eq!(amount("AUT", "2022-06"), None, "trade inside of the EU comes later");
+        assert_eq!(k.amount(c("AUT"), c("KGZ"), m("2022-05")), None, "a total of nothing is no delivery");
+        assert_eq!(k.elsewhere(c("DEU"), m("2022-05")), 42.0, "secret, and not the sums of the others");
+        assert_eq!(
+            (k.latest(c("DEU"), c("KGZ")), k.latest(c("DEU"), c("AUT"))),
+            (Some(m("2022-06")), Some(m("2022-05")))
+        );
+        assert_eq!(k.pairs(m("2022-05").into()), BTreeSet::from([(c("DEU"), c("KGZ")), (c("DEU"), c("AUT"))]));
+    }
+
+    #[test]
+    fn the_codes_of_eurostat() {
+        for (code_there, iso3) in
+            [("XS", "SRB"), ("XM", "MNE"), ("GR", "GRC"), ("GB", "GBR"), ("XK", "XKX"), ("QA", "QAT")]
+        {
+            assert_eq!(country(code_there), Some(c(iso3)), "{code_there}");
+        }
+        for nobody in ["QP", "QS", "QX", "WORLD", "EU", "XC", "XL"] {
+            assert_eq!(country(nobody), None, "{nobody}");
+        }
+        assert_eq!(MEMBERS.iter().filter(|m| is_member(c(m))).count(), 27);
+        assert!(!is_member(c("GBR")));
+        // What is asked for is found again in the answer.
+        for country_ in Country::all().filter(|c| Country::from_iso2(c.iso2()) == Some(*c)) {
+            assert_eq!(country(code(country_)), Some(country_), "{country_}");
+        }
+    }
+
+    #[test]
+    fn an_address_says_which_question_it_was() {
+        let several = Question { reporter: None, partners: vec![c("USA"), c("SRB")], ..germany() };
+        for q in [germany(), Question { side: Side::Importer, ..germany() }, several.clone()] {
+            assert_eq!(Question::read(&q.request().url), Some(q));
+        }
+        assert!(several.asks(c("AUT"), Side::Exporter, c("USA")) && !several.asks(c("AUT"), Side::Exporter, c("KGZ")));
+        assert!(
+            germany().asks(c("DEU"), Side::Exporter, c("KGZ")) && !germany().asks(c("AUT"), Side::Exporter, c("KGZ"))
+        );
+        let url = germany().request().url;
+        for other in [
+            url.clone() + "&untilTimePeriod=2021-12",
+            url.replace("&reporter=DE", "&reporter=EU"),
+            totals_request(Side::Exporter).url,
+        ] {
+            assert_eq!(Question::read(&other), None, "{other}");
+        }
+    }
+
+    #[test]
+    fn answers_that_are_about_something_else_are_refused() {
+        let cell = [("DE", "KG", EUROS, "2022-05", 500.0)];
+        let good = stat("870324", Side::Exporter, &cell);
+        let with = |good: &[u8], totals: &[u8]| Comext::read(germany(), good, totals);
+        assert!(with(&good, &totals(Side::Exporter)).is_ok());
+        assert!(with(&stat("870323", Side::Exporter, &cell), &totals(Side::Exporter)).is_err());
+        assert!(with(&stat("870324", Side::Importer, &cell), &totals(Side::Exporter)).is_err());
+        assert!(with(&good, &totals(Side::Importer)).is_err());
+        assert!(with(&good, &good).is_err());
+        assert!(read(&[("FR", "KG", EUROS, "2022-05", 1.0)]).is_err(), "nobody asked France");
+        assert!(read(&[("DE", "KG", "SUPPLEMENTARY_QUANTITY", "2022-05", 1.0)]).is_err());
+        assert!(read(&[("DE", "KG", EUROS, "2022-05", -1.0)]).is_err());
+        assert!(read(&[("DE", "KG", EUROS, "2022-5", 1.0)]).is_err());
+    }
+
+    #[test]
+    fn a_list_of_all_cells_says_the_same_as_the_full_ones() {
+        let cells = [("DE", "KG", EUROS, "2022-05", 500.0), ("DE", "KZ", WEIGHT, "2022-06", 7.0)];
+        let mut v: Value = serde_json::from_slice(&stat("870324", Side::Exporter, &cells)).unwrap();
+        let size: u64 = v["size"].as_array().unwrap().iter().map(|s| s.as_u64().unwrap()).product();
+        v["value"] = (0..size).map(|n| v["value"][n.to_string()].clone()).collect();
+        for d in ["partner", "time"] {
+            let mut codes: Vec<(u64, String)> = v["dimension"][d]["category"]["index"]
+                .as_object()
+                .unwrap()
+                .iter()
+                .map(|(k, n)| (n.as_u64().unwrap(), k.clone()))
+                .collect();
+            codes.sort();
+            v["dimension"][d]["category"]["index"] = codes.into_iter().map(|c| c.1).collect();
+        }
+        let same = Comext::read(germany(), v.to_string().as_bytes(), &totals(Side::Exporter)).unwrap();
+        assert_eq!(same, read(&cells).unwrap());
+    }
+
+    #[test]
+    fn hostile_answers_are_errors() {
+        let good = stat("870324", Side::Exporter, &[("DE", "KG", EUROS, "2022-05", 500.0)]);
+        let whole: Value = serde_json::from_slice(&good).unwrap();
+        let read = |v: &Value| Comext::read(germany(), v.to_string().as_bytes(), &totals(Side::Exporter));
+        assert!(read(&whole).is_ok());
+        for (path, to) in [
+            ("/size", json!([1, 1, 1, 1, 1, 1])),
+            ("/size", json!([1, u64::MAX, u64::MAX, 1, 1, 1, 1])),
+            ("/size", json!([1, 1_000_000, 1_000_000, 1, 1, 1, 1])),
+            ("/size", json!([1, 1, 2, 1, 1, 1, 1])),
+            ("/size", json!([1, 1, -1, 1, 1, 1, 1])),
+            ("/value", json!({"1": 5.0})),
+            ("/value", json!({"-1": 5.0})),
+            ("/value", json!({"x": 5.0})),
+            ("/value", json!([1.0, 2.0])),
+            ("/value", json!("none")),
+            ("/dimension/partner/category/index", json!({"KG": 7})),
+            ("/dimension/partner/category/index", json!([""])),
+            ("/dimension/partner", json!({})),
+            ("/id/2", json!("partners")),
+            ("/dimension", json!({})),
+        ] {
+            let mut v = whole.clone();
+            *v.pointer_mut(path).unwrap() = to.clone();
+            assert!(read(&v).is_err(), "{path} {to}");
+        }
+        for bytes in [&b""[..], b"{}", b"<html>", br#"{"error":[{"status":413,"label":"ASYNCHRONOUS_RESPONSE"}]}"#] {
+            assert!(Comext::read(germany(), bytes, &totals(Side::Exporter)).is_err());
+        }
+        // A good that Eurostat does not know: a dimension without a code.
+        let mut v = whole;
+        v["size"][3] = json!(0);
+        v["value"] = json!({});
+        v["dimension"]["product"]["category"]["index"] = json!({});
+        assert!(read(&v).unwrap_err().0.contains("has no product 870324"));
     }
 }

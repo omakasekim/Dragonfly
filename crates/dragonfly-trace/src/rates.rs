@@ -77,7 +77,8 @@ mod tests {
     use super::*;
     use crate::tests::provenance;
 
-    const HEAD: &str = "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS,TITLE_COMPL";
+    const HEAD: &str =
+        "KEY,FREQ,CURRENCY,CURRENCY_DENOM,EXR_TYPE,EXR_SUFFIX,TIME_PERIOD,OBS_VALUE,OBS_STATUS,TITLE_COMPL";
 
     fn read(rows: &str) -> Result<Rates, Failure> {
         Rates::read(format!("{HEAD}\n{rows}").as_bytes(), provenance(URL, b""))
@@ -98,7 +99,8 @@ mod tests {
     fn what_is_no_rate_is_refused() {
         let row = |month: &str, rate: &str| format!("EXR.M.USD.EUR.SP00.A,M,USD,EUR,SP00,A,{month},{rate},A,x\n");
         assert!(read(&row("2001-01", "0.93")).is_ok());
-        for (month, rate) in [("2001-01", ""), ("2001-01", "NaN"), ("2001-01", "93"), ("2001-13", "0.93"), ("", "1.0")] {
+        for (month, rate) in [("2001-01", ""), ("2001-01", "NaN"), ("2001-01", "93"), ("2001-13", "0.93"), ("", "1.0")]
+        {
             assert!(read(&row(month, rate)).is_err(), "{month} {rate}");
         }
         assert!(read(&(row("2001-01", "0.93") + &row("2001-01", "0.94"))).is_err(), "a month twice");

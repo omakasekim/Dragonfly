@@ -648,6 +648,7 @@ dependencies = [
  "dragonfly-core",
  "serde",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

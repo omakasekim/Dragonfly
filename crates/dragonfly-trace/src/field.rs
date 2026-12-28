@@ -3,7 +3,6 @@
 
 use dragonfly_core::{Country, Hs6, HsRevision, Month, Period, Range, Side, Strength, TradeSeries};
 
-use crate::mirror::Mirror;
 use crate::surge::{self, Change, Checks, Legs};
 use crate::table::Table;
 
@@ -19,6 +18,33 @@ pub struct Way {
     pub first_mirrored: TradeSeries,
 }
 
+impl Way {
+    /// What is found on this way. `None` if the first leg is not flagged. `others` is what all other third countries got in
+    /// a month, before and after.
+    pub fn judge(
+        &self,
+        direct: &Change,
+        first: Change,
+        others: (f64, f64),
+        baseline: Period,
+        judged: Period,
+    ) -> Option<Finding> {
+        if !surge::is_flagged(direct, &first) {
+            return None;
+        }
+        let [own, theirs] = [0, 1].map(|n| Change::of_usd(&self.second[n], baseline, judged));
+        let (side, second) = match (own, theirs) {
+            (Ok(c), _) => (Some(Side::Exporter), Ok(c)),
+            (Err(_), Ok(c)) => (Some(Side::Importer), Ok(c)),
+            (Err(e), Err(_)) => (None, Err(e)),
+        };
+        let legs = Legs { first, weight: Change::of_kg(&self.first, baseline, judged), second };
+        let checks = surge::check(direct, &legs, Some(others));
+        let absorption = surge::absorption(direct, &legs)?;
+        Some(Finding { way: 0, country: self.country, legs, second: side, checks, absorption })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
     pub good: Hs6,
@@ -28,6 +54,8 @@ pub struct Field {
     /// Who reports the direct trade and the first legs.
     pub seen_by: Side,
     pub direct: TradeSeries,
+    /// The same as the other side reports it.
+    pub direct_mirrored: TradeSeries,
     pub ways: Vec<Way>,
 }
 
@@ -40,8 +68,6 @@ pub struct Finding {
     pub legs: Legs,
     /// Which of the two reports of the second leg was used.
     pub second: Option<Side>,
-    /// What all other third countries got in a month, before and after.
-    pub others: (f64, f64),
     pub checks: Checks,
     pub absorption: Range,
 }
@@ -58,9 +84,11 @@ pub struct Judgement {
     pub baseline: Period,
     pub judged: Period,
     pub direct: Change,
+    /// What all third countries together got in a month, before and after.
+    pub all: (f64, f64),
     /// The strongest first.
     pub findings: Vec<Finding>,
-    /// How many third countries could have been flagged: those whose trade can be measured in standard deviations.
+    /// How many third countries could have been flagged: those that got something in the baseline.
     pub tested: usize,
     /// Those that got nothing in the baseline.
     pub without_trade: usize,
@@ -83,6 +111,7 @@ impl Field {
             destination,
             seen_by,
             direct: flow(origin, destination, seen_by),
+            direct_mirrored: flow(origin, destination, other),
             ways: thirds
                 .map(|country| Way {
                     country,
@@ -101,6 +130,7 @@ impl Field {
             baseline,
             judged,
             direct,
+            all: (0.0, 0.0),
             findings: vec![],
             tested: 0,
             without_trade: 0,
@@ -108,7 +138,7 @@ impl Field {
             blind: vec![],
         };
         let firsts: Vec<_> = self.ways.iter().map(|w| Change::of_usd(&w.first, baseline, judged)).collect();
-        let all = firsts.iter().flatten().fold((0.0, 0.0), |(b, a), c| (b + c.before, a + c.after));
+        out.all = firsts.iter().flatten().fold((0.0, 0.0), |(b, a), c| (b + c.before, a + c.after));
         for (i, (way, first)) in self.ways.iter().zip(firsts).enumerate() {
             let first = match first {
                 Ok(c) => c,
@@ -117,28 +147,18 @@ impl Field {
                     continue;
                 }
             };
-            if first.z().is_some() {
+            let traded = first.highest > 0.0;
+            if traded {
                 out.tested += 1;
             } else {
                 out.without_trade += 1;
             }
-            if !surge::is_flagged(&direct, &first) {
-                if first.z().is_some() {
-                    out.blind.push((way.country, surge::smallest_visible(&first)));
-                }
-                continue;
+            let others = (out.all.0 - first.before, out.all.1 - first.after);
+            match way.judge(&direct, first, others, baseline, judged) {
+                Some(f) => out.findings.push(Finding { way: i, ..f }),
+                None if traded => out.blind.push((way.country, surge::smallest_visible(&first))),
+                None => {}
             }
-            let [own, theirs] = [0, 1].map(|n| Change::of_usd(&way.second[n], baseline, judged));
-            let (side, second) = match (own, theirs) {
-                (Ok(c), _) => (Some(Side::Exporter), Ok(c)),
-                (Err(_), Ok(c)) => (Some(Side::Importer), Ok(c)),
-                (Err(e), Err(_)) => (None, Err(e)),
-            };
-            let legs = Legs { first, weight: Change::of_kg(&way.first, baseline, judged), second };
-            let others = (all.0 - first.before, all.1 - first.after);
-            let checks = surge::check(&direct, &legs, Some(others));
-            let Some(absorption) = surge::absorption(&direct, &legs) else { continue };
-            out.findings.push(Finding { way: i, country: way.country, legs, second: side, others, checks, absorption });
         }
         out.findings.sort_by(|a, b| {
             let size = |f: &Finding| f.legs.first.rise();
@@ -148,20 +168,27 @@ impl Field {
         Ok(out)
     }
 
-    /// The report of the origin against the one of a third country.
-    pub fn mirror(&self, way: &Way, baseline: Period, judged: Period, freight: Range) -> Result<Mirror, String> {
+    /// What the origin says it has sent, and what the other side says has arrived: directly, or on the first leg of a way.
+    pub fn mirrored<'f>(&'f self, way: Option<&'f Way>) -> [&'f TradeSeries; 2] {
+        let (seen, mirrored) = way.map_or((&self.direct, &self.direct_mirrored), |w| (&w.first, &w.first_mirrored));
         match self.seen_by {
-            Side::Exporter => Mirror::of(&way.first, &way.first_mirrored, baseline, judged, freight),
-            Side::Importer => Mirror::of(&way.first_mirrored, &way.first, baseline, judged, freight),
+            Side::Exporter => [seen, mirrored],
+            Side::Importer => [mirrored, seen],
         }
     }
 
     /// The first month up to which the numbers had to be known to find this country with at least this strength, and to find
-    /// it again with every month that followed. Every time the last months since the shock are judged, at most as many as in
+    /// it again with every month that followed. Every time the last months since `first` are judged, at most as many as in
     /// `judged`.
-    pub fn since_when(&self, country: Country, strength: Strength, baseline: Period, judged: Period) -> Option<Month> {
+    pub fn since_when(
+        &self,
+        country: Country,
+        strength: Strength,
+        baseline: Period,
+        first: Month,
+        judged: Period,
+    ) -> Option<Month> {
         let mut since = None;
-        let first = baseline.last().plus(1)?;
         for n in (0..judged.last().since(first) + 1).rev() {
             let last = first.plus(n)?;
             let from = last.plus(1 - judged.len() as i32)?.max(first);

@@ -19,8 +19,10 @@ pub struct Wanted {
     pub reports: BTreeSet<(Country, Side)>,
     /// What everybody reports about the trade with these countries.
     pub partners: BTreeSet<Country>,
-    /// What two countries report about each other.
+    /// What two countries report about each other. Those that report to Eurostat are asked there, by `reports`.
     pub pair: Option<(Country, Country)>,
+    /// A month in which all importers tell what they paid with and without freight.
+    pub freight: Option<Month>,
 }
 
 pub struct Sources<'a> {
@@ -66,15 +68,17 @@ impl<'a> Sources<'a> {
                 out.push(Question::pair(when, good, a, b));
             }
         }
+        out.extend(wanted.freight.map(|month| Question {
+            side: Some(Side::Importer),
+            ..Question::with(When::Month(month), good, [comtrade::WORLD])
+        }));
         Ok(out)
     }
 
     /// The questions to Eurostat.
     pub fn comext_questions(good: Hs6, wanted: &Wanted) -> Vec<comext::Question> {
-        let pair = wanted.pair.iter().flat_map(|&(a, b)| [a, b]);
-        let both = pair.flat_map(|c| [(c, Side::Exporter), (c, Side::Importer)]);
-        let all: BTreeSet<(Country, Side)> = wanted.reports.iter().copied().chain(both).collect();
-        all.into_iter().filter(|(c, _)| is_member(*c)).map(|(c, side)| comext::Question::of(c, side, good)).collect()
+        let members = wanted.reports.iter().filter(|(c, _)| is_member(*c));
+        members.map(|(c, side)| comext::Question::of(*c, *side, good)).collect()
     }
 
     pub fn table(&self, good: Hs6, revision: HsRevision, wanted: &Wanted) -> Result<Table, Stop> {
@@ -96,7 +100,7 @@ impl<'a> Sources<'a> {
 }
 
 /// A table from stored documents alone, for computing a result again from its sources.
-pub fn table_from(good: Hs6, revision: HsRevision, documents: &[Document]) -> Result<Table, Failure> {
+pub fn table_from(good: Hs6, revision: HsRevision, documents: &[Document]) -> Result<Table, Stop> {
     let mut table = Table::new(good, revision);
     let by_url: BTreeMap<&str, &Document> = documents.iter().map(|d| (d.provenance.url.as_str(), d)).collect();
     if let Some(d) = by_url.get(rates::URL) {
@@ -105,7 +109,7 @@ pub fn table_from(good: Hs6, revision: HsRevision, documents: &[Document]) -> Re
             if let Some(q) = comext::Question::read(&d.provenance.url) {
                 let totals = by_url
                     .get(comext::totals_request(q.side).url.as_str())
-                    .ok_or("the totals of Comext are not among the documents")?;
+                    .ok_or(Failure::from("the totals of Comext are not among the documents"))?;
                 table.add_comext(Comext::of(d, totals)?, &rates);
             }
         }

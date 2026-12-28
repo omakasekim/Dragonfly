@@ -41,9 +41,13 @@ pub struct Table {
     asked: BTreeMap<Month, Vec<Rc<Answer>>>,
     /// Reporters whose partners do not add up to their own total.
     broken: BTreeSet<(Month, Side, Country)>,
+    /// Imports from the whole world, with and without freight.
+    world: BTreeMap<(Month, Country), (f64, f64)>,
     /// Dollars under areas that are not named.
     elsewhere: BTreeMap<(Month, Side, Country), f64>,
     releases: Option<Rc<Releases>>,
+    /// Answers about whole years.
+    years: Vec<Rc<Answer>>,
     comext: Vec<Comext>,
     rates: Option<Rates>,
     sources: Vec<Provenance>,
@@ -58,8 +62,10 @@ impl Table {
             cells: BTreeMap::new(),
             asked: BTreeMap::new(),
             broken: BTreeSet::new(),
+            world: BTreeMap::new(),
             elsewhere: BTreeMap::new(),
             releases: None,
+            years: vec![],
             comext: vec![],
             rates: None,
             sources: vec![],
@@ -93,10 +99,41 @@ impl Table {
         self.releases = Some(releases);
         for a in answers {
             self.sources.push(a.provenance.clone());
-            if let When::Month(month) = a.question.when {
-                self.add_answer(month, &a);
-                self.asked.entry(month).or_default().push(a);
+            match a.question.when {
+                When::Month(month) => {
+                    self.add_answer(month, &a);
+                    self.asked.entry(month).or_default().push(a);
+                }
+                When::Year(_) => self.years.push(a),
             }
+        }
+    }
+
+    /// What the yearly data say, which are another set than the months.
+    pub fn year(&self, reporter: Country, side: Side, partner: Country, year: i16) -> Maybe<f64> {
+        let asked = number(reporter).zip(number(partner));
+        let of_year = |a: &&Rc<Answer>| {
+            a.question.when == When::Year(year) && asked.is_some_and(|(r, p)| a.question.asks(r, side, p))
+        };
+        let Some(answer) = self.years.iter().rev().find(of_year) else {
+            return Maybe::unknown(format!("nobody has asked for {year}"));
+        };
+        let mine = |r: &&comtrade::Row| {
+            r.side == side && country(r.reporter) == Some(reporter) && country(r.partner) == Some(partner)
+        };
+        let rows: Vec<_> = answer.rows.iter().filter(mine).collect();
+        // The yearly data have no list of what is published here, so nothing may also mean that it is not there yet.
+        let Some(first) = rows.first() else {
+            return Maybe::unknown(format!(
+                "{reporter} shows nothing in the yearly data: no trade, or no report for {year}"
+            ));
+        };
+        match self.good.in_edition(self.revision, first.revision) {
+            InEdition::Same => Maybe::Known(rows.iter().map(|r| r.usd).sum()),
+            _ => Maybe::unknown(format!(
+                "{reporter} reported {year} in {}, where the code means something else",
+                first.revision
+            )),
         }
     }
 
@@ -115,6 +152,9 @@ impl Table {
             let sum = sums.entry((row.side, reporter)).or_default();
             if row.partner == comtrade::WORLD {
                 sum.1 = Some(row.usd);
+                if let Some(fob) = row.usd_fob {
+                    self.world.insert((month, reporter), (row.usd, fob));
+                }
                 continue;
             }
             sum.0 += row.usd;
@@ -291,18 +331,19 @@ impl Table {
             named += self.cells.iter().filter(|((m, s, r, _), _)| mine(*m, *s, *r)).map(|(_, c)| c.usd).sum::<f64>();
             unnamed += self.elsewhere.iter().filter(|((m, s, r), _)| mine(*m, *s, *r)).map(|(_, usd)| usd).sum::<f64>();
         }
-        (named + unnamed > 0.0).then(|| unnamed / (named + unnamed))
+        (named + unnamed > 0.0).then_some(unnamed / (named + unnamed))
     }
 
     /// Freight and insurance on this good as a share of its value, for every importer that reports both values.
     pub fn freight_by_importer(&self) -> BTreeMap<Country, f64> {
+        let of_cells = self.cells.iter().filter_map(|(&(_, _, r, _), c)| Some((r, (c.usd, c.usd_fob?))));
+        let of_world = self.world.iter().map(|(&(_, r), v)| (r, *v));
         let mut sums: BTreeMap<Country, (f64, f64)> = BTreeMap::new();
-        for (&(_, _, reporter, _), c) in &self.cells {
+        for (reporter, (cif, fob)) in of_cells.chain(of_world) {
             // Where both are the same, the country has only copied the one that it has.
-            if let Some(fob) = c.usd_fob.filter(|f| *f < c.usd) {
+            if fob < cif {
                 let s = sums.entry(reporter).or_default();
-                s.0 += c.usd;
-                s.1 += fob;
+                *s = (s.0 + cif, s.1 + fob);
             }
         }
         sums.into_iter().map(|(c, (cif, fob))| (c, cif / fob - 1.0)).collect()
@@ -317,4 +358,188 @@ impl Table {
 /// The number of a country at UN Comtrade.
 pub(crate) fn number(country: Country) -> Option<u16> {
     country.comtrade().or(country.m49())
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::comext::tests::{stat, totals};
+    use crate::comtrade::Row;
+    use crate::rates;
+    use crate::tests::{day, provenance};
+
+    fn c(iso3: &str) -> Country {
+        iso3.parse().unwrap()
+    }
+
+    fn m(month: &str) -> Month {
+        month.parse().unwrap()
+    }
+
+    fn row(reporter: &str, side: Side, partner: u16, usd: f64) -> Row {
+        Row {
+            reporter: number(c(reporter)).unwrap(),
+            partner,
+            side,
+            revision: HsRevision::Hs2022,
+            usd,
+            valuation: if side == Side::Importer { Valuation::Cif } else { Valuation::Fob },
+            usd_fob: None,
+            kg: Some(usd / 10.0),
+            kg_estimated: false,
+        }
+    }
+
+    /// The answer to what these reporters say about these partners, on this day.
+    fn answer(on: &str, reporters: &[&str], partners: &[&str], rows: &[Row]) -> Rc<Answer> {
+        let numbers = |of: &[&str]| of.iter().map(|o| number(c(o)).unwrap()).collect::<BTreeSet<u16>>();
+        let question = Question {
+            when: When::Month(m("2022-06")),
+            good: "870324".parse().unwrap(),
+            side: None,
+            reporters: numbers(reporters),
+            partners: numbers(partners),
+        };
+        let mut p = provenance(&question.url(), on.as_bytes());
+        p.fetched_at = day(on);
+        Rc::new(Answer { question, rows: rows.to_vec(), provenance: p })
+    }
+
+    /// Armenia, Kazakhstan and Germany have published June 2022 long ago; Armenia in another edition also May.
+    fn releases() -> Rc<Releases> {
+        let of = |reporter: &str, period: u32, edition: &str| {
+            json!({"freqCode": "M", "period": period, "reporterCode": number(c(reporter)), "classificationCode": edition,
+                   "firstReleased": "2022-09-01T00:00:00", "lastReleased": "2022-09-01T00:00:00"})
+        };
+        let list = [of("ARM", 202206, "H6"), of("KAZ", 202206, "H6"), of("DEU", 202206, "H6"), of("GEO", 202206, "H2")];
+        let bytes = json!({"count": list.len(), "data": list, "error": ""}).to_string();
+        Rc::new(Releases::read(bytes.as_bytes(), provenance(comtrade::RELEASES, bytes.as_bytes())).unwrap())
+    }
+
+    fn table(answers: &[Rc<Answer>]) -> Table {
+        let mut t = Table::new("870324".parse().unwrap(), HsRevision::Hs2022);
+        t.add_comtrade(answers.iter().cloned(), releases());
+        t
+    }
+
+    fn usd(t: &Table, reporter: &str, side: Side, partner: &str, month: &str) -> Maybe<f64> {
+        t.series(c(reporter), side, c(partner), m(month).into()).months[0].usd.clone()
+    }
+
+    const X: Side = Side::Exporter;
+    const M: Side = Side::Importer;
+
+    #[test]
+    fn nothing_unknown_and_too_early() {
+        let t = table(&[answer("2022-10-01", &["ARM", "KGZ"], &["RUS", "DEU"], &[row("ARM", X, 643, 5.0)])]);
+        assert_eq!(usd(&t, "ARM", X, "RUS", "2022-06"), Maybe::Known(5.0));
+        assert_eq!(usd(&t, "ARM", M, "DEU", "2022-06"), Maybe::Known(0.0), "published, asked for, and nothing there");
+        let why = |reporter: &str, partner: &str, month: &str, says: &str| {
+            let u = usd(&t, reporter, X, partner, month);
+            assert!(u.why().is_some_and(|w| w.contains(says)), "{reporter} {partner} {month}: {u:?}");
+        };
+        why("KGZ", "RUS", "2022-06", "has not published");
+        why("ARM", "RUS", "2022-07", "has not published");
+        why("ARM", "FRA", "2022-06", "nobody has asked");
+        why("KAZ", "RUS", "2022-06", "nobody has asked");
+        let early = table(&[answer("2022-08-01", &["ARM"], &["RUS"], &[])]);
+        assert!(usd(&early, "ARM", X, "RUS", "2022-06").why().unwrap().contains("after the stored answer"));
+        let nothing = Table::new("870324".parse().unwrap(), HsRevision::Hs2022);
+        assert!(usd(&nothing, "ARM", X, "RUS", "2022-06").known().is_none());
+    }
+
+    #[test]
+    fn a_later_answer_replaces_an_earlier_one() {
+        let first =
+            answer("2022-10-01", &["ARM"], &["RUS", "DEU"], &[row("ARM", X, 643, 5.0), row("ARM", X, 276, 3.0)]);
+        let later = answer("2022-11-01", &["ARM"], &["RUS"], &[]);
+        for order in [[first.clone(), later.clone()], [later, first]] {
+            let t = table(&order);
+            assert_eq!(usd(&t, "ARM", X, "RUS", "2022-06"), Maybe::Known(0.0), "it was taken back");
+            assert_eq!(usd(&t, "ARM", X, "DEU", "2022-06"), Maybe::Known(3.0), "nobody asked for this one again");
+        }
+    }
+
+    #[test]
+    fn partners_have_to_add_up() {
+        let rows =
+            |world: f64| [row("ARM", X, 643, 5.0), row("ARM", X, 899, 3.0), row("ARM", X, comtrade::WORLD, world)];
+        let t = table(&[answer("2022-10-01", &["ARM"], &[], &rows(8.0))]);
+        assert_eq!(usd(&t, "ARM", X, "DEU", "2022-06"), Maybe::Known(0.0));
+        assert_eq!(t.unnamed_share(c("ARM"), X, m("2022-06").into()), Some(3.0 / 8.0));
+        let t = table(&[answer("2022-10-01", &["ARM"], &[], &rows(80.0))]);
+        assert!(usd(&t, "ARM", X, "DEU", "2022-06").why().unwrap().contains("do not add up"));
+        assert_eq!(usd(&t, "ARM", X, "RUS", "2022-06"), Maybe::Known(5.0), "what is there is there");
+    }
+
+    #[test]
+    fn a_code_that_meant_something_else_is_unknown() {
+        // 851712 were all mobile phones up to 2021, and does not exist since.
+        let mut t = Table::new("851712".parse().unwrap(), HsRevision::Hs2017);
+        let a = answer("2022-10-01", &["ARM"], &["RUS"], &[]);
+        let question = Question { good: "851712".parse().unwrap(), ..a.question.clone() };
+        t.add_comtrade([Rc::new(Answer { question, ..(*a).clone() })], releases());
+        let u = usd(&t, "ARM", X, "RUS", "2022-06");
+        assert!(u.why().is_some_and(|w| w.contains("HS2022")), "{u:?}");
+        // Georgia reported this month in the edition of 2002, about which nothing is known here.
+        let t = table(&[answer("2022-10-01", &["GEO"], &["RUS"], &[])]);
+        assert!(usd(&t, "GEO", X, "RUS", "2022-06").known().is_none());
+    }
+
+    #[test]
+    fn members_of_the_eu_are_heard_through_eurostat() {
+        let mut t = table(&[answer("2022-10-01", &["DEU"], &["KGZ", "RUS"], &[row("DEU", X, 417, 999.0)])]);
+        assert_eq!(usd(&t, "DEU", X, "KGZ", "2022-06"), Maybe::Known(999.0));
+        let q = comext::Question::of(c("DEU"), X, t.good());
+        let cells = [
+            ("DE", "KG", "VALUE_IN_EUROS", "2022-06", 500.0),
+            ("DE", "KG", "QUANTITY_IN_100KG", "2022-06", 2.0),
+            ("DE", "QP", "VALUE_IN_EUROS", "2022-06", 500.0),
+        ];
+        let rates = "KEY,TIME_PERIOD,OBS_VALUE\nEXR.M.USD.EUR.SP00.A,2022-06,1.05\n";
+        let rates = Rates::read(rates.as_bytes(), provenance(rates::URL, b"")).unwrap();
+        t.add_comext(Comext::read(q, &stat("870324", X, &cells), &totals(X)).unwrap(), &rates);
+        let s = t.series(c("DEU"), X, c("KGZ"), "2022-05..2022-07".parse().unwrap());
+        assert_eq!((s.publisher.as_str(), s.valuation), (comext::PUBLISHER, Valuation::Fob));
+        assert_eq!((&s.months[1].usd, &s.months[1].kg), (&Maybe::Known(525.0), &Maybe::Known(200.0)));
+        assert!(s.months[0].usd.why().unwrap().contains("exchange rate"), "{:?}", s.months[0]);
+        assert!(s.months[2].usd.why().unwrap().contains("not published"), "{:?}", s.months[2]);
+        assert_eq!(usd(&t, "DEU", X, "RUS", "2022-06"), Maybe::Known(0.0));
+        assert_eq!(t.receivers(c("DEU"), X, m("2022-06").into()), BTreeSet::from([c("KGZ")]));
+        assert_eq!(t.unnamed_share(c("DEU"), X, m("2022-06").into()), Some(0.5));
+    }
+
+    #[test]
+    fn freight_from_those_who_tell() {
+        let with = |reporter: &str, partner: u16, usd: f64, fob: Option<f64>| Row {
+            usd_fob: fob,
+            ..row(reporter, M, partner, usd)
+        };
+        let rows = [
+            with("ARM", 276, 110.0, Some(100.0)),
+            with("ARM", 392, 230.0, Some(200.0)),
+            with("KAZ", 276, 100.0, Some(100.0)),
+            with("DEU", comtrade::WORLD, 103.0, Some(100.0)),
+            with("DEU", 398, 103.0, None),
+        ];
+        let t = table(&[answer("2022-10-01", &["ARM", "KAZ", "DEU"], &[], &rows)]);
+        let f = t.freight_by_importer();
+        assert_eq!(f.len(), 2, "Kazakhstan has only copied one of the two: {f:?}");
+        assert!((f[&c("ARM")] - 340.0 / 300.0 + 1.0).abs() < 1e-12 && (f[&c("DEU")] - 0.03).abs() < 1e-12);
+    }
+
+    #[test]
+    fn both_names_of_a_country_count_together() {
+        // Taiwan is 490 at UN Comtrade and 158 at the UN.
+        let t = table(&[answer(
+            "2022-10-01",
+            &["ARM"],
+            &[],
+            &[row("ARM", M, 490, 5.0), row("ARM", M, comtrade::WORLD, 5.0)],
+        )]);
+        assert_eq!(usd(&t, "ARM", M, "TWN", "2022-06"), Maybe::Known(5.0));
+        assert_eq!((country(0), country(899), country(97)), (None, None, None));
+    }
 }

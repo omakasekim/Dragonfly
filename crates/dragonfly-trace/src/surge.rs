@@ -2,7 +2,7 @@
 //!
 //! The rule is the one of the specification: the mean of the judged months lies more than three standard deviations above
 //! the mean of the twelve months of the baseline. Trade is lumpy, and this rule alone finds something at most dates where
-//! nothing has happened (docs/calibration.md). So every country that it flags is put to six more questions, and an alert
+//! nothing has happened (docs/calibration.md). So every country that it flags is put to seven more questions, and an alert
 //! says which of them it has passed.
 
 use dragonfly_core::{Maybe, Period, Range, Strength, TradeMonth, TradeSeries};
@@ -127,6 +127,11 @@ impl Change {
         self.z().map_or(self.rise() > 0.0, |z| z > threshold)
     }
 
+    /// So much the two means may differ although nothing has changed.
+    pub fn usual(&self) -> f64 {
+        ONE_SIDED * self.error
+    }
+
     /// Whether two of three judged months lie above everything in the baseline.
     fn lasts(&self) -> bool {
         self.above * LASTING.1 >= self.judged * LASTING.0
@@ -149,9 +154,11 @@ pub struct Legs {
     pub second: Result<Change, String>,
 }
 
-/// The answers to the six questions. `None`: the numbers for it are missing.
+/// The answers to the seven questions. `None`: the numbers for it are missing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Checks {
+    /// The direct trade has lost more than it loses and gains all the time.
+    pub direct_drop: Option<bool>,
     /// Not a single large delivery.
     pub lasting: Option<bool>,
     /// Not only the time of the year.
@@ -167,8 +174,9 @@ pub struct Checks {
 }
 
 impl Checks {
-    pub fn first_leg(&self) -> [Option<bool>; 5] {
-        [self.lasting, self.season, self.weight, self.size, self.others]
+    /// All that can be said without the second leg.
+    pub fn first_leg(&self) -> [Option<bool>; 6] {
+        [self.direct_drop, self.lasting, self.season, self.weight, self.size, self.others]
     }
 
     pub fn strength(&self) -> Strength {
@@ -185,14 +193,16 @@ impl Checks {
 /// Whether the rule of the specification flags a country, or there is trade where there was none at all.
 pub fn is_flagged(direct: &Change, first: &Change) -> bool {
     let drop = -direct.rise();
-    drop > 0.0 && (first.z().is_some_and(|z| z > THRESHOLD) || (first.is_new() && first.rise() >= SIZE * drop))
+    let new = first.is_new() && first.rise() >= SIZE * drop;
+    drop > 0.0 && (new || (first.highest > 0.0 && first.exceeds(THRESHOLD)))
 }
 
-/// Puts the six questions. `others` is what all third countries but this one got in a month, before and after.
+/// Puts the seven questions. `others` is what all third countries but this one got in a month, before and after.
 pub fn check(direct: &Change, legs: &Legs, others: Option<(f64, f64)>) -> Checks {
     let first = &legs.first;
     let growth = others.filter(|(before, _)| *before > 0.0).map(|(before, after)| after / before);
     Checks {
+        direct_drop: Some(-direct.rise() > direct.usual()),
         lasting: (first.judged >= LASTING_FROM).then(|| first.lasts()),
         season: first.season.map(|s| Change { before: s, ..*first }.exceeds(THRESHOLD)),
         weight: legs.weight.as_ref().ok().map(|w| w.exceeds(THRESHOLD)),
@@ -221,12 +231,12 @@ pub fn absorption(direct: &Change, legs: &Legs) -> Option<Range> {
         return None;
     }
     let share = |part: f64, of: f64| if of > 0.0 { (part / of).clamp(0.0, 1.0) } else { 1.0 };
-    let certain = |c: &Change| (c.rise() - ONE_SIDED * c.error).max(0.0);
+    let certain = |c: &Change| (c.rise() - c.usual()).max(0.0);
     let first = legs.first.rise().max(0.0);
     let central = legs.second.as_ref().map_or(first, |s| first.min(s.rise().max(0.0)));
     let low = legs.second.as_ref().map_or(0.0, |s| certain(&legs.first).min(certain(s)));
-    let high = first + ONE_SIDED * legs.first.error;
-    let (small_drop, large_drop) = (drop - ONE_SIDED * direct.error, drop + ONE_SIDED * direct.error);
+    let high = first + legs.first.usual();
+    let (small_drop, large_drop) = (drop - direct.usual(), drop + direct.usual());
     Range::around(share(central, drop), share(low, large_drop), share(high, small_drop))
 }
 
