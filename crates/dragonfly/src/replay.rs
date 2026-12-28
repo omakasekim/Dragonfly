@@ -44,12 +44,10 @@ impl Replay {
     }
 }
 
-/// `compute` does one step in the store that it is given and returns the bytes of the result.
-pub fn replay(
-    run: &Run,
-    store: &Store,
-    compute: &mut dyn FnMut(&Store, &Step) -> Result<Vec<u8>, String>,
-) -> Result<Replay, Failure> {
+/// Does one step in the store that it is given and returns the bytes of the result.
+pub type Compute<'c> = dyn FnMut(&Store, &Step) -> Result<Vec<u8>, String> + 'c;
+
+pub fn replay(run: &Run, store: &Store, compute: &mut Compute) -> Result<Replay, Failure> {
     let m = &run.manifest;
     if m.store != store.id()? {
         return Err(Failure(format!(
@@ -166,8 +164,14 @@ mod tests {
             run.add(name, "read", step.arguments, moment, &json).unwrap();
             results.push(serde_json::from_slice(&json).unwrap());
         }
-        run.add("three", "read", json!({"url": "https://example.org/b"}), store.moment().unwrap(), b"{\"unknown\": \"no\"}")
-            .unwrap();
+        run.add(
+            "three",
+            "read",
+            json!({"url": "https://example.org/b"}),
+            store.moment().unwrap(),
+            b"{\"unknown\": \"no\"}",
+        )
+        .unwrap();
         run.end(crate::runs::sources(&results)).unwrap();
         store.keep_bytes(b"third", "test", a, "CC0").unwrap();
         let outcomes = |r: &Replay| r.steps.iter().map(|s| s.outcome.clone()).collect::<Vec<_>>();
