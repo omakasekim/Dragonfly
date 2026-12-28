@@ -4,8 +4,11 @@
 //! said yes. What is there already is not fetched again, and what was broken off goes on where it stopped.
 
 use dragonfly_core::jiff::ToSpan;
-use dragonfly_core::{Date, Failure, Fetch, Maybe, Planned, Registry, Request, Store, now};
-use dragonfly_model::sources::{self, Choice, Kind};
+use dragonfly_core::{Date, Document, Failure, Fetch, Maybe, Planned, Registry, Request, Store, Timestamp, now};
+use dragonfly_model::prices::{self, Prices};
+use dragonfly_model::protee::{self, Elasticities};
+use dragonfly_model::rates::{self, Rates};
+use dragonfly_model::{baci, figaro, sources};
 use dragonfly_sense::gdelt::{self, Listing, Stream};
 use dragonfly_sense::registry;
 
@@ -21,7 +24,7 @@ pub struct Source {
     pub usual: bool,
 }
 
-pub const SOURCES: [Source; 10] = [
+pub const SOURCES: [Source; 11] = [
     Source { name: "gdelt", about: "events in news articles in English, for tension between countries", usual: true },
     Source { name: "gdelt_translated", about: "the same from articles in 65 other languages", usual: false },
     Source { name: "ofac_sdn", about: "the sanctions list of the US Treasury", usual: true },
@@ -32,6 +35,7 @@ pub const SOURCES: [Source; 10] = [
     Source { name: "baci", about: "who sold which goods to whom in a year, from CEPII", usual: true },
     Source { name: "protee", about: "how strongly trade reacts to duties, from CEPII", usual: true },
     Source { name: "ecb", about: "exchange rates of the euro, from the European Central Bank", usual: true },
+    Source { name: "world_bank_prices", about: "prices of raw materials month by month", usual: true },
 ];
 
 /// What somebody wants.
@@ -54,8 +58,10 @@ enum Work {
     Events(Box<Listing>),
     /// With the most that it can have.
     List(Registry, u64),
-    /// What stage 2 reads. It knows itself how to fetch it.
-    Model(Choice),
+    /// Files that stage 2 reads, and those of them that have to come.
+    Files { all: Vec<Request>, missing: Vec<Request> },
+    /// The World Bank's workbook, whose address stands on a page.
+    Prices,
 }
 
 /// One source, ready to be fetched.
@@ -98,10 +104,76 @@ fn offer(store: &Store, fetch: &dyn Fetch, size_of: &SizeOf, wish: &Wish, s: &So
     if let Some(r) = Registry::ALL.into_iter().find(|r| registry::source(*r) == s.name) {
         return list(store, size_of, r, &registry::request(fetch, r)?);
     }
-    let choice = Choice { table: Kind::Figaro, year: wish.year };
-    let planned = sources::plan(store, &choice)?.into_iter().find(|p| p.source == s.name);
-    let planned = planned.ok_or_else(|| Failure(format!("stage 2 does not know the source {}", s.name)))?;
-    Ok(Offer { planned, work: Work::Model(choice) })
+    // The sizes were read off the servers in December 2026, because half of them do not say how much will come.
+    let (what, requests, bytes) = match s.name {
+        "figaro" => {
+            let year = wish.year.unwrap_or(figaro::NEWEST);
+            let (first, last) = figaro::neighbours(year)?;
+            let until = last.map_or("the last year there is".to_string(), |y| y.to_string());
+            let years = last.map_or(3, |l| u64::try_from(l - first + 1).unwrap_or(1));
+            let what = format!("input-output tables of 50 economies with 64 industries each, from {first} to {until}");
+            (what, sources::table_requests(store, fetch, year)?, years * 25_000_000)
+        }
+        "baci" => {
+            let what = "trade between all countries in 5,600 kinds of goods, each year from 2022 to 2024";
+            (what.into(), vec![baci::request()], 301_386_611)
+        }
+        "protee" => {
+            let what = "how strongly the trade in each kind of goods reacts to duties";
+            (what.into(), vec![protee::request()], 111_000)
+        }
+        "ecb" => {
+            let what = "exchange rates of the euro on every working day since 1999";
+            (what.into(), vec![rates::request()], 650_000)
+        }
+        "world_bank_prices" => return raw_materials(store),
+        name => return Err(Failure(format!("nobody knows how to fetch {name}"))),
+    };
+    files(store, what, requests, bytes)
+}
+
+/// When the answer to a question was last looked at, and whether it is still as good as a new one.
+fn there(store: &Store, r: &Request) -> Result<(Option<Timestamp>, bool), Failure> {
+    let at = store.latest(&r.name())?.map(|s| s.checked_at);
+    Ok((at, at.is_some_and(|at| r.is_fresh(at, now()))))
+}
+
+fn host(r: &Request) -> String {
+    r.url.split('/').nth(2).unwrap_or_default().into()
+}
+
+fn files(store: &Store, what: String, requests: Vec<Request>, bytes: u64) -> Result<Offer, Failure> {
+    let first = requests.first().ok_or("a source without a file")?;
+    let (source, host, licence) = (first.source.clone(), host(first), first.licence.clone());
+    let (mut missing, mut stored) = (Vec::new(), None);
+    for r in &requests {
+        let (at, good) = there(store, r)?;
+        stored = stored.map_or(at, |s: Timestamp| Some(at.map_or(s, |at| s.min(at))));
+        if !good {
+            missing.push(r.clone());
+        }
+    }
+    let questions = missing.len() as u64;
+    let bytes = Maybe::Known(if questions == 0 { 0 } else { bytes });
+    let planned = Planned { source, what, host, licence, bytes, questions, stored };
+    Ok(Offer { planned, work: Work::Files { all: requests, missing } })
+}
+
+/// Where the workbook of the World Bank is stands on a page, so there are two questions, and the page is the first.
+fn raw_materials(store: &Store) -> Result<Offer, Failure> {
+    let page = prices::page_request();
+    let (stored, good) = there(store, &page)?;
+    let here = good && store.documents_of(prices::SOURCE)?.iter().any(prices::is_workbook);
+    let planned = Planned {
+        source: prices::SOURCE.into(),
+        what: "some 70 prices of raw materials, month by month since 1960".into(),
+        host: host(&page),
+        licence: page.licence.clone(),
+        bytes: Maybe::Known(if here { 0 } else { 1_000_000 }),
+        questions: if here { 0 } else { 2 },
+        stored,
+    };
+    Ok(Offer { planned, work: Work::Prices })
 }
 
 fn events(store: &Store, fetch: &dyn Fetch, stream: Stream, wish: &Wish) -> Result<Offer, Failure> {
@@ -114,13 +186,11 @@ fn events(store: &Store, fetch: &dyn Fetch, stream: Stream, wish: &Wish) -> Resu
 }
 
 fn list(store: &Store, size_of: &SizeOf, registry: Registry, request: &Request) -> Result<Offer, Failure> {
-    let stored = store.latest(&request.name())?.map(|s| s.checked_at);
-    let age = stored.map(|at| u64::try_from(now().as_second() - at.as_second()).unwrap_or(0));
-    let here = age.is_some_and(|a| a < request.fresh_for.as_secs());
+    let (stored, here) = there(store, request)?;
     let planned = Planned {
         source: registry::source(registry).into(),
         what: "the edition of today".into(),
-        host: request.url.split('/').nth(2).unwrap_or_default().into(),
+        host: host(request),
         licence: request.licence.clone(),
         bytes: if here { Maybe::Known(0) } else { size_of(request) },
         questions: u64::from(!here),
@@ -140,7 +210,7 @@ impl Offer {
         match &self.work {
             Work::Events(l) => l.files.iter().map(|f| f.bytes).sum(),
             Work::List(_, most) => *most,
-            Work::Model(_) => self.planned.bytes.known().copied().unwrap_or(0),
+            Work::Files { .. } | Work::Prices => self.planned.bytes.known().copied().unwrap_or(0),
         }
     }
 
@@ -153,17 +223,18 @@ impl Offer {
                     e.published.known().map_or("without a date".into(), |d| format!("of {}", crate::words::day(*d)));
                 Ok(format!("the edition {day} with {} entries", number(e.entries as f64, 12)))
             }
-            Work::Model(choice) => {
-                let name = self.planned.source.as_str();
-                let all = sources::sync(store, fetch, choice, &[name])?;
-                let one = all.into_iter().next().ok_or_else(|| Failure(format!("nothing came of {name}")))?;
-                match one.failed {
-                    Some(why) => Err(Failure(why)),
-                    None => {
-                        let bytes = one.documents.iter().map(|d| d.bytes).sum();
-                        Ok(format!("{}, {}", count(one.documents.len(), "document"), size(bytes)))
-                    }
+            Work::Files { all, missing } => {
+                let mut bytes = 0;
+                for r in missing {
+                    bytes += fetch.fetch(r)?.provenance.bytes;
                 }
+                let here = all.iter().map(|r| Ok(store.latest(&r.name())?.map(|s| s.document)));
+                let here: Vec<Document> = here.collect::<Result<Option<_>, Failure>>()?.ok_or("it came and is not there")?;
+                Ok(format!("{}, {}", look(&self.planned.source, &here)?, size(bytes)))
+            }
+            Work::Prices => {
+                let file = prices::fetch(fetch)?;
+                Ok(format!("{}, {}", look(&self.planned.source, std::slice::from_ref(&file))?, size(file.provenance.bytes)))
             }
             Work::Events(listing) => {
                 let mut tell = |done, all| told(format!("{} of {} of events", size(done), size(all)));
@@ -184,6 +255,28 @@ impl Offer {
                 Ok(said)
             }
         }
+    }
+}
+
+/// Whether what came is what it should be, and what there is in it. A file that cannot be read shall be noticed now, and not
+/// on the day on which it is needed.
+fn look(source: &str, files: &[Document]) -> Result<String, Failure> {
+    let years = |all: Vec<i16>| match (all.iter().min(), all.iter().max()) {
+        (Some(a), Some(b)) if a == b => Ok(format!("the year {a}")),
+        (Some(a), Some(b)) => Ok(format!("the years {a} to {b}")),
+        _ => Err(Failure("it came, but there is no year in it".into())),
+    };
+    let first = files.first().ok_or("nothing came")?;
+    match source {
+        figaro::SOURCE => years(figaro::years(first)?),
+        baci::SOURCE => years(baci::years(first)?),
+        protee::SOURCE => Elasticities::read(first).map(|_| "it can be read".into()),
+        rates::SOURCE => Rates::read(first).map(|_| "it can be read".into()),
+        prices::SOURCE => {
+            let last = Prices::read(first)?.all.iter().filter_map(|p| p.months.last().map(|m| m.0)).max();
+            last.map(|m| format!("prices until {}", crate::words::month(m))).ok_or("it came, but has no prices".into())
+        }
+        _ => Ok(count(files.len(), "document")),
     }
 }
 

@@ -381,10 +381,7 @@ impl Fetch for Web<'_> {
             .map_err(|e| FetchError::Broken { url: name.clone(), why: e.0 })?
             .filter(|s| r.sha256.is_none_or(|h| h == s.document.provenance.sha256));
         if let Some(s) = &stored {
-            let age = now().duration_since(s.checked_at);
-            // A time in the future is no reason to believe in it.
-            let fresh = r.fresh_for == Duration::MAX || (!age.is_negative() && age.unsigned_abs() < r.fresh_for);
-            if self.offline || fresh {
+            if self.offline || r.is_fresh(s.checked_at, now()) {
                 if s.document.provenance.bytes > r.max_bytes {
                     return Err(FetchError::TooLarge { url: name, limit: r.max_bytes });
                 }

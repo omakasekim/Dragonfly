@@ -121,6 +121,13 @@ impl Request {
         self
     }
 
+    /// Whether an answer that was last looked at then is still as good as a new one. A time in the future is no reason to
+    /// believe in it.
+    pub fn is_fresh(&self, checked_at: Timestamp, now: Timestamp) -> bool {
+        let age = now.duration_since(checked_at);
+        self.fresh_for == Duration::MAX || (!age.is_negative() && age.unsigned_abs() < self.fresh_for)
+    }
+
     /// The address under which the answer is stored: a part of a document has `#bytes=FIRST-LAST` behind it.
     pub fn name(&self) -> String {
         match self.range {
