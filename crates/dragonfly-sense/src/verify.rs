@@ -571,7 +571,8 @@ impl Journal<'_> {
         let codes_left = hs_codes.len().saturating_sub(most);
         hs_codes.truncate(most);
         hs_codes.sort_unstable();
-        let printed = a.published.known().copied().or(a.signed).map(HsRevision::in_force);
+        let edition = |d: Date| HsRevision::in_tariff_of(self.source(), d);
+        let printed = a.published.known().copied().or(a.signed).map(edition);
         let words = |t: &str| {
             t.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' }).collect::<String>()
         };
@@ -585,7 +586,7 @@ impl Journal<'_> {
             direction,
             hs_codes,
             // It has to be named only if the measure begins under another edition than the one in which it was printed.
-            hs_revision: printed.filter(|e| *e != HsRevision::in_force(o.day)),
+            hs_revision: printed.filter(|e| *e != edition(o.day)),
             magnitude,
             confidence: 0.0,
             evidence_urls: vec![of.notice.source.url.clone()],
@@ -615,10 +616,7 @@ impl Journal<'_> {
     }
 
     fn source(&self) -> Party {
-        match self.registry() {
-            Registry::FederalRegister => Party::Country("USA".parse().expect("a code of the table")),
-            _ => Party::Eu,
-        }
+        notices::issuer(self.registry())
     }
 
     /// Every notice that lays something down for a code: those that the journal finds, and those that are here.

@@ -5,7 +5,7 @@
 //! together is what is printed: a colon before a list, the name of an annex, the number of a heading of chapter 99. Only such
 //! ties are used here; that two things stand near each other is none.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::LazyLock;
 
@@ -86,6 +86,10 @@ pub struct Reading {
     wide: Vec<usize>,
     /// The sentences and rows about a heading of chapter 99.
     by_heading: HashMap<String, Vec<usize>>,
+    /// Items that are about goods of their own, such as "(a) for goods classified in heading 8542: ...".
+    items: Vec<usize>,
+    /// What stands in an item of a list, however deep: the sentences by the one that introduces them.
+    below: HashMap<usize, Vec<usize>>,
 }
 
 /// Sentences without any of these words are not read any further.
@@ -552,6 +556,8 @@ impl Reading {
             by_hs6: HashMap::new(),
             wide: Vec::new(),
             by_heading: HashMap::new(),
+            items: Vec::new(),
+            below: HashMap::new(),
         };
         let (intros, asides, words) = (intros(&text.blocks), asides(text), words(&text.blocks));
         let columns = Columns::all(text);
@@ -755,7 +761,7 @@ impl Reading {
                     Says::LaysDown(_) => {
                         linked.insert(i);
                     }
-                    Says::Nothing if !s.s.begins.is_empty() && text.blocks[s.block].binding => {
+                    Says::Nothing if !s.s.begins.is_empty() && s.s.takes_effect && text.blocks[s.block].binding => {
                         linked.insert(i);
                     }
                     Says::Excepts if *at >= s.s.word_at && s.s.codes.is_empty() && !narrows(&s.s.text, *at) => {
@@ -792,7 +798,38 @@ impl Reading {
         self.by_heading.get(digits).cloned().unwrap_or_default()
     }
 
+    /// The sentences that belong to this one, because they stand in the list that it introduces.
+    pub fn below(&self, i: usize) -> &[usize] {
+        self.below.get(&i).map_or(&[], Vec::as_slice)
+    }
+
+    /// The items of lists that are about other goods than these, with all that stands in them. In "(a) for goods of heading
+    /// 8542: 10 percent; (b) for goods of heading 0801: 20 percent" the second rate says nothing about the first goods.
+    pub fn apart(&self, hs: Hs6) -> Vec<usize> {
+        let other = |i: &&usize| !self.statements[**i].s.codes.iter().any(|f| f.cover(hs).is_some());
+        let mut out: Vec<usize> = Vec::new();
+        for i in self.items.iter().filter(other) {
+            out.push(*i);
+            out.extend(self.below(*i));
+        }
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
     fn index(&mut self) {
+        let mut items: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (i, s) in self.statements.iter().enumerate() {
+            for a in &s.above {
+                self.below.entry(*a).or_default().push(i);
+            }
+            if let Some(above) = s.above.first().filter(|_| !s.s.codes.is_empty() && !s.s.all_goods) {
+                items.entry(*above).or_default().push(i);
+            }
+        }
+        // One item with codes beside others without any is no list by goods, unless the sentence above it has codes itself.
+        items.retain(|above, all| all.len() > 1 || !self.statements[*above].s.codes.is_empty());
+        self.items = items.into_values().flatten().collect();
         for (n, e) in self.entries.iter().enumerate() {
             for f in e.found.iter().chain(&e.excepted) {
                 match f.code.hs6().filter(|_| f.to.is_none()) {

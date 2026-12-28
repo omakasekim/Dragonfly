@@ -100,7 +100,7 @@ pub(crate) fn offers(of: &Read, w: &Wanted, look: &Look) -> Offers {
         // The sentence that lays something down, the goods that hang on it, and everything that belongs to it.
         let mut found: BTreeMap<usize, (BTreeSet<Hs6>, BTreeSet<usize>)> = BTreeMap::new();
         for (list, codes) in &lists {
-            let laying = court.judge_list(*list).laying.clone();
+            let laying = court.judge_list(*list, &[].into()).laying.clone();
             if let Some(first) = laying.first() {
                 let f = found.entry(*first).or_default();
                 f.0.extend(codes);
@@ -111,7 +111,7 @@ pub(crate) fn offers(of: &Read, w: &Wanted, look: &Look) -> Offers {
             if !w.goods.is_empty() && s.s.all_goods && court.lays(i) && s.aside.is_none() {
                 let f = found.entry(i).or_default();
                 f.0.extend(edition.iter().filter(|c| w.asks_for(c)));
-                f.1.extend(court.judge(&[i], &[]).laying);
+                f.1.extend(court.judge(&[i], &[], &[].into()).laying);
             }
         }
         if found.len() > MOST_SENTENCES {
@@ -159,9 +159,10 @@ pub(crate) fn offers(of: &Read, w: &Wanted, look: &Look) -> Offers {
     out
 }
 
-/// All codes of the edition that was in force when the notice came out. Empty if nobody knows it.
+/// All codes of the edition that the tariff of its country followed when the notice came out. Empty if nobody knows it.
 pub(super) fn edition(n: &Notice) -> Vec<Hs6> {
-    n.about.day().and_then(|d| Hs6::all(HsRevision::in_force(d))).into_iter().flatten().collect()
+    let of = |d: Date| Hs6::all(HsRevision::in_tariff_of(n.about.issuer(), d));
+    n.about.day().and_then(of).into_iter().flatten().collect()
 }
 
 /// The codes of six digits that a row names, whole or in part. If nobody knows the edition, those that it prints itself.
@@ -349,7 +350,7 @@ impl<'a> Court<'a> {
                 if !supports.iter().any(|s| s.judged.touched) {
                     continue;
                 }
-                let duty = Court::rates(supports).remove(hs).and_then(|rates| match &rates[..] {
+                let duty = self.rates(supports, day).remove(hs).and_then(|rates| match &rates[..] {
                     _ if self.r.raises.is_some() => None,
                     [(Rate::Added(v), ..)] => Some(*v),
                     [(Rate::Raised { from, to }, ..)] => Some(to - from),

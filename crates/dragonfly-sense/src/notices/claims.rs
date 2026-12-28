@@ -7,7 +7,7 @@
 mod offers;
 use offers::{codes_of, edition};
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
@@ -108,13 +108,15 @@ struct Judged {
     others: Vec<Who>,
     rates: Vec<(Rate, usize)>,
     begins: Vec<(Date, usize)>,
-    ends: Vec<Date>,
+    ends: Vec<(Date, usize)>,
     /// The headings of chapter 99 that it hangs on, and those that it excepts.
     headings: BTreeSet<String>,
     /// The notes of chapter 99 that it stands in or names.
     notes: BTreeSet<String>,
     /// All sentences that belong to it.
     chain: Vec<usize>,
+    /// Those that are about other goods by name, in their order.
+    apart: Rc<[usize]>,
 }
 
 pub(crate) struct Court<'a> {
@@ -126,7 +128,8 @@ pub(crate) struct Court<'a> {
     /// Those of them of which the quotes show the words that lay something down.
     shown: Vec<usize>,
     blocks: BTreeSet<usize>,
-    lists: HashMap<usize, Rc<Judged>>,
+    /// The measures by their list and by what is about other goods.
+    lists: HashMap<(usize, Rc<[usize]>), Rc<Judged>>,
     out: Finding,
     /// Reasons that hold for several codes: field, reason, what to do.
     codes: BTreeMap<(&'static str, String, String), Vec<Hs6>>,
@@ -315,8 +318,8 @@ impl<'a> Court<'a> {
     fn document(&mut self) {
         let a = &self.n.about;
         let us = a.registry == Registry::FederalRegister;
-        let issuer = if us { "USA" } else { "EU" };
-        if self.c.source.to_string() != issuer {
+        let issuer = a.issuer();
+        if self.c.source != issuer {
             let hint = if !us && Party::Eu.members(self.c.day).iter().any(|m| Party::Country(*m) == self.c.source) {
                 "An act of the European Union is taken by the Union and not by a member: write EU as source_country."
             } else {
@@ -668,11 +671,12 @@ impl<'a> Court<'a> {
     }
 
     /// Everything about a list or a sentence that does not depend on the code.
-    fn judge(&self, near: &[usize], linked: &[usize]) -> Judged {
+    fn judge(&self, near: &[usize], linked: &[usize], apart: &Rc<[usize]>) -> Judged {
         let r = self.r;
         let mut chain: Vec<usize> = Vec::new();
-        let add = |i: usize, chain: &mut Vec<usize>| {
-            if !chain.contains(&i) {
+        let mut seen: HashSet<usize> = apart.iter().copied().collect();
+        let mut add = |i: usize, chain: &mut Vec<usize>| {
+            if seen.insert(i) {
                 chain.push(i);
             }
         };
@@ -682,13 +686,19 @@ impl<'a> Court<'a> {
         for i in near {
             r.statements[*i].above.iter().for_each(|a| add(*a, &mut chain));
         }
+        // "(a) for goods of heading 8542: (i) 10 percent from July 1, 2025". Only if the sentence names the goods itself: under
+        // one that introduces a list of goods the others are no part of what is said about this one.
+        if let Some(i) = near.first().filter(|i| !r.statements[**i].s.codes.is_empty()) {
+            r.below(*i).iter().for_each(|b| add(*b, &mut chain));
+        }
         let nearest = chain.len();
         let far: Vec<usize> = linked.iter().copied().chain(r.kin(&chain)).collect();
         for i in far {
             add(i, &mut chain);
             r.statements[i].above.iter().for_each(|a| add(*a, &mut chain));
         }
-        let mut out = Judged::default();
+        let mut out = Judged { apart: apart.clone(), ..Judged::default() };
+        let near: HashSet<usize> = chain[..nearest].iter().copied().collect();
         for (at, i) in chain.iter().enumerate() {
             let s = &r.statements[*i];
             let binding = self.text().blocks[s.block].binding && s.aside.is_none();
@@ -711,13 +721,13 @@ impl<'a> Court<'a> {
                 if lays && s.s.rate != Rate::NotStated {
                     out.rates.push((s.s.rate.clone(), *i));
                 }
-                if lays || s.s.says == Says::Nothing {
+                if lays || s.s.says == Says::Nothing && self.has_its_day(*i) {
                     // What the list itself says about the day comes before what is said elsewhere.
-                    let settled = at >= nearest && out.begins.iter().any(|(_, b)| chain[..nearest].contains(b));
+                    let settled = at >= nearest && out.begins.iter().any(|(_, b)| near.contains(b));
                     if !settled {
                         out.begins.extend(s.s.begins.iter().map(|d| (*d, *i)));
                     }
-                    out.ends.extend(&s.s.ends);
+                    out.ends.extend(s.s.ends.iter().map(|d| (*d, *i)));
                 }
             }
             for h in s.s.headings.iter().chain(&s.s.excepted_headings).filter(|h| h.to.is_none()) {
@@ -729,13 +739,21 @@ impl<'a> Court<'a> {
         out
     }
 
-    fn judge_list(&mut self, list: usize) -> Rc<Judged> {
-        if let Some(j) = self.lists.get(&list) {
+    /// Whether the days in a sentence that lays nothing down can be those of a measure: it introduces it, or says from when
+    /// something applies.
+    fn has_its_day(&self, i: usize) -> bool {
+        let s = &self.r.statements[i];
+        s.introduces || s.row || s.s.takes_effect
+    }
+
+    fn judge_list(&mut self, list: usize, apart: &Rc<[usize]>) -> Rc<Judged> {
+        let key = (list, apart.clone());
+        if let Some(j) = self.lists.get(&key) {
             return j.clone();
         }
         let l = &self.r.lists[list];
-        let j = Rc::new(self.judge(&l.direct, &l.linked));
-        self.lists.insert(list, j.clone());
+        let j = Rc::new(self.judge(&l.direct, &l.linked, apart));
+        self.lists.insert(key, j.clone());
         j
     }
 
@@ -762,10 +780,11 @@ impl<'a> Court<'a> {
             );
             return Vec::new();
         }
+        let apart: Rc<[usize]> = r.apart(hs).into();
         let mut good = Vec::new();
         for e in entries.iter().copied().filter(|e| r.lists[e.list].spoilt.is_none()) {
             let Some(cover) = e.cover(hs) else { continue };
-            let judged = self.judge_list(e.list);
+            let judged = self.judge_list(e.list, &apart);
             if !judged.laying.is_empty() {
                 good.push(Support { hs, judged, entry: Some(e), cover });
             }
@@ -903,11 +922,12 @@ impl<'a> Court<'a> {
             }
         }
         self.out.all_goods = true;
-        let judged = match self.lists.get(&usize::MAX) {
+        let key: (usize, Rc<[usize]>) = (usize::MAX, [].into());
+        let judged = match self.lists.get(&key) {
             Some(j) => j.clone(),
             None => {
-                let j = Rc::new(self.judge(sentences, &[]));
-                self.lists.insert(usize::MAX, j.clone());
+                let j = Rc::new(self.judge(sentences, &[], &key.1));
+                self.lists.insert(key, j.clone());
                 j
             }
         };
@@ -1036,7 +1056,10 @@ impl<'a> Court<'a> {
         let mut out: Vec<Support> = Vec::new();
         for s in all {
             let begins = self.begins(&s);
-            match begins.iter().find(|(d, _)| *d == day) {
+            // Of several sentences with the day a quoted one shows it best.
+            let mut on_the_day = begins.iter().filter(|(d, _)| *d == day);
+            let quoted = on_the_day.clone().find(|(_, i)| self.touched.contains(i));
+            match quoted.or_else(|| on_the_day.next()) {
                 Some((_, i)) => {
                     if s.judged.touched {
                         found = found.or(Some((*i, true)));
@@ -1054,7 +1077,7 @@ impl<'a> Court<'a> {
                     }
                     named.sort_unstable();
                     named.dedup();
-                    later.extend(named.iter().filter(|d| **d > day));
+                    later.extend(begins.iter().map(|b| b.0).filter(|d| *d > day));
                     other.entry(named).or_default().push(s.hs);
                 }
             }
@@ -1082,7 +1105,13 @@ impl<'a> Court<'a> {
             self.refuse("timestamp_utc", format!("{}: {reason}", some(&codes)), to_do);
         }
         if let Some(s) = out.iter().find(|s| s.judged.touched) {
-            let ends: BTreeSet<Date> = s.judged.ends.iter().copied().filter(|e| *e > day).collect();
+            // "10 percent from July 1, 2025 until June 30, 2026" says nothing about the end of what begins later.
+            let of_this = |i: usize| {
+                let begins = &self.r.statements[i].s.begins;
+                begins.is_empty() || begins.contains(&day)
+            };
+            let ends: BTreeSet<Date> =
+                s.judged.ends.iter().filter(|(e, i)| *e > day && of_this(*i)).map(|e| e.0).collect();
             if !ends.is_empty() {
                 let ends: Vec<Date> = ends.into_iter().collect();
                 self.out.notes.push(format!("The notice names an end: {}.", days(&ends)));
@@ -1135,8 +1164,9 @@ impl<'a> Court<'a> {
             let s = &r.statements[i];
             self.text().blocks[s.block].binding
                 && s.aside.is_none()
+                && j.apart.binary_search(&i).is_err()
                 && s.quoted == quoted
-                && matches!(s.s.says, Says::LaysDown(_) | Says::Nothing)
+                && (s.s.says.act().is_some() || s.s.says == Says::Nothing && self.has_its_day(i))
                 && s.s.whose.has(self.c.target) != Some(false)
                 && !s.s.begins.is_empty()
         };
@@ -1194,10 +1224,12 @@ impl<'a> Court<'a> {
         if different.len() == 1 { all } else { Vec::new() }
     }
 
-    /// The different rates that the notice gives for each code: the rate, the sentence, and the row if it stands in one. None
-    /// if it gives no rate.
+    /// The different rates that the notice gives for each code from this day: the rate, the sentence, and the row if it stands in
+    /// one. None if it gives no rate.
     fn rates<'s>(
+        &self,
         supports: impl IntoIterator<Item = &'s Support<'a>>,
+        day: Date,
     ) -> BTreeMap<Hs6, Vec<(Rate, usize, Option<usize>)>>
     where
         'a: 's,
@@ -1205,7 +1237,12 @@ impl<'a> Court<'a> {
         let mut by_code: BTreeMap<Hs6, Vec<(Rate, usize, Option<usize>)>> = BTreeMap::new();
         for s in supports {
             let own = s.entry.and_then(|e| e.rate.clone().map(|r| (r, e.block)));
-            let from: Vec<(Rate, usize)> = s.judged.rates.clone();
+            // "10 percent from July 1, 2025; 20 percent from July 1, 2026": a sentence with days of its own is about those.
+            let holds = |i: usize| {
+                let begins = &self.r.statements[i].s.begins;
+                begins.is_empty() || begins.contains(&day)
+            };
+            let from: Vec<(Rate, usize)> = s.judged.rates.iter().filter(|(_, i)| holds(*i)).cloned().collect();
             let several = |r: &Rate| matches!(r, Rate::Several(_));
             let all = by_code.entry(s.hs).or_default();
             match own {
@@ -1244,7 +1281,7 @@ impl<'a> Court<'a> {
     fn by_rate(&mut self, supports: &[Support<'a>]) {
         let mut agreed: BTreeMap<String, (Rate, usize, Option<usize>)> = BTreeMap::new();
         let (mut mixed, mut unstated): (Vec<Hs6>, Vec<Hs6>) = (Vec::new(), Vec::new());
-        for (hs, all) in Self::rates(supports) {
+        for (hs, all) in self.rates(supports, self.c.day) {
             match &all[..] {
                 [] => unstated.push(hs),
                 [one] => {
@@ -1269,7 +1306,11 @@ impl<'a> Court<'a> {
         if !unstated.is_empty() {
             self.refuse(
                 "magnitude",
-                format!("{}: no sentence that belongs to the measure gives a rate.", some(&unstated)),
+                format!(
+                    "{}: no sentence that belongs to the measure gives a rate that begins on {}.",
+                    some(&unstated),
+                    self.c.day
+                ),
                 to_do,
             );
         }
@@ -1342,6 +1383,9 @@ impl<'a> Court<'a> {
                 to_do,
             );
         }
+        if found.is_some() && !self.out.all_goods {
+            self.on_all_goods(supports);
+        }
         if let Some((i, row)) = found {
             self.used.insert(i);
             match row {
@@ -1353,6 +1397,29 @@ impl<'a> Court<'a> {
                     let place = self.place(self.r.statements[i].block);
                     self.check(format!("magnitude: {} on top", percent(duty)), self.sentence(i), place);
                 }
+            }
+        }
+    }
+
+    /// "10 percent on chips of Niue. 40 percent on all products of Niue": whether the second duty comes on top of the first one or
+    /// gives way to it is a question for a person.
+    fn on_all_goods(&mut self, supports: &[Support<'a>]) {
+        let measures = measures(supports);
+        for (i, s) in self.r.statements.iter().enumerate() {
+            let begun = s.s.begins.is_empty() || s.s.begins.iter().any(|d| *d <= self.c.day);
+            let other = s.s.all_goods
+                && self.lays(i)
+                && begun
+                && s.aside.is_none()
+                && self.text().blocks[s.block].binding
+                && (s.s.whose == Whose::All || s.s.whose.has(self.c.target) == Some(true))
+                && !measures.iter().any(|j| j.chain.contains(&i));
+            if other {
+                self.out.conditions.push(format!(
+                    "The notice also lays a duty on all goods, and this program does not know whether it comes on top for these: “{}”",
+                    short(self.sentence(i), 400)
+                ));
+                return;
             }
         }
     }
@@ -1774,7 +1841,7 @@ impl<'a> Court<'a> {
         let mut covered: BTreeSet<Hs6> = BTreeSet::new();
         for n in 0..r.lists.len() {
             if r.lists[n].spoilt.is_none() {
-                let j = self.judge_list(n);
+                let j = self.judge_list(n, &[].into());
                 if j.touched && (j.country.is_some() || j.all.is_some()) {
                     let own = r.entries.iter().filter(|e| e.list == n);
                     covered.extend(own.flat_map(|e| codes_of(e, &edition)));

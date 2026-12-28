@@ -525,7 +525,7 @@ impl<'p> Case<'p> {
     /// The codes have to be those of the edition in which the notice was printed.
     fn edition(&mut self) {
         let printed = match self.published.iter().min() {
-            Some(d) => HsRevision::in_force(*d),
+            Some(d) => HsRevision::in_tariff_of(self.p.source_country, *d),
             None => return,
         };
         let claimed = self.p.revision();

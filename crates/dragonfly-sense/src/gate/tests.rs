@@ -116,6 +116,35 @@ fn the_day_of_other_goods_proves_nothing() {
     c.refuses(&n.duty(10.0, &["080111"], &[DUTY, without]), "timestamp_utc", "gives a day");
 }
 
+/// A day on which something else begins, in a sentence that names the same annex. Such a sentence stands in Regulation (EU)
+/// 2025/1227, and its day was once taken for that of the duty.
+#[test]
+fn the_day_of_something_else_proves_nothing() {
+    let looks = "The Secretary shall monitor the prices applicable to the goods listed in Annex A for a period of four years from June \
+                 28, 2025.";
+    let undated = "Products of Tokelau listed in Annex A to this notice shall be subject to an additional ad valorem rate of duty of \
+                   25 percent.";
+    let annex = "# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |";
+    let early = |n: &Draft, quotes: &[&str]| {
+        but(n.duty(25.0, &["854231"], quotes), |s| s.timestamp_utc = "2025-06-28T00:00:00Z".parse().unwrap())
+    };
+    let n = notice(&format!("# Action\n{DUTY}\n{looks}\n{annex}"));
+    let c = Court::new(&[&n]);
+    c.refuses(&early(&n, &[DUTY]), "timestamp_utc", "begins on 2025-07-01, and not on 2025-06-28");
+    c.refuses(&early(&n, &[DUTY, looks]), "timestamp_utc", "begins on 2025-07-01, and not on 2025-06-28");
+    c.accepts(&n.duty(25.0, &["854231"], &[DUTY]));
+    let n = notice(&format!("# Action\n{undated}\n{looks}\n{annex}"));
+    let c = Court::new(&[&n]);
+    c.refuses(&early(&n, &[undated]), "timestamp_utc", "gives a day");
+    c.refuses(&early(&n, &[undated, looks]), "timestamp_utc", "gives a day");
+    // The same with a sentence that does say from when.
+    let applies = "The duties on the goods listed in Annex A shall apply from June 28, 2025.";
+    let n = notice(&format!("# Action\n{undated}\n{applies}\n{annex}"));
+    let c = Court::new(&[&n]);
+    c.accepts(&early(&n, &[undated]));
+    c.refuses(&n.duty(25.0, &["854231"], &[undated]), "timestamp_utc", "begins on 2025-06-28");
+}
+
 /// Of several sentences about all goods the one about this country counts.
 #[test]
 fn all_goods_of_two_countries() {
@@ -134,6 +163,127 @@ fn all_goods_of_two_countries() {
     c.refuses(&n.duty(40.0, &["854231"], &quotes), "magnitude", "adds 15 percent, and not 40 percent");
     let niue_too = |s: &mut PolicyShock| s.target_country = party("NIU");
     c.accepts(&but(n.duty(40.0, &["854231"], &quotes), niue_too));
+}
+
+/// Rates and days in lists of lists, laid out as in Regulation (EU) 2025/1227 on fertilisers: each branch has its own.
+#[test]
+fn rates_in_the_branches_of_a_list() {
+    let intro =
+        "Goods listed in Annex A that are products of Tokelau shall be subject to an additional duty as follows:";
+    let (a, b) = (
+        "(a) with regard to the goods classified in heading 8542:",
+        "(b) with regard to the goods classified in 0801.11:",
+    );
+    let item = |n: &str, rate: u32, day: &str| format!("({n}) an additional duty of {rate} percent from {day};");
+    let (a1, a2) = (item("i", 10, "July 1, 2025 until June 30, 2026"), item("ii", 20, "July 1, 2026"));
+    let (b1, b2) = (item("i", 30, "July 1, 2025 until June 30, 2026"), item("ii", 40, "July 1, 2026"));
+    let list = format!("{a}\n{a1}\n{a2}\n{b}\n{b1}\n{b2}");
+    let annex = "# Annex A\n| HTSUS | Description |\n| 8542 | Chips |\n| 0801.11 | Coconuts |\n| 8531.10 | Bells |";
+    let with_annex = notice(&format!("# Article 1\n{intro}\n{list}\n{annex}"));
+    let alone = "Products of Tokelau shall be subject to an additional duty as follows:";
+    let without = notice(&format!("# Article 1\n{alone}\n{list}"));
+    for (n, intro) in [(with_annex, intro), (without, alone)] {
+        let c = Court::new(&[&n]);
+        let of = |code: &str, rate: Option<f64>, day: &str, quotes: &[&str]| {
+            but(n.duty(rate.unwrap_or(1.0), &[code], quotes), |s| {
+                s.timestamp_utc = format!("{day}T00:00:00Z").parse().unwrap();
+                if rate.is_none() {
+                    s.magnitude = Magnitude::NotStated;
+                }
+            })
+        };
+        let (first, second) = ("2025-07-01", "2026-07-01");
+        let v = c.accepts(&of("854231", Some(10.0), first, &[intro, a, &a1]));
+        assert!(v.notes.iter().any(|n| n.contains("names an end: 2026-06-30.")), "{:?}", v.notes);
+        let v = c.accepts(&of("854231", Some(20.0), second, &[intro, a, &a2]));
+        assert!(!v.notes.iter().any(|n| n.contains("names an end")), "{:?}", v.notes);
+        c.accepts(&of("080111", Some(30.0), first, &[intro, b, &b1]));
+        c.accepts(&of("080111", Some(40.0), second, &[intro, b, &b2]));
+        // The rate of the neighbour, and that of the other year.
+        let wrong = "magnitude";
+        c.refuses(&of("854231", Some(30.0), first, &[intro, a, &b1]), wrong, "adds 10 percent, and not 30");
+        c.refuses(&of("854231", Some(30.0), first, &[intro, b, &b1]), wrong, "adds 10 percent, and not 30");
+        c.refuses(&of("854231", Some(20.0), first, &[intro, a, &a2]), wrong, "adds 10 percent, and not 20");
+        c.refuses(&of("854231", Some(10.0), second, &[intro, a, &a1]), wrong, "adds 20 percent, and not 10");
+        c.refuses(&of("080111", Some(10.0), first, &[intro, a, &a1]), wrong, "adds 30 percent, and not 10");
+        c.refuses(&of("080111", Some(40.0), first, &[intro, b, &b2]), wrong, "adds 30 percent, and not 40");
+        c.refuses(&of("854231", Some(10.0), "2026-01-01", &[intro, a, &a1]), "timestamp_utc", "2025-07-01, 2026-07-01");
+        // The other branch alone does not show anything about these goods.
+        c.refuses(&of("854231", None, first, &[b, &b1]), "hs_codes", "under another sentence than the quoted one");
+        c.accepts(&of("854231", None, first, &[a, &a1]));
+        // In the annex, and in none of the branches: nobody knows its rate.
+        let bells = of("853110", Some(10.0), first, &[intro, a, &a1]);
+        let v = c.judge(&bells);
+        assert_eq!(v.outcome, Outcome::Refused, "{:#?}", v.shock);
+    }
+}
+
+/// A rate in the next item is no rate of the codes above it.
+#[test]
+fn codes_beside_an_item_with_a_rate() {
+    let intro = "The following products of Tokelau shall be subject to an additional duty on or after July 1, 2025:";
+    let two = "(2) goods classified in 0801.11, at a rate of 20 percent.";
+    let n = notice(&format!("{intro}\n(1) 8542.31.00\n{two}"));
+    let c = Court::new(&[&n]);
+    c.accepts(&n.duty(20.0, &["080111"], &[intro, two]));
+    for quotes in [&[intro, two][..], &[intro]] {
+        c.refuses(
+            &n.duty(20.0, &["854231"], quotes),
+            "magnitude",
+            "no sentence that belongs to the measure gives a rate",
+        );
+    }
+    // The wider goods above, and an item about some of them.
+    let intro = "Products of Tokelau classified in heading 8542 shall be subject to an additional duty on or after July 1, 2025:";
+    let one = "(1) goods classified in 8542.31.00, at a rate of 20 percent.";
+    let n = notice(&format!("{intro}\n{one}"));
+    let c = Court::new(&[&n]);
+    c.accepts(&n.duty(20.0, &["854231"], &[intro, one]));
+    c.refuses(
+        &n.duty(20.0, &["854232"], &[intro, one]),
+        "magnitude",
+        "no sentence that belongs to the measure gives a rate",
+    );
+}
+
+/// The branches can be countries, with the same goods in each.
+#[test]
+fn branches_by_country() {
+    let intro = "Goods classified in 8542.31.00 shall be subject to an additional duty as follows:";
+    let (niue, tokelau) = ("(a) for products of Niue:", "(b) for products of Tokelau:");
+    let (n1, n2) = ("(i) 10 percent from July 1, 2025;", "(ii) 20 percent from July 1, 2026;");
+    let (t1, t2) = ("(i) 30 percent from July 1, 2025;", "(ii) 40 percent from July 1, 2026.");
+    let n = notice(&format!("{intro}\n{niue}\n{n1}\n{n2}\n{tokelau}\n{t1}\n{t2}"));
+    let c = Court::new(&[&n]);
+    let of = |code: &str, rate: f64, quotes: &[&str]| {
+        but(n.duty(rate, &["854231"], quotes), |s| s.target_country = party(code))
+    };
+    c.accepts(&of("NIU", 10.0, &[intro, niue, n1]));
+    c.accepts(&of("TKL", 30.0, &[intro, tokelau, t1]));
+    c.refuses(&of("TKL", 10.0, &[intro, niue, n1]), "magnitude", "adds 30 percent, and not 10");
+    c.refuses(&of("TKL", 40.0, &[intro, tokelau, t2]), "magnitude", "adds 30 percent, and not 40");
+    c.refuses(&of("NIU", 30.0, &[intro, tokelau, t1]), "magnitude", "adds 10 percent, and not 30");
+    c.refuses(&of("CHN", 10.0, &[intro, niue, n1]), "target_country", "and not on CHN");
+}
+
+/// A duty on all goods of the country beside the one on these: the reader has to hear of it.
+#[test]
+fn a_branch_for_all_goods() {
+    let intro = "On or after July 1, 2025, the following additional duties shall apply to imports:";
+    let chips = "(a) 10 percent on products of Tokelau and Niue classified in 8542.31.00;";
+    let coconuts = "(b) 20 percent on products of Tokelau and Niue classified in 0801.11;";
+    let all = "(c) 40 percent on all products of Niue, 8542.31.00 included.";
+    let n = notice(&format!("{intro}\n{chips}\n{coconuts}\n{all}"));
+    let c = Court::new(&[&n]);
+    let niue = |rate: f64, quotes: &[&str]| but(n.duty(rate, &["854231"], quotes), |s| s.target_country = party("NIU"));
+    // The sentence about all products does not cover what the notice names elsewhere.
+    c.refuses(&niue(40.0, &[all]), "hs_codes", "under another sentence than the quoted one");
+    c.refuses(&niue(40.0, &[intro, all]), "magnitude", "adds 10 percent, and not 40");
+    c.refuses(&niue(20.0, &[coconuts]), "hs_codes", "under another sentence than the quoted one");
+    let conditions = |s: &PolicyShock| c.accepts(s).shock.unwrap().conditions;
+    let all = conditions(&niue(10.0, &[intro, chips]));
+    assert!(all.len() == 1 && all[0].contains("on all products of Niue"), "{all:#?}");
+    assert_eq!(conditions(&n.duty(10.0, &["854231"], &[intro, chips])), Vec::<String>::new());
 }
 
 // What the evidence is
@@ -869,7 +1019,31 @@ fn codes_of_another_edition() {
     };
     c.accepts(&of("HS2022"));
     c.refuses(&of("HS2017"), "hs_revision", "the edition HS2022 of the codes was in force");
-    // 8517.12 were the telephones until 2021.
+    // The tariff of the United States followed the edition of 2017 until January 26, 2022, and there the telephones were 8517.12.
+    // The measure begins under the edition of 2022, so the shock has to say which one its codes are from.
+    let duty = DUTY.replace("July 1, 2025", "February 15, 2022");
+    let in_january = |day: &str| {
+        notice(&plain().text.replace(DUTY, &duty).replace("8542.32.00", "8517.12.00")).called("2025-99001", day)
+    };
+    let telephones = |n: &Draft, edition: Option<&str>| {
+        but(n.duty(25.0, &["851712"], &[&duty]), |s| {
+            s.timestamp_utc = "2022-02-15T00:00:00Z".parse().unwrap();
+            s.hs_revision = edition.map(|e| serde_json::from_value(e.into()).unwrap());
+        })
+    };
+    let n = in_january("2022-01-18");
+    let c = Court::new(&[&n]);
+    c.accepts(&telephones(&n, Some("HS2017")));
+    c.refuses(
+        &telephones(&n, None),
+        "hs_revision",
+        "the edition HS2017 of the codes was in force, and the shock means HS2022",
+    );
+    let n = in_january("2022-01-27");
+    let c = Court::new(&[&n]);
+    c.refuses(&telephones(&n, Some("HS2017")), "hs_revision", "the edition HS2022 of the codes was in force");
+    c.refuses(&telephones(&n, None), "hs_codes", "HS2022 has no such code: 851712");
+    // 8517.12 were the telephones until then.
     let old = notice(&plain().text.replace("8542.32.00", "8517.12.00"));
     let c = Court::new(&[&old]);
     c.refuses(&old.duty(25.0, &["851712"], &[DUTY]), "hs_codes", "HS2022 has no such code: 851712");

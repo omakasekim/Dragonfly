@@ -1521,5 +1521,24 @@
   "because": [
    "hs_codes"
   ]
+ },
+ {
+  "name": "nitrogen fertilisers of Russia, from the day on which only the prices are watched",
+  "notice": "32025R1227",
+  "quotes": [
+   "Goods classified under the CN codes listed in Annex II that are imported into the Union and that originate in or are exported, directly or indirectly, from the Russian Federation or the Republic of Belarus shall be subject to a customs duty as follows:",
+   "(a) with regard to the goods falling under CN code 3102:",
+   "(i) 6,5 % ad valorem + 40 EUR/tonne from 1 July 2025 until 30 June 2026;"
+  ],
+  "target": "RUS",
+  "instrument": "tariff",
+  "hs": [
+   "310210"
+  ],
+  "day": "2025-06-21",
+  "expect": "refused",
+  "because": [
+   "timestamp_utc"
+  ]
  }
 ]

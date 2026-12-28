@@ -19,7 +19,8 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use dragonfly_core::{
-    ContentHash, Country, Date, Document, Failure, Fetch, FetchError, Maybe, Provenance, Registry, Request, Store,
+    ContentHash, Country, Date, Document, Failure, Fetch, FetchError, Maybe, Party, Provenance, Registry, Request,
+    Store,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -57,6 +58,11 @@ pub struct About {
 }
 
 impl About {
+    /// Whose measures its journal prints.
+    pub fn issuer(&self) -> Party {
+        issuer(self.registry)
+    }
+
     /// When it came out, or was signed if the journal does not say the other.
     pub fn day(&self) -> Option<Date> {
         self.published.known().copied().or(self.signed)
@@ -66,6 +72,15 @@ impl About {
     pub(crate) fn only_asks(&self) -> bool {
         let rest = [&self.action, &self.summary, &self.dates].map(String::as_str).join(" ");
         self.kind.eq_ignore_ascii_case("proposed rule") || only_asks(&self.title, &rest)
+    }
+}
+
+/// Whose measures a journal prints: the Federal Register those of the United States, and the Official Journal those of the
+/// European Union.
+pub fn issuer(journal: Registry) -> Party {
+    match journal {
+        Registry::FederalRegister => Party::Country("USA".parse().expect("a code of the table")),
+        _ => Party::Eu,
     }
 }
 

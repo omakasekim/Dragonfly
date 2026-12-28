@@ -147,6 +147,9 @@ pub struct Sentence {
     pub rate: Rate,
     pub begins: Vec<Date>,
     pub ends: Vec<Date>,
+    /// Whether it says of something that it applies, takes effect or is in force. In "The Commission shall monitor the prices from
+    /// 21 June 2025" the day is not that of a measure.
+    pub takes_effect: bool,
     /// The codes of its goods.
     pub codes: Vec<Found>,
     /// Codes behind "except" and "other than".
@@ -278,6 +281,13 @@ static NOT: LazyLock<Regex> =
 static HARMLESS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"\bwhether or not\b|\b(?:not|declin(?:e|es|ed|ing)|refus(?:e|es|ed|ing)) to (?:exempt|exclude)\b|\bnot (?:limited to|only|elsewhere|otherwise|later than|exceeding)\b|\bno later than\b|\bnos?\.? ?[0-9]|\bwithout (?:regard|prejudice|limitation)\b|\bif (?:they|it) (?:originates?|(?:are|is) exported|(?:are|is) originating)\b|\bif applicable\b|\b(?:unless|until) (?:such |the |these |this |those )?(?:actions?|dut(?:y|ies)|tariffs?|modifications?|they|it) (?:is|are) (?:expressly )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded)(?:,? (?:or |and )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded))*|\binconsistent with\b<240>\b(?:superseded|terminated|suspended|modified)(?:,? (?:or |and )?(?:superseded|terminated|suspended|modified))*|\bremoval, modification, continuance, or imposition of any\b|\bas (?:may be |it may be )?(?:further )?amended\b|\b(?:which|that) (?:could|may|might|would) (?:contribute|be used|enable|allow|generate)\b|\bwithdrawn from (?:a )?warehouse\b|\bwithdrawal from (?:a )?warehouse\b|\bmay [0-9]{1,2}\b|\b[0-9]{1,2} may [0-9]{4}\b|\bmay [0-9]{4}\b",
+    )
+});
+
+/// That something applies from a day on, and not only "prices applicable in the Union" or "persons who apply for a licence".
+static TAKES_EFFECT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"\b(?:shall|will|does|do|also) (?:also |only |likewise |hereby )?apply\b(?: [^f]| f[^o]|[,.:]|$)|\bapplies (?:to|from|on|as of|with|in|until|only|also|for (?:goods|products|imports|entries))\b|\beffect(?:ive)?\b|\b(?:in|into) (?:force|effect)\b|\b(?:is|are|be|become|becomes|made) applicable\b|\bentered(?: for consumption)?,? (?:or withdrawn|on or after|into the customs territory)\b|\b(?:dut(?:y|ies)|tariffs?|rates?|measures?|prohibitions?|bans?|requirements?|restrictions?)\b<40>\b(?:begins?|commences?|starts?)\b",
     )
 });
 
@@ -508,6 +518,7 @@ impl Sentence {
             rate: rate_in(&main),
             begins: Vec::new(),
             ends: Vec::new(),
+            takes_effect: TAKES_EFFECT.is_match(&main),
             codes: Vec::new(),
             excepted: Vec::new(),
             exceptions: excepted.iter().map(|r| text[low.original(r.clone())].trim().to_string()).collect(),
@@ -732,15 +743,24 @@ fn parts(main: &str) -> Vec<(PartName, usize)> {
     out
 }
 
-const ROMAN: [&str; 30] = [
-    "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII",
-    "XVIII", "XIX", "XX", "XXI", "XXII", "XXIII", "XXIV", "XXV", "XXVI", "XXVII", "XXVIII", "XXIX", "XXX",
-];
+/// Numbers of annexes and headings in Roman letters. No real notice of the trial goes further than thirty.
+const MOST_ROMAN: usize = 39;
+
+fn roman(mut n: usize) -> String {
+    let mut out = String::new();
+    for (value, sign) in [(10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")] {
+        while n >= value {
+            out += sign;
+            n -= value;
+        }
+    }
+    out
+}
 
 /// The place of a name in its row: Roman numbers, figures or letters.
 fn order(id: &str) -> Option<(char, usize)> {
-    if let Some(i) = ROMAN.iter().position(|r| *r == id) {
-        return Some(('r', i + 1));
+    if let Some(n) = (1..=MOST_ROMAN).find(|n| roman(*n) == id) {
+        return Some(('r', n));
     }
     match id.parse::<usize>() {
         Ok(n) => Some(('n', n)),
@@ -750,7 +770,7 @@ fn order(id: &str) -> Option<(char, usize)> {
 
 fn named(kind: char, n: usize) -> Option<String> {
     match kind {
-        'r' => ROMAN.get(n - 1).map(|r| r.to_string()),
+        'r' => (n <= MOST_ROMAN).then(|| roman(n)),
         'n' => Some(n.to_string()),
         _ => Some((n as u8 as char).to_string()),
     }
