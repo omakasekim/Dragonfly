@@ -94,7 +94,8 @@ impl Country {
         self.row().comtrade
     }
 
-    /// The code in the events of GDELT. Where it differs from ISO: `ROM`, `TMP`, `MTN`, `IMY`.
+    /// The code of the CAMEO codebook, which GDELT uses. Where it differs from ISO: `ROM`, `TMP`, `MTN`, `IMY`. In real files
+    /// `ROM` and `MTN` never occur: see `from_cameo`.
     pub fn cameo(self) -> Option<&'static str> {
         self.row().cameo
     }
@@ -118,8 +119,10 @@ impl Country {
         BY_ISO2.get(code).copied().map(Country)
     }
 
+    /// For a country code of GDELT, or for the first three letters of an actor code. Those of Romania begin with `ROU`, and
+    /// GDELT leaves the country code beside them empty, because its table of countries has only the `ROM` of the codebook.
     pub fn from_cameo(code: &str) -> Option<Country> {
-        BY_CAMEO.get(code).copied().map(Country)
+        BY_CAMEO.get(if code == "ROU" { "ROM" } else { code }).copied().map(Country)
     }
 
     pub fn from_eurostat(code: &str) -> Option<Country> {
@@ -284,7 +287,11 @@ mod tests {
         assert_eq!(Country::from_eurostat("UK"), Some(c("GBR")));
         assert_eq!(Country::from_iso2("GB"), Some(c("GBR")));
         assert_eq!(Country::from_cameo("ROM"), Some(c("ROU")));
-        assert_eq!(Country::from_cameo("ROU"), None);
+        assert_eq!(Country::from_cameo("ROU"), Some(c("ROU")));
+        assert_eq!(Country::from_cameo("SSD"), Some(c("SSD")));
+        for region in ["EUR", "AFR", "WST", "GOV", ""] {
+            assert_eq!(Country::from_cameo(region), None);
+        }
         assert_eq!(c("USA").comtrade(), Some(842));
         assert_eq!(Country::from_comtrade(840), Some(c("USA")));
         assert_eq!(Country::from_comtrade(490), Some(c("TWN")));
