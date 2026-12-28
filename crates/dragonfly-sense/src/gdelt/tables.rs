@@ -193,7 +193,9 @@ fn open(store: &Store) -> Result<&Connection, Failure> {
     if layout == Some(LAYOUT) {
         return Ok(c);
     }
-    if layout.is_some() {
+    // Tables of an older program, or none although the store knows of events: somebody has taken the file away, or this is a
+    // copy of the store without it.
+    if layout.is_some() || !store.ids(RECORD)?.is_empty() {
         make_again(store, c)?;
     } else {
         c.execute("insert into sense_gdelt_layout values (?)", [LAYOUT]).map_err(say)?;
@@ -922,7 +924,6 @@ mod tests {
         assert_eq!(state(&store), before);
         store.close_tables();
         std::fs::remove_file(t.path().join("dragonfly.duckdb")).unwrap();
-        rebuild(&store).unwrap();
         assert_eq!(state(&store), before);
     }
 
