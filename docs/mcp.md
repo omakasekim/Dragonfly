@@ -15,7 +15,9 @@ Other programs want the same as JSON:
 {"mcpServers": {"dragonfly": {"command": "dragonfly", "args": ["mcp"]}}}
 ```
 
-With `"args": ["--made-up", "mcp"]` the agent works in the made-up world of `dragonfly demo`. That is a good way to try it.
+With `"args": ["--made-up", "mcp"]` the agent works in the made-up world of `dragonfly demo`. That is a good way to try it. The
+server was tried there with the protocol's own client (TypeScript SDK 1.32.3), which also compared every answer with the
+declared schema.
 
 | Tool | Takes | Gives |
 | --- | --- | --- |
