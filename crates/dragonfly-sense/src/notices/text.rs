@@ -89,6 +89,19 @@ pub struct PartName {
     pub id: String,
     /// `B` of `Annex I, Part B`.
     pub part: Option<String>,
+    /// `746` of `Supplement No. 4 to Part 746`: the American rules on exports have a first supplement to each of their parts.
+    pub of: Option<String>,
+}
+
+impl PartName {
+    /// Whether a sentence that uses this name can mean that part of the notice. "Annex I" is also its Part B.
+    pub fn means(&self, part: &PartName) -> bool {
+        let same = |a: &Option<String>, b: &Option<String>| a.is_none() || b.is_none() || a == b;
+        self.kind == part.kind
+            && self.id == part.id
+            && (self.part.is_none() || self.part == part.part)
+            && same(&self.of, &part.of)
+    }
 }
 
 impl std::fmt::Display for PartName {
@@ -101,6 +114,9 @@ impl std::fmt::Display for PartName {
         }
         if !self.id.is_empty() {
             write!(f, " {}", self.id)?;
+        }
+        if let Some(of) = &self.of {
+            write!(f, " to part {of}")?;
         }
         self.part.as_ref().map_or(Ok(()), |p| write!(f, ", Part {p}"))
     }
@@ -124,7 +140,7 @@ pub struct Place {
 
 static PART: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)^[\s"'“‘«]*(?:proposed\s+)?(annex|appendix|supplement|schedule|attachment)\b(?:\s+no\.?)?(?:\s+([a-z]|[ivxlc]+|\d{1,3})\b)?(?:,?\s*part\s+([a-z]|[ivx]+|\d{1,2})\b)?"#,
+        r#"(?i)^[\s"'“‘«]*(?:proposed\s+)?(annex|appendix|supplement|schedule|attachment)\b(?:\s+no\.?)?(?:\s+([a-z]|[ivxlc]+|\d{1,3})\b)?(?:,?\s*part\s+([a-z]|[ivx]+|\d{1,2})\b)?(?:\s+to\s+part\s+(\d{3}))?"#,
     )
     .expect("a pattern")
 });
@@ -161,7 +177,8 @@ impl Text {
             if let Some(c) = outer {
                 done.extend(open.drain(..).map(|p| Part { blocks: p.blocks.start..i, ..p }));
                 let text = |n: usize| c.get(n).map(|m| m.as_str().to_ascii_uppercase());
-                let name = PartName { kind: part_kind(&c[1]), id: text(2).unwrap_or_default(), part: text(3) };
+                let name =
+                    PartName { kind: part_kind(&c[1]), id: text(2).unwrap_or_default(), part: text(3), of: text(4) };
                 open.push(Part { name, title: b.text.clone(), blocks: i..end });
             } else if let Some(c) = INNER_PART.captures(&b.text).filter(|_| b.text.len() < 400 && b.kind != Kind::Row)
                 && let Some(whole) = open.first().filter(|p| p.name.part.is_none()).cloned()
@@ -306,6 +323,11 @@ impl Low {
         out
     }
 
+    /// The place in small letters of a byte of the original.
+    pub fn place(&self, byte: usize) -> usize {
+        self.from.partition_point(|f| (*f as usize) < byte)
+    }
+
     /// The same place in the original.
     pub fn original(&self, at: Range<usize>) -> Range<usize> {
         self.from[at.start] as usize..self.from[at.end.min(self.from.len() - 1)] as usize
@@ -398,7 +420,7 @@ pub(crate) fn sentences(text: &str) -> Vec<Range<usize>> {
 
 /// How an item of a list is numbered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mark {
+pub(crate) enum Sign {
     Number,
     Small,
     Capital,
@@ -406,8 +428,15 @@ pub(crate) enum Mark {
     Dash,
 }
 
+/// `(9)` and `9.` belong to different lists.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    pub sign: Sign,
+    pub bracket: bool,
+}
+
 static MARK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^["“‘'(]{0,2}(?:(?P<roman>(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|xvi))|(?P<number>\d{1,4})|(?P<small>[a-z]{1,2})|(?P<capital>[A-Z]))[).](?:\s|$)|^(?P<dash>[-–—•·])\s"#)
+    Regex::new(r#"^["“‘']{0,2}(?P<bracket>\()?(?:(?P<roman>(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|xvi))|(?P<number>\d{1,4})|(?P<small>[a-z]{1,3})|(?P<capital>[A-Z]))[).](?:\s|$)|^(?P<dash>[-–—•·])\s"#)
         .expect("a pattern")
 });
 
@@ -416,15 +445,17 @@ static MARK: LazyLock<Regex> = LazyLock::new(|| {
 pub(crate) fn mark(text: &str) -> Option<(Mark, usize)> {
     let c = MARK.captures(text)?;
     let kind = ["roman", "number", "small", "capital", "dash"].into_iter().find(|n| c.name(n).is_some())?;
-    let mark = match kind {
-        "roman" => Mark::Roman,
-        "number" => Mark::Number,
-        "small" if matches!(&c["small"], "i" | "v" | "x") => Mark::Roman,
-        "small" => Mark::Small,
-        "capital" => Mark::Capital,
-        _ => Mark::Dash,
+    let sign = match kind {
+        "roman" => Sign::Roman,
+        "number" => Sign::Number,
+        "small" if matches!(&c["small"], "i" | "v" | "x") => Sign::Roman,
+        // `(www)` is a letter for the third time, and any other three are a word.
+        "small" if c["small"].len() == 3 && c["small"].bytes().any(|b| b != c["small"].as_bytes()[0]) => return None,
+        "small" => Sign::Small,
+        "capital" => Sign::Capital,
+        _ => Sign::Dash,
     };
-    Some((mark, c.get(0)?.end()))
+    Some((Mark { sign, bracket: c.name("bracket").is_some() }, c.get(0)?.end()))
 }
 
 #[cfg(test)]
@@ -524,9 +555,9 @@ mod tests {
             [
                 "Annex A 1..3",
                 "Annex I, Part B 3..5",
-                "Supplement No. 4 5..9",
-                "Supplement No. 4, Part A 6..8",
-                "Supplement No. 4, Part B 8..9",
+                "Supplement No. 4 to part 746 5..9",
+                "Supplement No. 4 to part 746, Part A 6..8",
+                "Supplement No. 4 to part 746, Part B 8..9",
                 "Annex XXIII 9..10",
                 "Annex 10..11"
             ]
@@ -537,16 +568,19 @@ mod tests {
     #[test]
     fn marks_of_items() {
         for (text, m) in [
-            ("(1) goods", Some(Mark::Number)),
-            ("“(c) Heading", Some(Mark::Small)),
-            ("(iv) As", Some(Mark::Roman)),
-            ("(A) As", Some(Mark::Capital)),
-            ("1. As", Some(Mark::Number)),
-            ("— from", Some(Mark::Dash)),
+            ("(1) goods", Some((Sign::Number, true))),
+            ("“(c) Heading", Some((Sign::Small, true))),
+            ("“(www) The", Some((Sign::Small, true))),
+            ("(iv) As", Some((Sign::Roman, true))),
+            ("(A) As", Some((Sign::Capital, true))),
+            ("1. As", Some((Sign::Number, false))),
+            ("— from", Some((Sign::Dash, false))),
+            ("(all) of", None),
+            ("end. The", None),
             ("A duty", None),
             ("in 2025. It", None),
         ] {
-            assert_eq!(mark(text).map(|m| m.0), m, "{text}");
+            assert_eq!(mark(text).map(|m| (m.0.sign, m.0.bracket)), m, "{text}");
         }
     }
 }

@@ -1,0 +1,663 @@
+//! The measures of a notice: the sentences that lay something down, tied to the lists of goods, the headings of the tariff and
+//! the annexes that they point at.
+//!
+//! A notice says in one place that there is a duty, in another how high it is, and lists the goods in a third. What ties them
+//! together is what is printed: a colon before a list, the name of an annex, the number of a heading of chapter 99. Only such
+//! ties are used here; that two things stand near each other is none.
+
+use std::collections::{BTreeSet, HashMap};
+use std::ops::Range;
+use std::sync::LazyLock;
+
+use dragonfly_core::Hs6;
+use regex::Regex;
+
+use super::codes::{self, Cover, Found};
+use super::phrases::{Act, Rate, Says, Sentence, narrows, rate_in};
+use super::text::{Block, Kind, Low, Mark, Text, mark, sentences};
+
+/// A sentence that says something about measures or goods, or a row of the tariff with a heading of chapter 99.
+#[derive(Clone, Debug)]
+pub struct Statement {
+    pub block: usize,
+    /// In the text of the block.
+    pub at: Range<usize>,
+    /// Read together with what stands above it, if it is an item of a list.
+    pub s: Sentence,
+    pub row: bool,
+    /// A list follows it.
+    pub introduces: bool,
+    /// The sentences above it that it goes on from, the nearest first.
+    pub above: Vec<usize>,
+    /// It stands in quotation marks: words that the notice writes into another act.
+    pub quoted: bool,
+    /// The heading above it under which a notice only tells what others said or what was before, such as `Background`.
+    pub aside: Option<String>,
+}
+
+/// One row or item with codes of goods.
+#[derive(Clone, Debug)]
+pub struct Entry {
+    pub block: usize,
+    pub found: Vec<Found>,
+    /// Codes that the row itself takes out again.
+    pub excepted: Vec<Found>,
+    /// What the row says about the rate.
+    pub rate: Option<Rate>,
+    pub list: usize,
+}
+
+/// Goods that stand together, and everything that says what they are listed for.
+#[derive(Clone, Debug)]
+pub struct List {
+    /// The part of the notice, as a place in `Text::parts`.
+    pub part: Option<usize>,
+    pub titles: Vec<String>,
+    /// The sentence that the codes stand in, or those above the list, the nearest first.
+    pub direct: Vec<usize>,
+    /// Other sentences that name its heading of chapter 99 or its annex.
+    pub linked: Vec<usize>,
+    /// Sentences that take some goods out of its annex, in words.
+    pub excepting: Vec<usize>,
+    /// Why these cannot be the goods of a measure, with the words that say so.
+    pub spoilt: Option<(Says, String)>,
+}
+
+/// What a program reads in a notice.
+#[derive(Debug)]
+pub struct Reading {
+    pub statements: Vec<Statement>,
+    pub lists: Vec<List>,
+    pub entries: Vec<Entry>,
+    /// The sentence that says that the notice raises duties which are there already. What is added in its tables is then not
+    /// what comes on top of the duties of the day before.
+    pub raises: Option<usize>,
+    /// The sentence with which the notice suspends or ends an action.
+    pub suspends: Option<usize>,
+    /// Every code of goods anywhere in the notice, with its block.
+    mentions: Vec<(usize, Found)>,
+    /// The entries by their first six digits, and those with shorter codes and ranges.
+    by_hs6: HashMap<Hs6, Vec<usize>>,
+    wide: Vec<usize>,
+    /// The sentences and rows about a heading of chapter 99.
+    by_heading: HashMap<String, Vec<usize>>,
+}
+
+/// Sentences without any of these words are not read any further.
+static RELEVANT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)\b(?:dut(?:y|ies)|tariffs?|licen[sc]e|prohibit|bann?ed|barred|exclu|except|exempt|appl(?:y|ies)|subject to|impos|delet|suspen|terminat|revo[kc]|rescind|repeal|postpon|effective|in force|annex|\d+ ?(?:%|percent|per cent))|\d{4}[. \x{a0}]\d{2}",
+    )
+    .expect("a pattern")
+});
+
+/// Under such headings a notice tells what others have said or what it plans.
+static ASIDE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:propos|background|proceedings?\b|(?:public|summary of|response to) comments?|request for|hearing|procedures? for)")
+        .expect("a pattern")
+});
+static EXCEPTIONS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:exclusions?|exemptions?|exceptions?|excepted|exempted|excluded|not subject)\b").expect("a pattern")
+});
+static ELIGIBLE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:eligible|process|request)").expect("a pattern"));
+static PROPOSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bpropos").expect("a pattern"));
+/// The title of a column with codes of goods.
+static CODE_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:(?:sub)?headings?|codes?|hts(?:us)?|cn(?: \d{4})?|hs|taric|schedule b|tariff (?:line|item|number)s?|statistical reporting numbers?)\b")
+        .expect("a pattern")
+});
+static RATE_COLUMN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(?:rates?|dut(?:y|ies)|tariffs?)\b").expect("a pattern"));
+
+/// "Increasing section 301 duties on 382 subheadings", and not "increases in the duty rate", by which a first duty is meant.
+static RAISES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"\b(?:increas(?:e|ed|ing)|rais(?:e|ed|ing))(?: or adding)? (?:[^.,;:i][^.,;:]{0,60}? )?(?:dut(?:y|ies)|tariffs?|rates? of (?:additional )?dut(?:y|ies))\b",
+    )
+    .expect("a pattern")
+});
+
+/// "The application of Article 2 shall be suspended", "has determined to terminate the current action".
+static SUSPENDS: LazyLock<Regex> = LazyLock::new(|| {
+    let what = r"(?:actions?|dut(?:y|ies)|tariffs?|(?:counter)?measures?|prohibitions?|requirements?|application)";
+    let verb = r"(?:suspen(?:d|ds|ded|ding|sion)|postpon(?:e|es|ed|ing|ement)|delay(?:s|ed|ing)?|terminat(?:e|es|ed|ing|ion)|revok(?:e|es|ed|ing)|revocation|rescind(?:s|ed|ing)?|repeal(?:s|ed|ing)?|withdraw(?:s|n|ing)?)";
+    Regex::new(&format!(r"\b{verb}\b[^;:]{{0,140}}?\b{what}\b|\b{what}\b[^;:]{{0,200}}?\b{verb}\b")).expect("a pattern")
+});
+
+/// Whether a paragraph or a cell consists of codes and nothing else.
+fn is_codes(text: &str) -> bool {
+    let rest = &text[mark(text).map_or(0, |m| m.1)..];
+    let found = codes::in_cell(rest);
+    let covered: usize = found.iter().map(|f| f.at.len()).sum();
+    !found.is_empty() && covered * 10 >= rest.trim_end_matches(['”', '"', '.', ';', ',', ' ']).len() * 6
+}
+
+fn ends_with_colon(text: &str) -> bool {
+    text.trim_end_matches(['”', '"', '’', '\'', ' ']).ends_with(':')
+}
+
+struct Open {
+    block: usize,
+    own: Option<Mark>,
+    items: Option<Mark>,
+}
+
+/// For every block those that introduce it, the nearest first.
+fn intros(blocks: &[Block]) -> Vec<Vec<usize>> {
+    let mut open: Vec<Open> = Vec::new();
+    let mut out = Vec::with_capacity(blocks.len());
+    for (i, b) in blocks.iter().enumerate() {
+        let m = mark(&b.text).map(|m| m.0);
+        match b.kind {
+            Kind::Heading(level) => {
+                if level < 6 {
+                    open.clear();
+                }
+            }
+            Kind::Picture | Kind::Row => {}
+            Kind::Paragraph => match m {
+                Some(kind) => {
+                    while let Some(top) = open.last_mut() {
+                        match top.items {
+                            None if top.own != Some(kind) => {
+                                top.items = Some(kind);
+                                break;
+                            }
+                            Some(k) if k == kind => break,
+                            _ => {
+                                open.pop();
+                            }
+                        }
+                    }
+                }
+                None if is_codes(&b.text) || b.table.is_some() => {}
+                None => open.clear(),
+            },
+        }
+        out.push(open.iter().rev().map(|o| o.block).collect());
+        if b.kind == Kind::Paragraph && b.table.is_none() && ends_with_colon(&b.text) {
+            open.push(Open { block: i, own: m, items: None });
+        }
+    }
+    out
+}
+
+/// The heading above a block that makes it an aside, if there is one.
+fn asides(text: &Text) -> Vec<Option<String>> {
+    let mut open: Vec<(u8, String, bool)> = Vec::new();
+    let mut out = Vec::with_capacity(text.blocks.len());
+    for b in &text.blocks {
+        if let Kind::Heading(level) = b.kind {
+            open.retain(|(l, _, _)| *l < level);
+            // The title of the whole notice can speak of comments and hold a decision all the same.
+            let aside = level > 1 && ASIDE.is_match(&b.text);
+            open.push((level, b.text.clone(), aside));
+        }
+        out.push(open.iter().find(|o| o.2).map(|o| o.1.clone()));
+    }
+    out
+}
+
+/// Which blocks stand in quotation marks that a block opens at its beginning and the same or a later one closes.
+fn quoted(blocks: &[Block]) -> Vec<bool> {
+    // The sign for `People’s` is that of the end of a quote, so it counts only where no letter follows, and not in
+    // `United States’ measures`.
+    static CLOSES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[”»]|’(?:[;.,:)*]|\s*$)|[^s\s]’\s").expect("a pattern"));
+    static OPENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[“«„]|(?:^|[\s(])‘").expect("a pattern"));
+    let mut open = false;
+    blocks
+        .iter()
+        .map(|b| {
+            let t = b.text.as_str();
+            let here = open || t.starts_with(['‘', '“', '«', '„']);
+            if here {
+                // Several paragraphs of one quote each begin with a sign, and only the last one ends with it.
+                let (opens, closes) = (OPENS.find_iter(t).count(), CLOSES.find_iter(t).count());
+                open = closes < opens.max(1);
+            }
+            here
+        })
+        .collect()
+}
+
+/// Which columns of a table hold what.
+#[derive(Clone, Debug, Default)]
+struct Columns {
+    codes: Vec<usize>,
+    rates: Vec<Rates>,
+    /// Without titles only what cannot be anything else is a code.
+    titled: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Rates {
+    column: usize,
+    /// The title says percent, so that `25` in the column does not have to.
+    percent: bool,
+    additional: bool,
+}
+
+impl Columns {
+    fn of(titles: &[String]) -> Columns {
+        let rate = |t: &str| RATE_COLUMN.is_match(t) && !CODE_COLUMN.is_match(t);
+        let low = |t: &str| t.to_lowercase();
+        Columns {
+            codes: (0..titles.len()).filter(|i| CODE_COLUMN.is_match(&titles[*i])).collect(),
+            rates: (0..titles.len())
+                .filter(|i| rate(&titles[*i]))
+                .map(|column| Rates {
+                    column,
+                    percent: titles[column].contains('%') || low(&titles[column]).contains("percent"),
+                    additional: low(&titles[column]).contains("additional"),
+                })
+                .collect(),
+            titled: titles.iter().any(|t| CODE_COLUMN.is_match(t)),
+        }
+    }
+
+    /// For every table; some acts print the titles as its first row.
+    fn all(text: &Text) -> Vec<Columns> {
+        let mut out: Vec<Columns> = text.tables.iter().map(|t| Columns::of(&t.columns)).collect();
+        let mut seen = vec![false; out.len()];
+        for b in &text.blocks {
+            let Some(t) = b.table.filter(|t| seen.get(*t) == Some(&false)) else { continue };
+            seen[t] = true;
+            let cells: Vec<String> = (0..b.cells.len()).map(|n| b.cell(n).to_string()).collect();
+            let is_title = |c: &String| c.len() < 24 && CODE_COLUMN.is_match(c) && !c.contains(|c: char| c.is_ascii_digit());
+            if !out[t].titled && cells.iter().any(is_title) {
+                out[t] = Columns::of(&cells);
+            }
+        }
+        out
+    }
+}
+
+/// What a row of a table says.
+#[derive(Default)]
+struct Row {
+    found: Vec<Found>,
+    excepted: Vec<Found>,
+    rate: Option<Rate>,
+    /// A line of the tariff with a heading of chapter 99.
+    tariff: Option<Sentence>,
+}
+
+impl Row {
+    fn read(b: &Block, columns: &Columns) -> Row {
+        let at = |n: usize, f: Found| Found { at: f.at.start + b.cells[n].start..f.at.end + b.cells[n].start, ..f };
+        let mut out = Row::default();
+        let mut words = String::new();
+        let mut rates: Vec<Rate> = Vec::new();
+        for n in 0..b.cells.len() {
+            let cell = b.cell(n);
+            let sure = || {
+                let found = codes::in_cell(cell);
+                is_codes(cell) && found.iter().all(|f| f.ex || f.code.digits().len() >= 6)
+            };
+            if columns.codes.contains(&n) || (!columns.titled && sure()) {
+                out.found.extend(codes::in_cell(cell).into_iter().map(|f| at(n, f)));
+            } else if let Some(r) = columns.rates.iter().find(|r| r.column == n) {
+                let number = cell.trim().parse::<f64>().is_ok();
+                let words = format!(
+                    "{}{cell}{}",
+                    if r.additional { "additional " } else { "" },
+                    if r.percent && number { " percent" } else { "" }
+                );
+                rates.push(match rate_in(&Low::of(&words).text) {
+                    // Something comes on top, and these patterns do not know what.
+                    Rate::NotStated if cell.contains(['+', '$', '€']) => Rate::Compound,
+                    r => r,
+                });
+            } else {
+                if !words.is_empty() {
+                    words.push(' ');
+                }
+                words += cell;
+                out.excepted.extend(behind_except(cell).into_iter().map(|f| at(n, f)));
+            }
+        }
+        let has_rates = !rates.is_empty();
+        rates.retain(|r| *r != Rate::NotStated);
+        // One duty for the friends of a country and another one for the rest: then the row alone does not say which.
+        out.rate = match &rates[..] {
+            [] => None,
+            [first, rest @ ..] if rest.iter().all(|r| r == first) => Some(first.clone()),
+            all => Some(Rate::Several(all.iter().flat_map(Rate::numbers).collect())),
+        };
+        let (own, goods): (Vec<Found>, Vec<Found>) = out.found.drain(..).partition(Found::is_national);
+        out.found = goods;
+        if !own.is_empty() {
+            let mut s = Sentence::read(&words);
+            s.says = match s.says {
+                Says::Nothing | Says::LaysDown(_) if out.rate.is_some() => Says::LaysDown(Act::Duty),
+                // "The duty provided in the applicable subheading" and nothing on top: such a heading takes goods out.
+                Says::Nothing | Says::LaysDown(_) if has_rates => Says::Excepts,
+                other => other,
+            };
+            s.rate = out.rate.clone().unwrap_or(Rate::NotStated);
+            s.headings = own;
+            s.text = b.text.clone();
+            s.laying = 0..0;
+            // The codes in its words say for which goods it holds.
+            (out.found, out.excepted) = (s.codes.clone(), s.excepted.clone());
+            out.tariff = Some(s);
+        }
+        out
+    }
+}
+
+/// `Edible vegetables, except: 0713 10 peas`: in a table no word says that these are codes.
+fn behind_except(cell: &str) -> Vec<Found> {
+    static CUE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:except(?:ing)?|excluding|other than|with the exception of)\b").expect("a pattern")
+    });
+    static CODE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\b\d{4}(?:[ .\x{a0}]\d{2}){1,3}\b|\b\d{4}\b|\b\d{6}\b|\b\d{8}\b").expect("a pattern")
+    });
+    let Some(cue) = CUE.find(cell) else { return Vec::new() };
+    CODE.find_iter(&cell[cue.end()..])
+        .flat_map(|m| {
+            codes::in_cell(m.as_str())
+                .into_iter()
+                .map(move |f| Found { at: cue.end() + m.start()..cue.end() + m.end(), ..f })
+        })
+        .collect()
+}
+
+/// The list that was filled last, and what it hangs on.
+struct Filling {
+    direct: Vec<usize>,
+    table: Option<usize>,
+    part: Option<usize>,
+    list: usize,
+}
+
+impl Reading {
+    pub fn of(text: &Text) -> Reading {
+        let mut out = Reading {
+            statements: Vec::new(),
+            lists: Vec::new(),
+            entries: Vec::new(),
+            raises: None,
+            suspends: None,
+            mentions: Vec::new(),
+            by_hs6: HashMap::new(),
+            wide: Vec::new(),
+            by_heading: HashMap::new(),
+        };
+        let (intros, asides, quoted) = (intros(&text.blocks), asides(text), quoted(&text.blocks));
+        let columns = Columns::all(text);
+        // The last sentence of a block that ends with a colon.
+        let mut introducing: HashMap<usize, usize> = HashMap::new();
+        let mut filling: Option<Filling> = None;
+        for (i, b) in text.blocks.iter().enumerate() {
+            let above: Vec<usize> = intros[i].iter().filter_map(|b| introducing.get(b).copied()).collect();
+            let statement = |at: Range<usize>, s: Sentence, row: bool| Statement {
+                block: i,
+                at,
+                s,
+                row,
+                introduces: false,
+                above: above.clone(),
+                quoted: quoted[i],
+                aside: asides[i].clone(),
+            };
+            match b.kind {
+                Kind::Row => {
+                    let row = b.table.and_then(|t| columns.get(t)).map_or_else(Row::default, |c| Row::read(b, c));
+                    out.mentions.extend(row.found.iter().chain(&row.excepted).map(|f| (i, f.clone())));
+                    let mut direct = above.clone();
+                    if let Some(s) = row.tariff {
+                        direct.insert(0, out.statements.len());
+                        out.statements.push(statement(0..b.text.len(), s, true));
+                    }
+                    if !row.found.is_empty() || !row.excepted.is_empty() {
+                        let list = out.list(text, &mut filling, i, direct);
+                        let (found, excepted) = (row.found, row.excepted);
+                        out.entries.push(Entry { block: i, found, excepted, rate: row.rate, list });
+                    }
+                }
+                Kind::Paragraph if is_codes(&b.text) => {
+                    let start = mark(&b.text).map_or(0, |m| m.1);
+                    let mut found = codes::in_cell(&b.text[start..]);
+                    found.iter_mut().for_each(|f| f.at = f.at.start + start..f.at.end + start);
+                    found.retain(|f| !f.is_national());
+                    out.mentions.extend(found.iter().map(|f| (i, f.clone())));
+                    if !found.is_empty() {
+                        let list = out.list(text, &mut filling, i, above);
+                        out.entries.push(Entry { block: i, found, excepted: Vec::new(), rate: None, list });
+                    }
+                }
+                Kind::Paragraph => {
+                    out.mentions
+                        .extend(codes::in_text(&b.text).into_iter().filter(|f| !f.is_national()).map(|f| (i, f)));
+                    let all = sentences(&b.text);
+                    let last = all.len().saturating_sub(1);
+                    for (n, at) in all.into_iter().enumerate() {
+                        let introduces = n == last && ends_with_colon(&b.text) && b.table.is_none();
+                        let own = &b.text[at.clone()];
+                        if !introduces && !RELEVANT.is_match(own) {
+                            continue;
+                        }
+                        let mut s = Sentence::read(own);
+                        if n == 0 && s.says == Says::Nothing && !above.is_empty() {
+                            s = out.goes_on(text, &above, s);
+                        }
+                        if !b.binding {
+                            s.says = Says::Nothing;
+                        } else if let Some(aside) = asides[i].as_ref().filter(|_| s.says.act().is_some()) {
+                            s.says = Says::Reports;
+                            s.word = format!("the heading {aside:?}");
+                        }
+                        let id = out.statements.len();
+                        if introduces {
+                            introducing.insert(i, id);
+                        }
+                        let (found, excepted) = (s.codes.clone(), s.excepted.clone());
+                        out.statements.push(Statement { introduces, ..statement(at, s, false) });
+                        if !found.is_empty() || !excepted.is_empty() {
+                            let direct = std::iter::once(id).chain(above.iter().copied()).collect();
+                            let list = out.list(text, &mut filling, i, direct);
+                            out.entries.push(Entry { block: i, found, excepted, rate: None, list });
+                        }
+                    }
+                }
+                Kind::Heading(_) | Kind::Picture => {}
+            }
+        }
+        out.link(text, &quoted);
+        out.index();
+        let mut whole = |fits: &dyn Fn(&Statement, &str) -> bool| {
+            out.statements.iter().position(|s| {
+                text.blocks[s.block].binding && s.aside.is_none() && fits(s, &Low::of(&s.s.text).text)
+            })
+        };
+        out.raises = whole(&|s, low| {
+            matches!(s.s.says, Says::LaysDown(_) | Says::Nothing)
+                && RAISES.find(low).is_some_and(|m| !m.as_str().contains(" in "))
+        });
+        out.suspends = whole(&|s, low| {
+            s.s.says == Says::TakesBack
+                && SUSPENDS.find(low).is_some_and(|m| !m.as_str().contains("exclusion") && !m.as_str().contains("exempt"))
+        });
+        out
+    }
+
+    /// The list that the codes of a block belong to: what hangs on the same sentences in the same table and annex is one list.
+    fn list(&mut self, text: &Text, filling: &mut Option<Filling>, block: usize, direct: Vec<usize>) -> usize {
+        let table = text.blocks[block].table;
+        let part = text.parts.iter().rposition(|p| p.blocks.contains(&block));
+        let same = |f: &&mut Filling| f.direct == direct && f.table == table && f.part == part;
+        if let Some(f) = filling.as_mut().filter(same) {
+            return f.list;
+        }
+        let list = self.lists.len();
+        self.lists.push(List {
+            part,
+            titles: titles(text, block),
+            direct: direct.clone(),
+            linked: Vec::new(),
+            excepting: Vec::new(),
+            spoilt: None,
+        });
+        *filling = Some(Filling { direct, table, part, list });
+        list
+    }
+
+    /// An item goes on from the sentence above it: "The Union shall apply the following duties: (1) 25 % on products listed in
+    /// Annex II".
+    fn goes_on(&self, text: &Text, above: &[usize], own: Sentence) -> Sentence {
+        let mut whole = String::new();
+        for a in above.iter().rev().map(|a| &self.statements[*a]) {
+            whole += text.blocks[a.block].text[a.at.clone()].trim_end_matches(['”', '"', '’', ' ', ':']);
+            whole += ", ";
+        }
+        let read = Sentence::read(&(whole + &own.text));
+        // Its goods and its exceptions are its own.
+        Sentence { codes: own.codes, excepted: own.excepted, exceptions: own.exceptions, text: own.text, laying: 0..0, ..read }
+    }
+
+    /// Finds for every list the sentences that speak about it from elsewhere, and whether one of them takes it out.
+    fn link(&mut self, text: &Text, quoted: &[bool]) {
+        for (i, s) in self.statements.iter().enumerate() {
+            for h in s.s.headings.iter().filter(|h| h.to.is_none() && h.code.digits().len() > 4) {
+                self.by_heading.entry(h.code.digits().to_string()).or_default().push(i);
+            }
+        }
+        for n in 0..self.lists.len() {
+            let l = self.linked(text, self.lists[n].clone(), quoted);
+            self.lists[n] = l;
+        }
+    }
+
+    fn linked(&self, text: &Text, mut l: List, quoted: &[bool]) -> List {
+        let quote = |s: &Statement| text.blocks[s.block].text[s.at.clone()].to_string();
+        for t in &l.titles {
+            if PROPOSED.is_match(t) {
+                l.spoilt = l.spoilt.or(Some((Says::Proposes, t.clone())));
+            } else if EXCEPTIONS.is_match(t) && !ELIGIBLE.is_match(t) {
+                l.spoilt = l.spoilt.or(Some((Says::Excepts, t.clone())));
+            }
+        }
+        for s in l.direct.iter().map(|d| &self.statements[*d]) {
+            if s.s.says.spoils() && l.spoilt.is_none() {
+                l.spoilt = Some((s.s.says, quote(s)));
+            }
+        }
+        let mut linked: BTreeSet<usize> = self.kin(&l.direct).into_iter().collect();
+        if let Some(p) = l.part.map(|p| &text.parts[p]) {
+            for (i, s) in self.statements.iter().enumerate() {
+                // "Annex I" in words that are written into another act is the annex of that one, unless it is written there too.
+                if s.quoted != quoted[p.blocks.start] {
+                    continue;
+                }
+                let Some((_, at)) = s.s.parts.iter().find(|(n, _)| n.means(&p.name)) else { continue };
+                match s.s.says {
+                    Says::LaysDown(_) => {
+                        linked.insert(i);
+                    }
+                    Says::Nothing if !s.s.begins.is_empty() && text.blocks[s.block].binding => {
+                        linked.insert(i);
+                    }
+                    Says::Excepts if *at >= s.s.word_at && s.s.codes.is_empty() && !narrows(&s.s.text, *at) => {
+                        l.spoilt = l.spoilt.or_else(|| Some((Says::Excepts, quote(s))));
+                    }
+                    Says::Excepts if *at >= s.s.word_at => l.excepting.push(i),
+                    Says::TakesBack => l.spoilt = l.spoilt.or_else(|| Some((Says::TakesBack, quote(s)))),
+                    _ => {}
+                }
+            }
+        }
+        linked.retain(|i| !l.direct.contains(i));
+        l.linked = linked.into_iter().collect();
+        l
+    }
+
+    /// Rows and laying sentences with the same heading of chapter 99.
+    pub fn kin(&self, of: &[usize]) -> Vec<usize> {
+        let mut out: Vec<usize> = Vec::new();
+        for h in of.iter().flat_map(|s| &self.statements[*s].s.headings).filter(|h| h.to.is_none()) {
+            for i in self.by_heading.get(h.code.digits()).into_iter().flatten() {
+                let s = &self.statements[*i];
+                // Rows are about their own heading, and sentences that take goods out have lists of their own.
+                if (s.row || s.s.says.act().is_some()) && !out.contains(i) && !of.contains(i) {
+                    out.push(*i);
+                }
+            }
+        }
+        out
+    }
+
+    fn index(&mut self) {
+        for (n, e) in self.entries.iter().enumerate() {
+            for f in e.found.iter().chain(&e.excepted) {
+                match f.code.hs6().filter(|_| f.to.is_none()) {
+                    Some(hs) => self.by_hs6.entry(hs).or_default().push(n),
+                    None => self.wide.push(n),
+                }
+            }
+        }
+        self.by_hs6.values_mut().chain([&mut self.wide]).for_each(|v| {
+            v.sort_unstable();
+            v.dedup();
+        });
+    }
+
+    /// The entries that name goods under these six digits, whether they list them or take them out.
+    pub fn entries_of(&self, hs: Hs6) -> Vec<&Entry> {
+        let direct = self.by_hs6.get(&hs).into_iter().flatten().copied();
+        let wide = self.wide.iter().copied().filter(|n| {
+            let e = &self.entries[*n];
+            e.found.iter().chain(&e.excepted).any(|f| f.cover(hs).is_some())
+        });
+        let mut all: Vec<usize> = direct.chain(wide).collect();
+        all.sort_unstable();
+        all.dedup();
+        all.into_iter().map(|n| &self.entries[n]).collect()
+    }
+
+    /// Every block that names goods under these six digits in whatever way.
+    pub fn mentions_of(&self, hs: Hs6) -> Vec<usize> {
+        let mut out: Vec<usize> = self
+            .mentions
+            .iter()
+            .filter(|(_, f)| !f.is_everything() && f.cover(hs).is_some())
+            .map(|(b, _)| *b)
+            .collect();
+        out.dedup();
+        out
+    }
+}
+
+impl Entry {
+    /// How much of the goods under six digits it lists. `None` if it only takes them out.
+    pub fn cover(&self, hs: Hs6) -> Option<Cover> {
+        let whole = self.found.iter().filter_map(|f| f.cover(hs)).max()?;
+        Some(if self.takes_out(hs).is_some() { Cover::Part } else { whole })
+    }
+
+    /// Whether it takes these goods out, all of them or some.
+    pub fn takes_out(&self, hs: Hs6) -> Option<Cover> {
+        self.excepted.iter().filter_map(|f| f.cover(hs)).max()
+    }
+}
+
+/// The titles over a block that belong to it alone: those inside of its annex and the one of the annex, or the last ones above.
+fn titles(text: &Text, block: usize) -> Vec<String> {
+    let start = text.parts.iter().rfind(|p| p.blocks.contains(&block)).map_or(0, |p| p.blocks.start);
+    let mut out = Vec::new();
+    let mut depth = u8::MAX;
+    for b in text.blocks[start..block].iter().rev() {
+        if let Kind::Heading(d) = b.kind
+            && d < depth
+            && (start > 0 || d > 1)
+        {
+            out.push(b.text.clone());
+            depth = d;
+        }
+    }
+    if let Some(t) = text.blocks[block].table.map(|t| &text.tables[t]) {
+        out.extend(t.columns.iter().filter(|c| PROPOSED.is_match(c)).cloned());
+    }
+    out
+}

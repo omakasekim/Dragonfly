@@ -166,6 +166,22 @@ impl Group {
         }
     }
 
+    pub fn name(self) -> &'static str {
+        match self {
+            Group::Eu => "the European Union",
+            Group::Usmca => "the USMCA",
+            Group::CaftaDr => "the CAFTA-DR",
+            Group::Asean => "the ASEAN",
+            Group::Efta => "the EFTA",
+            Group::Gcc => "the Gulf Cooperation Council",
+            Group::Mercosur => "the Mercosur",
+            Group::Nato => "the NATO",
+            Group::G7 => "the G7",
+            Group::ColumnTwo => "the countries of column 2 of the American tariff",
+            Group::Korea => "Korea, without saying which one",
+        }
+    }
+
     /// Whether a country belongs to it. The United Kingdom applied the duties of the European Union until the end of 2020.
     pub fn has(self, country: Country, day: Date) -> bool {
         self.members().split(' ').any(|m| m == country.iso3())
@@ -308,6 +324,15 @@ const ADJECTIVES: &[(&str, &str)] = &[
 pub enum Who {
     Country(Country),
     Group(Group),
+}
+
+impl std::fmt::Display for Who {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Who::Country(c) => c.fmt(f),
+            Who::Group(g) => f.pad(g.name()),
+        }
+    }
 }
 
 impl Who {

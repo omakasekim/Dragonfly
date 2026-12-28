@@ -137,7 +137,7 @@ static DOTTED_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(DOTTED).expect
 /// What stands before codes that could be something else.
 static CUE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:chapters?|(?:sub)?headings?|(?:cn|taric|hs|hts|htsus|hts-6|hts-8|hts-10|nc|schedule b|tariff)(?:/[a-z]+)?[\s\x{a0}]+(?:codes?|numbers?|nos?\.?|items?|lines?))[\s\x{a0}]*:?[\s\x{a0}]*",
+        r"(?i)\b(?:chapters?|(?:sub)?headings?|(?:cn|taric|hs|hts|htsus|hts-6|hts-8|hts-10|nc|schedule b|tariff)(?:/[a-z]+)?[\s\x{a0}]+(?:codes?|numbers?|nos?\.?|items?|lines?)|cn|taric)[\s\x{a0}]*:?[\s\x{a0}]*",
     )
     .expect("a pattern")
 });
@@ -300,6 +300,7 @@ mod tests {
                 vec!["ex 87038010", "8703801010"],
             ),
             ("CN codes 3105 20, 3105 30 and 3105\u{a0}90:", vec!["310520", "310530", "310590"]),
+            ("tonnes of potassium chloride of CN 3104 20 between 10 July", vec!["310420"]),
             ("of heading 8471 or heading 8473, and of chapters 84 and 85", vec!["8471", "8473", "84", "85"]),
             ("under chapters 1 to 97 of the tariff schedule", vec!["01-97"]),
             ("a provision of chapter 98 of the HTSUS, except for goods under subheadings 9802.00.40, 9802.00.50", {
