@@ -91,8 +91,13 @@ finally use (`naio_10_fgdf`). The same sum with this `L` gives
 
 The totals agree. The single cells, 3,136 for each country, agree less well: of those above 100 million EUR half are within
 0.5 %, nine in ten within about 2 % for Germany and France and 13 % for Poland, and a few are far off, such as German business
-services for Switzerland. The totals for an industry agree there, but not how they are split between the countries. We do not
-know why. A different version of the table behind the indicator is possible.
+services for Switzerland. The totals for an industry agree there, but not how they are split between the countries.
+
+That is no fault of this program. A second one, which reads Eurostat's file itself and shares no code with it, comes to the same
+totals and to the same odd cells. The largest: German advertising and market research (M73) adds 1,590.6 million EUR to what
+Switzerland finally uses here, and 352.1 at Eurostat. Table and indicator are of the same edition, of 20 July 2026, and leaving
+out the changes of inventories, or only the negative ones, makes it worse for every country. So the indicator is split between
+the countries by something that the published table does not show, and we do not know by what.
 
 ## From a measure to lost trade
 
