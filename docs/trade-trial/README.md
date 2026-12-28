@@ -4,24 +4,24 @@ Dragonfly says how much trade a duty, a ban or a closed way takes out, and throu
 This is a trial of these rules on what happened after 2018. It is written down here which cases were used to choose the rules,
 and which were not, because a rule always fits the cases it was made from.
 
-`python3 -I scripts/trade-trial.py DATA` computes everything again. It says itself which files it needs. The goods of each case
-are in [goods.csv](goods.csv).
+`python3 -I scripts/trade-trial.py DATA` computes everything again. It says itself which files it needs. The goods of each
+case are in [goods.csv](goods.csv).
 
 ## The cases
 
 1. **American duties on goods from China**, 2018 to 2024. The four lists of the USTR: 25 % on the first two since July and
-   August 2018, 10 % and since May 2019 25 % on the third, 15 % and since February 2020 7.5 % on list 4A. List 4B was announced
-   and never came. The rule for duties was made from this case: the middle was a third of the exponent then.
-2. **European duties on American goods**, 2018 to 2021: whiskey, motorcycles, jeans, orange juice, steel, mostly 25 %. This case
-   had no part in choosing the third. It showed that a third is too much, and so the middle became a quarter.
-3. **American duties on steel (25 %) and aluminium (10 %)** from most countries, 2018 to 2021. This is another kind of case: nearly
-   all foreign sellers have to pay, so none of them loses much to another. *When the rules below were fixed and committed, nobody
-   had computed this case.*
-4. **Bans on trade with Russia**, since 2022: what the same goods were worth in 2021 and afterwards. The range for bans was made
-   from it.
-5. **Ways around**: for high priority goods and cars to Russia, and for 300 goods from China to the United States, the ten countries
-   that a rule names from the trade of the year before, against the countries through which the new trade really went. The
-   rule was chosen from 16 on these three cases.
+   August 2018, 10 % and since May 2019 25 % on the third, 15 % and since February 2020 7.5 % on list 4A. List 4B was
+   announced and never came. The rule for duties was made from this case: the middle was a third of the exponent then.
+2. **European duties on American goods**, 2018 to 2021: whiskey, motorcycles, jeans, orange juice, steel, mostly 25 %. This
+   case had no part in choosing the third. It showed that a third is too much, and so the middle became a quarter.
+3. **American duties on steel (25 %) and aluminium (10 %)** from most countries, 2018 to 2021. This is another kind of case:
+   nearly all foreign sellers have to pay, so none of them loses much to another. *When the rules below were fixed and
+   committed, nobody had computed this case.*
+4. **Bans on trade with Russia**, since 2022: what the same goods were worth in 2021 and afterwards. The range for bans was
+   made from it.
+5. **Ways around**: for high priority goods and cars to Russia, and for 300 goods from China to the United States, the ten
+   countries that a rule names from the trade of the year before, against the countries through which the new trade really
+   went. The rule was chosen from 16 on these three cases.
 
 ## The rules
 
@@ -36,8 +36,8 @@ imports of the good, times the part of imports in all that the country gets from
 
 **What would have come without the duty** nobody knows, so there are three guesses, and all of them are shown:
 
-- *others*: the sales of each good would have grown like the sales of the same good by the same sellers to other countries. But
-  what is no longer sold in one country goes to others, so this makes the loss too large.
+- *others*: the sales of each good would have grown like the sales of the same good by the same sellers to other countries.
+  But what is no longer sold in one country goes to others, so this makes the loss too large.
 - *untouched*: they would have grown like the sales of the goods without a duty on the same way. But these are other goods.
 - *both*: like the first, times how much better or worse the goods without a duty did on this way than to the others.
 
@@ -52,8 +52,8 @@ of the lists, [russia.csv](russia.csv) the bans, and [ways-around.csv](ways-arou
 
 ### Duties
 
-Lost trade in percent of what would have come without the duty, for the three guesses *others*, *untouched* and *both*. The last
-column is the plain formula `(1 + t)^(e - 1) - 1`, without any market around it and with all of the exponent.
+Lost trade in percent of what would have come without the duty, for the three guesses *others*, *untouched* and *both*. The
+last column is the plain formula `(1 + t)^(e - 1) - 1`, without any market around it and with all of the exponent.
 
 | case | year | really lost | least | likely | most | plain formula |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -96,13 +96,13 @@ Over all three cases a fifth of the exponent would have done as well as a quarte
 It stays with a quarter, because from 2020 on that was closer (5.6 points off, and 7.3 with a fifth). Now all three cases have
 been looked at: there is none left that could judge the rule.
 
-**By industry** (China, *others*, industries that sold for more than 0.2 bn USD): 17 to 20 of 21 are inside, and the likely number
-is off by 8 to 18 points. With *untouched* 10 to 18 are inside. Much more than the likely number was lost in metals (division
-24, by 35 points in the mean of the years), electronics (26, by 23), furniture (31, by 16) and wood (16, by 12), less in other
-vehicles such as bicycles (30, by 17) and chemicals (20, by 11).
+**By industry** (China, *others*, industries that sold for more than 0.2 bn USD): 17 to 20 of 21 are inside, and the likely
+number is off by 8 to 18 points. With *untouched* 10 to 18 are inside. Much more than the likely number was lost in metals
+(division 24, by 35 points in the mean of the years), electronics (26, by 23), furniture (31, by 16) and wood (16, by 12),
+less in other vehicles such as bicycles (30, by 17) and chemicals (20, by 11).
 
-**By single good** only about half of them are inside (47 to 70 %). A single good is sold more or less for many reasons. Nobody
-should take the number for one code of six digits for more than a hint.
+**By single good** only about half of them are inside (47 to 70 %). A single good is sold more or less for many reasons.
+Nobody should take the number for one code of six digits for more than a hint.
 
 **Elasticities from neighbours.** Where ProTEE has no estimate of its own, its file gives the mean of the goods with the same
 four digits, even if that is a single one. All chips have the number of parts of chips, -28. From 2019 to 2022 the mean of the
@@ -126,12 +126,12 @@ Switzerland, Norway and Canada sold. From Russia: what the same countries bought
 | from Russia, steel | 11.3 | 69 | 32 | 25 |
 | from Russia, wood | 5.3 | 53 | 6 | 6 |
 
-So a ban takes away between 70 and 100 %, most likely 90 %. This only describes bans that many countries took together and with
-some months to end old contracts. Not all of these goods were forbidden as a whole, or in every country. And Russia has
+So a ban takes away between 70 and 100 %, most likely 90 %. This only describes bans that many countries took together and
+with some months to end old contracts. Not all of these goods were forbidden as a whole, or in every country. And Russia has
 published no customs data since 2022, so BACI knows this trade only from the other side.
 
-The 42 goods are those of the list of common high priority items that have the same code in the editions of 2017 and 2022 of the
-Harmonized System.
+The 42 goods are those of the list of common high priority items that have the same code in the editions of 2017 and 2022 of
+the Harmonized System.
 
 ### Ways around
 
@@ -146,30 +146,31 @@ How much of it went through the ten countries that a rule names from the trade o
 
 The rule: the smaller of what a country bought from the origin and what it sold to the destination, of all goods in the same
 chapter, times the part of all its exports that goes to the destination (*smaller leg (chapter) x tie* in the table). It was
-chosen by the mean of the goods from the same three cases, so it will do less well on others, and its lead over the next rules is
-small. That trade grew on both legs does not prove that the same goods went through. It only says where to look: the rest is the
-work of [stage 3](../trade.md).
+chosen by the mean of the goods from the same three cases, so it will do less well on others, and its lead over the next rules
+is small. That trade grew on both legs does not prove that the same goods went through. It only says where to look: the rest
+is the work of [stage 3](../trade.md).
 
 ## Where the goods come from
 
-- American duties on goods from China: the lists of the USTR, as published in the Federal Register: 83 FR 28710 (list 1), 83 FR
-  40823 (list 2), 83 FR 47974 (list 3), 84 FR 43304 (lists 4A and 4B). Read by a program from the PDF files, by lines of eight
-  digits: 820, 285, 5,748, 3,236 and 551 of them, where the official numbers are 818, 279, 5,745, about 3,233 and 555. A code of
-  six digits belongs to a list if all its lines that are on a list are on this one; 413 codes with lines on several lists are
-  left out (*several*). Some codes also have lines that are on no list, so the duty did not hit all of their trade.
-- European duties on American goods: Annex I of the Regulation (EU) 2018/886, 86 codes. Those of Annex II did not come in these
-  years. Those of 2020 because of aircraft (Regulation (EU) 2020/1646) are not part of this case.
-- Steel and aluminium: the first clauses of the proclamations 9705 (83 FR 11625) and 9704 (83 FR 11619). Left out are the sellers that
-  did not have to pay in 2019 to 2021 or only for some months (for steel Argentina, Australia, Brazil, South Korea, Canada and
-  Mexico; for aluminium Argentina, Australia, Canada and Mexico), and China, whose goods had other duties as well.
-- High priority goods: the list of common high priority items of the European Commission, the United States, Japan and the United
-  Kingdom, version of February 2024.
+- American duties on goods from China: the lists of the USTR, as published in the Federal Register: 83 FR 28710 (list 1), 83
+  FR 40823 (list 2), 83 FR 47974 (list 3), 84 FR 43304 (lists 4A and 4B). Read by a program from the PDF files, by lines of
+  eight digits: 820, 285, 5,748, 3,236 and 551 of them, where the official numbers are 818, 279, 5,745, about 3,233 and 555. A
+  code of six digits belongs to a list if all its lines that are on a list are on this one; 413 codes with lines on several
+  lists are left out (*several*). Some codes also have lines that are on no list, so the duty did not hit all of their trade.
+- European duties on American goods: Annex I of the Regulation (EU) 2018/886, 86 codes. Those of Annex II did not come in
+  these years. Those of 2020 because of aircraft (Regulation (EU) 2020/1646) are not part of this case.
+- Steel and aluminium: the first clauses of the proclamations 9705 (83 FR 11625) and 9704 (83 FR 11619). Left out are the
+  sellers that did not have to pay in 2019 to 2021 or only for some months (for steel Argentina, Australia, Brazil, South
+  Korea, Canada and Mexico; for aluminium Argentina, Australia, Canada and Mexico), and China, whose goods had other duties as
+  well.
+- High priority goods: the list of common high priority items of the European Commission, the United States, Japan and the
+  United Kingdom, version of February 2024.
 
 ## Sources
 
-- CEPII, BACI, release 202601: Gaulier, G. and Zignago, S. (2010), *BACI: International Trade Database at the Product-Level*, CEPII
-  Working Paper 2010-23. Etalab Open Licence 2.0.
-- CEPII, ProTEE: Fontagné, L., Guimbard, H. and Orefice, G. (2022), *Tariff-based product-level trade elasticities*, Journal of
-  International Economics 137, 103593. Etalab Open Licence 2.0.
+- CEPII, BACI, release 202601: Gaulier, G. and Zignago, S. (2010), *BACI: International Trade Database at the Product-Level*,
+  CEPII Working Paper 2010-23. Etalab Open Licence 2.0.
+- CEPII, ProTEE: Fontagné, L., Guimbard, H. and Orefice, G. (2022), *Tariff-based product-level trade elasticities*, Journal
+  of International Economics 137, 103593. Etalab Open Licence 2.0.
 - Eurostat, FIGARO tables `naio_10_fcp_ii4`. CC BY 4.0. The part of imports for the United States in it may not be used
   commercially without asking.
