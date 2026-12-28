@@ -21,6 +21,8 @@ pub enum Show {
     LostTable(String),
     Usd,
     Percent,
+    /// A percentage that somebody has decided, with every digit.
+    Exact,
     LostPercent,
     /// From 0 to 1, written in percent.
     Share,
@@ -103,6 +105,7 @@ fn written(v: &Value, show: &Show) -> Option<String> {
             Show::Table(unit) | Show::LostTable(unit) => format::in_millions(x, unit),
             Show::Usd => format::money(x, "USD"),
             Show::Percent | Show::LostPercent => format::percent(x),
+            Show::Exact => format::exact(x),
             Show::Share => format::percent(x * 100.0),
             _ => format::number(x, 4),
         }
@@ -154,8 +157,8 @@ mod tests {
         assert_eq!(
             texts,
             [
-                ("lost", "219.9 million EUR (190.2 to 250)"),
-                ("change", "−219.9 million EUR (−250 to −190.2)"),
+                ("lost", "220 million EUR (190 to 250)"),
+                ("change", "−220 million EUR (−250 to −190)"),
                 ("gap", "not known"),
                 ("ratio", "40 %"),
                 ("usd", "5.3 million USD"),

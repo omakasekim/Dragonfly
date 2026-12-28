@@ -132,8 +132,14 @@ impl Findings {
                 });
                 if let Some(first) = r.ranking.first() {
                     let id = format!("demand.{}_{}.output", first.economy, first.sector.code().replace('-', "_"));
+                    let most = match (r.reading, less) {
+                        (Reading::Exposure, _) => "Most exposed",
+                        (Reading::Loss, true) => "Hit hardest",
+                        (Reading::Loss, false) => "Gains most",
+                    };
+                    let industry = first.sector.name().unwrap_or(first.sector.code());
                     out.push(vec![
-                        text(&format!("Hit hardest is {}: ", words::who(&first.economy, &first.sector))),
+                        text(&format!("{most}: {industry} in {}, ", words::economy(&first.economy))),
                         self.fact(&id),
                         text("."),
                     ]);
@@ -181,11 +187,10 @@ impl Findings {
             )));
         }
         out.extend(story::conditions(&self.shock));
-        let less = self.demand.known().is_none_or(|r| r.reading == Reading::Loss);
         out.push(story::tiles(
             &self.facts,
             &[
-                ("demand.total", if less { "Lost output" } else { "Exposed output" }),
+                ("demand.total", self.demand.known().map_or("Lost output", story::noun)),
                 ("demand.value_added", "Value added in it"),
                 ("trace.absorption", "Came back another way"),
                 ("left.demand.total", "Left of the loss"),

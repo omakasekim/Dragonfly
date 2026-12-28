@@ -142,7 +142,7 @@ impl Terminal {
         const EIGHTHS: [&str; 8] =
             ["", "\u{258f}", "\u{258e}", "\u{258d}", "\u{258c}", "\u{258b}", "\u{258a}", "\u{2589}"];
         let max = rows.iter().map(|r| r.central).fold(0.0, f64::max);
-        let names = rows.iter().map(|r| r.name.chars().count()).max().unwrap_or(0).min(self.width / 2);
+        let names = rows.iter().map(|r| r.whole_name().chars().count()).max().unwrap_or(0).min(self.width / 2);
         let labels = rows.iter().map(|r| r.label.chars().count()).max().unwrap_or(0);
         let room = self.width.saturating_sub(names + labels + 4).min(60) as f64;
         let bar = |v: f64| {
@@ -153,7 +153,7 @@ impl Terminal {
         };
         rows.iter()
             .map(|r| {
-                let name = line(&r.name, names);
+                let name = line(&r.whole_name(), names);
                 format!("{}{name}  {} {}", " ".repeat(names - name.chars().count()), bar(r.central), line(&r.label, 40))
             })
             .collect::<Vec<_>>()
@@ -251,6 +251,7 @@ mod tests {
     fn bars_and_hostile_text() {
         let bar = |name: &str, v: f64| Bar {
             name: name.into(),
+            what: String::new(),
             low: v,
             central: v,
             high: v,

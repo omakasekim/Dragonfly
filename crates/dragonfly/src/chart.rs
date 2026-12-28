@@ -103,6 +103,8 @@ const WIDTH: f64 = 760.0;
 /// One thing of which there is much or little.
 pub struct Bar {
     pub name: String,
+    /// More about what it is, on a second line. Can be empty.
+    pub what: String,
     pub low: f64,
     pub central: f64,
     pub high: f64,
@@ -112,17 +114,24 @@ pub struct Bar {
     pub more: Vec<(String, String)>,
 }
 
+impl Bar {
+    pub fn whole_name(&self) -> String {
+        if self.what.is_empty() { self.name.clone() } else { format!("{}: {}", self.name, self.what) }
+    }
+}
+
 /// Horizontal bars from 0 to the central value, each with a line from its lowest to its highest. No value is negative.
 pub fn bars(title: &str, rows: &[Bar]) -> String {
-    const ROW: f64 = 30.0;
-    const LEFT: f64 = 270.0;
-    const RIGHT: f64 = 90.0;
+    const LEFT: f64 = 220.0;
+    const RIGHT: f64 = 80.0;
+    const THICK: f64 = 18.0;
+    let row = if rows.iter().any(|r| !r.what.is_empty()) { 42.0 } else { 30.0 };
     let max = rows.iter().map(|r| r.high.max(r.central)).fold(0.0, f64::max);
     let ticks = ticks(max);
     let top = ticks[ticks.len() - 1];
     let room = WIDTH - LEFT - RIGHT;
     let x = |v: f64| LEFT + room * (v / top).clamp(0.0, 1.0);
-    let height = rows.len() as f64 * ROW + 30.0;
+    let height = rows.len() as f64 * row + 30.0;
     let bottom = height - 24.0;
     let mut s =
         format!("<svg viewBox=\"0 0 {WIDTH} {height}\" role=\"group\" aria-label=\"{}\" class=\"chart\">", esc(title));
@@ -138,22 +147,25 @@ pub fn bars(title: &str, rows: &[Bar]) -> String {
         );
     }
     for (i, r) in rows.iter().enumerate() {
-        let (y, end) = (i as f64 * ROW + 6.0, x(r.central));
+        let (above, end) = (i as f64 * row, x(r.central));
+        let (y, name) = (above + (row - THICK) / 2.0, esc(&r.whole_name()));
         let mut lines = vec![(r.label.clone(), title.to_string(), Some(0))];
         lines.extend(r.more.iter().map(|(v, n)| (v.clone(), n.clone(), None)));
         let _ = write!(
             s,
-            "<g class=\"mark\" tabindex=\"0\" role=\"img\" aria-label=\"{}: {}\" data-tip=\"{}\"><rect class=\"hit\" x=\"0\" \
-             y=\"{:.1}\" width=\"{WIDTH}\" height=\"{ROW}\"/><text class=\"name\" x=\"{:.1}\" y=\"{:.1}\" \
-             text-anchor=\"end\">{}</text>",
-            esc(&r.name),
+            "<g class=\"mark\" tabindex=\"0\" role=\"img\" aria-label=\"{name}: {}\" data-tip=\"{}\"><rect class=\"hit\" x=\"0\" \
+             y=\"{above:.1}\" width=\"{WIDTH}\" height=\"{row}\"/>",
             esc(&r.label),
-            tip(&r.name, &lines),
-            y - 6.0,
-            LEFT - 10.0,
-            y + 13.0,
-            esc(&fit(&r.name, LEFT - 16.0)),
+            tip(&r.whole_name(), &lines),
         );
+        let mid = above + row / 2.0;
+        let two = [("name", &r.name, mid - 3.0), ("name soft", &r.what, mid + 12.0)];
+        let one = [("name", &r.name, mid + 4.0)];
+        for (class, text, y) in if r.what.is_empty() { &one[..] } else { &two[..] } {
+            let text = esc(&fit(text, LEFT - 16.0));
+            let x = LEFT - 10.0;
+            let _ = write!(s, "<text class=\"{class}\" x=\"{x:.1}\" y=\"{y:.1}\" text-anchor=\"end\">{text}</text>");
+        }
         let round = (end - LEFT).clamp(0.0, 4.0);
         // Square where it begins, round where it ends.
         let _ = write!(
@@ -161,11 +173,11 @@ pub fn bars(title: &str, rows: &[Bar]) -> String {
             "<path class=\"s0 fill\" d=\"M{LEFT} {y:.1}H{:.1}q{round:.1} 0 {round:.1} {round:.1}V{:.1}q0 {round:.1} -{round:.1} \
              {round:.1}H{LEFT}Z\"/>",
             end - round,
-            y + 18.0 - round,
+            y + THICK - round,
         );
         let mut after = end;
         if r.high > r.low {
-            let (a, b, mid) = (x(r.low), x(r.high), y + 9.0);
+            let (a, b) = (x(r.low), x(r.high));
             let _ = write!(
                 s,
                 "<path class=\"range\" d=\"M{a:.1} {mid:.1}H{b:.1}M{a:.1} {0:.1}v8M{b:.1} {0:.1}v8\"/>",
@@ -177,7 +189,7 @@ pub fn bars(title: &str, rows: &[Bar]) -> String {
             s,
             "<text class=\"value\" x=\"{:.1}\" y=\"{:.1}\">{}</text></g>",
             after + 8.0,
-            y + 13.0,
+            mid + 4.0,
             esc(&r.label)
         );
     }
@@ -233,10 +245,9 @@ pub fn lines(
     }
     let every = steps.len().div_ceil(8).max(1);
     for (i, step) in steps.iter().enumerate().step_by(every) {
-        let anchor = if i == 0 { "start" } else { "middle" };
         let _ = write!(
             s,
-            "<text class=\"tick\" x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"{anchor}\">{}</text>",
+            "<text class=\"tick\" x=\"{:.1}\" y=\"{:.1}\" text-anchor=\"middle\">{}</text>",
             x(i),
             HEIGHT - 6.0,
             esc(step)
@@ -311,7 +322,7 @@ pub const STYLE: &str = "
 --base:#474747;--ring:rgba(255,255,255,.1);--s0:#338ced;--s1:#e76624;--s2:#00a888}}
 .s0{--c:var(--s0)}.s1{--c:var(--s1)}.s2{--c:var(--s2)}
 .chart{display:block;width:100%;height:auto;margin:.5rem 0;font-size:12px}
-.chart text{fill:var(--ink)}.chart .tick{fill:var(--soft);font-variant-numeric:tabular-nums}
+.chart text{fill:var(--ink)}.chart .soft{fill:var(--soft)}.chart .tick{fill:var(--soft);font-variant-numeric:tabular-nums}
 .grid{stroke:var(--grid)}.base{stroke:var(--base)}
 .fill{fill:var(--c)}.line{fill:none;stroke:var(--c);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
 .dot{fill:var(--c);stroke:var(--ground);stroke-width:2}.range{fill:none;stroke:var(--ink);stroke-width:1.5}
@@ -378,6 +389,7 @@ mod tests {
                 bad,
                 &[Bar {
                     name: bad.into(),
+                    what: bad.into(),
                     low: 1.0,
                     central: 2.0,
                     high: 3.0,

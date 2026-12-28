@@ -5,7 +5,7 @@ use dragonfly_core::{
     Strength, TradeDirection,
 };
 
-use crate::format::number;
+use crate::format::{exact, number};
 
 /// The name with its article, if it has one: `the United States`, but `Tokelau`.
 pub fn the(who: impl Into<Party>) -> String {
@@ -53,14 +53,18 @@ pub fn industry(s: &Sector) -> String {
     s.name().map_or_else(|| s.code().into(), |n| format!("{n} ({})", s.code()))
 }
 
+/// `the United States`, `the rest of the world`: as it stands inside of a sentence.
+pub fn economy(e: &Economy) -> String {
+    match e.country() {
+        Some(c) => the(c),
+        None if *e == Economy::rest_of_world() => "the rest of the world".into(),
+        None => e.name().into(),
+    }
+}
+
 /// `Tokelau: computers and electronics`.
 pub fn who(e: &Economy, s: &Sector) -> String {
     format!("{}: {}", e.name(), s.name().unwrap_or(s.code()))
-}
-
-/// The strength of a measure as it was decided, not rounded to what is worth saying about a statistic.
-fn exact(n: f64) -> String {
-    format!("{} %", number(n, 8))
 }
 
 /// A duty that falls from 10 % by 5 % could be one of 9.5 % or one of 5 %.
@@ -221,6 +225,11 @@ mod tests {
         assert!(with.iter().any(|n| n == "the Netherlands") && !with.iter().any(|n| n.contains("Tokelau")));
         assert_eq!(industry(&"C26".parse().unwrap()), "computers and electronics (C26)");
         assert_eq!(industry(&"Z9".parse().unwrap()), "Z9");
+        let of = |e: &str| economy(&e.parse().unwrap());
+        assert_eq!(
+            (of("USA").as_str(), of("ROW").as_str(), of("FIGW1").as_str()),
+            ("the United States", "the rest of the world", "FIGW1")
+        );
         assert_eq!(day(Date::constant(2025, 7, 1)), "1 July 2025");
     }
 }

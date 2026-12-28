@@ -308,7 +308,7 @@ margin-bottom:.6rem}
 .note{padding:.75rem 1rem;border-radius:8px;background:var(--ground);box-shadow:0 0 0 1px var(--ring)}
 .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:.75rem;margin:1.25rem 0}
 .tiles div{padding:.9rem 1rem;border-radius:8px;background:var(--ground);box-shadow:0 0 0 1px var(--ring)}
-.tiles dt{color:var(--soft);font-size:.85rem}.tiles dd{margin:0;font-size:1.3rem;font-weight:600;line-height:1.3}
+.tiles dt{color:var(--soft);font-size:.85rem}.tiles dd{margin:0;font-size:1.15rem;font-weight:600;line-height:1.4}
 .tiles dd.soft{color:var(--soft);font-size:.8rem;font-weight:400;margin-top:.2rem}
 figure{margin:1.25rem 0;padding:1rem;border-radius:8px;background:var(--ground);box-shadow:0 0 0 1px var(--ring)}
 figcaption{font-weight:600}details{margin:.75rem 0}summary{cursor:pointer;color:var(--soft);font-size:.9rem}
@@ -329,6 +329,7 @@ mod tests {
         let table = || Table { head: vec!["A".into(), s.into()], rows: vec![vec![s.into(), s.into()]], left: 1 };
         let bar = || Bar {
             name: s.into(),
+            what: s.into(),
             low: 1.0,
             central: 1.0,
             high: 1.0,

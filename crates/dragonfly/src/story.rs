@@ -18,7 +18,7 @@ use crate::words;
 mod contagion;
 mod ways;
 
-pub use contagion::{dampened, demand, feedback, feedback_facts, markets, prices, report_facts, supply};
+pub use contagion::{dampened, demand, feedback, feedback_facts, markets, noun, prices, report_facts, supply};
 pub use ways::{alert, corridor, discrepancy, sources_of, trace_facts, traced};
 
 /// How many rows of a long table stand in a brief. The files of the run have all of them.
@@ -147,7 +147,7 @@ fn party(p: Party) -> String {
 }
 
 fn ends(r: &Range) -> String {
-    if r.low == r.high { "exact".into() } else { format!("{} to {}", number(r.low, 4), number(r.high, 4)) }
+    if r.low == r.high { "exact".into() } else { format!("{} to {}", number(r.low, 3), number(r.high, 3)) }
 }
 
 fn host(url: &str) -> String {
@@ -164,7 +164,7 @@ pub fn conditions(s: &PolicyShock) -> Vec<Block> {
 
 /// The numbers of the shock itself, from the answer of `emit_policy_shock`.
 pub fn shock_facts(facts: &mut Facts, at: (&str, &serde_json::Value)) {
-    facts.add("shock.strength", "how strong the measure is", at, "/shock/magnitude/value", &Show::Percent);
+    facts.add("shock.strength", "how strong the measure is", at, "/shock/magnitude/value", &Show::Exact);
     facts.add("shock.since", "the day from which the measure holds", at, "/shock/timestamp_utc", &Show::Day);
     facts.add("shock.published", "the day on which it was published", at, "/published", &Show::Day);
 }
@@ -405,15 +405,15 @@ pub mod tests {
         for part in [
             "An extra duty of 25 %, since 1 July 2025. It was published on 24 June 2025. It touches goods from Tokelau to the \
              United States, 2 codes of the Harmonized System (HS2022):\n\n- 854231\n",
-            "All industries together produce **345.3 million EUR (310.8 to 386.7)**",
-            "| Tokelau | computers and electronics (C26) | 252.2 |",
+            "All industries together produce **345 million EUR (311 to 387)**",
+            "| Tokelau | computers and electronics (C26) | 252 |",
             "What this does not know",
         ] {
             assert!(m.contains(part), "{part}\n{m}");
         }
         assert_eq!(m.matches("Everything in this world is made up.").count(), 1, "each note once");
         assert!(h.contains("Tokelau to Niue") && h.contains("not known"));
-        assert_eq!(facts.get("demand.TKL_C26.output").unwrap().text, "252.2 million EUR (227 to 282.5)");
+        assert_eq!(facts.get("demand.TKL_C26.output").unwrap().text, "252 million EUR (227 to 282)");
         assert_eq!(facts.get("demand.trade.854231.TKL_USA.change").unwrap().text, "−67.2 % (−75.3 to −60.5)");
         if let Some(to) = std::env::var_os("DRAGONFLY_SHOW") {
             std::fs::write(std::path::Path::new(&to).join("story.html"), h).unwrap();

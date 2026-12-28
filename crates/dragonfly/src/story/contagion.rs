@@ -29,7 +29,9 @@ struct Way {
 
 impl Way {
     fn of(r: &ContagionReport) -> Way {
-        Way { less: r.total.output_delta.central <= 0.0, exposed: r.reading == Reading::Exposure }
+        // Along the forward links nothing is a forecast, however strong the measure is.
+        let exposed = r.reading == Reading::Exposure || r.mode == Mode::Supply;
+        Way { less: r.total.output_delta.central <= 0.0, exposed }
     }
 
     fn noun(&self) -> &'static str {
@@ -52,6 +54,11 @@ impl Way {
     fn show_percent(&self) -> Show {
         if self.less { Show::LostPercent } else { Show::Percent }
     }
+}
+
+/// What a report speaks of: `Lost output`, or exposed or gained.
+pub fn noun(r: &ContagionReport) -> &'static str {
+    Way::of(r).noun()
 }
 
 /// The numbers of a report that a text may use. `step` is `demand` or `supply`.
@@ -212,16 +219,13 @@ fn ranking(r: &ContagionReport, way: &Way) -> Block {
     let share = |v: &Maybe<Range>| maybe(v, |v| number(way.amount(v).central, 3));
     let bar = |x: &Impact| {
         let a = way.amount(&x.total_output_delta);
-        // The code of the country where its name would not leave room for the industry.
-        let whole = words::who(&x.economy, &x.sector);
-        let fits = whole.chars().count() <= 36;
-        let name = if fits { whole } else { format!("{}: {}", x.economy, x.sector.name().unwrap_or(x.sector.code())) };
         Bar {
-            name,
+            name: x.economy.name().into(),
+            what: x.sector.name().unwrap_or(x.sector.code()).into(),
             low: a.low.max(0.0),
             central: a.central.max(0.0),
             high: a.high.max(0.0),
-            label: number(a.central, 4),
+            label: number(a.central, 3),
             more: vec![
                 (x.economy.name().into(), "economy".into()),
                 (ends(&a), "lowest to highest".into()),
@@ -235,11 +239,11 @@ fn ranking(r: &ContagionReport, way: &Way) -> Block {
         vec![
             x.economy.name().to_string(),
             words::industry(&x.sector),
-            number(a.central, 4),
+            number(a.central, 3),
             ends(&a),
             share(&x.direct_impact_pct),
             share(&x.indirect_impact_pct),
-            number(way.amount(&x.without_double_counting).central, 4),
+            number(way.amount(&x.without_double_counting).central, 3),
         ]
     };
     let head = vec![
@@ -338,10 +342,10 @@ pub fn demand(r: &ContagionReport, facts: &Facts, goods: &Goods) -> Vec<Block> {
             let v = way.amount(&e.value_added_delta);
             vec![
                 e.economy.name().into(),
-                number(v.central, 4),
+                number(v.central, 3),
                 ends(&v),
                 maybe(&e.value_added_pct, |p| number(way.amount(p).central, 3)),
-                number(way.amount(&e.output_delta).central, 4),
+                number(way.amount(&e.output_delta).central, 3),
             ]
         })
         .collect();
@@ -401,7 +405,7 @@ pub fn supply(r: &ContagionReport, facts: &Facts) -> Vec<Block> {
                 words::industry(&b.input),
                 number(b.lost_pct.central, 3),
                 ends(&b.lost_pct),
-                number(b.lost.central, 4),
+                number(b.lost.central, 3),
             ]
         })
         .collect();

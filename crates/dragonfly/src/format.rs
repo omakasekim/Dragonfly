@@ -31,7 +31,12 @@ pub fn percent(v: f64) -> String {
     format!("{} %", number(v, 3))
 }
 
-/// A large amount in words: `219.9 million USD`.
+/// The strength of a measure as it was decided, not rounded to what is worth saying about a statistic.
+pub fn exact(v: f64) -> String {
+    format!("{} %", number(v, 8))
+}
+
+/// A large amount in words: `220 million USD`. What a model computes or an office reports is not known to more digits.
 pub fn money(v: f64, unit: &str) -> String {
     let (by, word) = match v.abs() {
         a if a >= 1e12 => (1e12, " trillion"),
@@ -39,7 +44,7 @@ pub fn money(v: f64, unit: &str) -> String {
         a if a >= 1e6 => (1e6, " million"),
         _ => (1.0, ""),
     };
-    format!("{}{word} {unit}", number(v / by, 4))
+    format!("{}{word} {unit}", number(v / by, 3))
 }
 
 /// `MIO_EUR` and `USD millions` are in millions, as input-output tables usually are.
@@ -47,7 +52,7 @@ pub fn in_millions(v: f64, unit: &str) -> String {
     match unit {
         "MIO_EUR" => money(v * 1e6, "EUR"),
         "MIO_USD" => money(v * 1e6, "USD"),
-        other => format!("{} {other}", number(v, 4)),
+        other => format!("{} {other}", number(v, 3)),
     }
 }
 
@@ -95,7 +100,8 @@ mod tests {
         ] {
             assert_eq!(number(v, digits), text, "{v}");
         }
-        assert_eq!(money(-219_916_800.0, "EUR"), "−219.9 million EUR");
+        assert_eq!(money(-219_916_800.0, "EUR"), "−220 million EUR");
+        assert_eq!(exact(17.375), "17.375 %");
         assert_eq!(money(5300.0, "USD"), "5,300 USD");
         assert_eq!(in_millions(-1500.0, "MIO_EUR"), "−1.5 billion EUR");
         assert_eq!(in_millions(2.0, "k CHF"), "2 k CHF");

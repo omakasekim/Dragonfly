@@ -122,14 +122,13 @@ impl Chain<'_, '_> {
             self.step(name, "query_bilateral_tension", q, "reading the news of these days")?;
         }
         // What an earlier run has seen going around must not get into this one: it finds out itself.
-        let model = |mode: &str, watch: usize| {
-            let mut q = json!({"shock_id": id, "mode": mode, "dampened": false, "watch": watch});
+        let model = |mode: &str| {
+            let mut q = json!({"shock_id": id, "mode": mode, "dampened": false, "watch": wish.watch});
             with_table(&mut q, &wish.table);
             q
         };
-        let demand =
-            self.step(DEMAND, "run_icio_contagion", model("demand", wish.watch), "computing who sells less")?;
-        self.step(SUPPLY, "run_icio_contagion", model("supply", 0), "computing who lacks the goods")?;
+        let demand = self.step(DEMAND, "run_icio_contagion", model("demand"), "computing who sells less")?;
+        self.step(SUPPLY, "run_icio_contagion", model("supply"), "computing who lacks the goods")?;
         let demand: Maybe<ContagionReport> = parsed(demand)?;
         let traced = match &demand {
             Maybe::Known(r) => {
