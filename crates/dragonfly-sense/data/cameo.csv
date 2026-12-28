@@ -1,0 +1,317 @@
+code,place,meaning,why
+01,none,something is said in public,
+010,none,a statement of no particular kind,"words, not a step against anybody"
+011,none,no comment is made,"words, not a step against anybody"
+012,none,things are seen darkly,an opinion about the future
+013,none,things are seen brightly,an opinion about the future
+014,none,a policy is being considered,nothing has been done yet; a threat would be under 13
+015,none,responsibility is taken,words about what has happened already
+016,none,responsibility is denied,words about what has happened already
+017,none,a symbolic act such as laying a wreath,a gesture
+018,none,sympathy or condolence,a friendly gesture
+019,none,agreement is voiced,a friendly statement
+02,none,something is asked for,
+020,none,a request of no particular kind,asking is not a step against anybody
+021,none,asks to work together in practice,asking for cooperation
+0211,none,asks to work together in the economy,
+0212,none,asks to work together militarily,
+0213,none,asks to work together in matters of law,
+0214,none,asks for intelligence to be shared,
+022,none,asks for diplomatic support,asking for cooperation
+023,none,asks for aid,asking for cooperation
+0231,none,asks for economic aid,
+0232,none,asks for military aid,
+0233,none,asks for humanitarian aid,
+0234,none,asks for protection or peacekeepers,
+024,none,asks for political reform,an appeal about the inner affairs of a country
+0241,none,asks for other leaders,
+0242,none,asks for another policy,
+0243,none,asks for rights,
+0244,none,asks for other institutions,
+025,none,asks the other side to give way,an appeal; what it is about has a code of its own when it is done
+0251,none,asks for restrictions to be eased,
+0252,none,asks for protest to calm down,
+0253,none,asks for people or property to be released,
+0254,none,asks for economic sanctions to be eased,
+0255,none,asks for outsiders to be let in,
+0256,none,asks for the fighting to calm down,
+026,none,asks others to meet or negotiate,asking for cooperation
+027,none,asks others to settle their quarrel,asking for cooperation
+028,none,asks for a mediator to be accepted,asking for cooperation
+03,none,says that it wants to work together,
+030,none,a will to work together of no particular kind,cooperation
+031,none,wants to work together in practice,cooperation
+0311,none,wants to work together in the economy,
+0312,none,wants to work together militarily,
+0313,none,wants to work together in matters of law,
+0314,none,wants to share intelligence,
+032,none,wants to give diplomatic support,cooperation
+033,none,wants to give aid,cooperation
+0331,none,wants to give economic aid,
+0332,none,wants to give military aid,
+0333,none,wants to give humanitarian aid,
+0334,none,wants to give protection or peacekeepers,
+034,none,wants to reform politics,about the inner affairs of a country
+0341,none,wants to change its leaders,
+0342,none,wants to change its policy,
+0343,none,wants to grant rights,
+0344,none,wants to change its institutions,
+035,none,is ready to give way,tension goes down
+0351,none,is ready to ease restrictions,
+0352,none,is ready to calm protest,
+0353,none,is ready to release people or property,
+0354,none,is ready to ease economic sanctions,
+0355,none,is ready to let outsiders in,
+0356,none,is ready to calm the fighting,
+036,none,wants to meet or negotiate,cooperation
+037,none,wants to settle a quarrel,cooperation
+038,none,is ready to accept a mediator,cooperation
+039,none,wants to mediate,cooperation
+04,none,the two sides talk,
+040,none,talks of no particular kind,they talk with each other
+041,none,talks by telephone,they talk with each other
+042,none,pays a visit,they talk with each other
+043,none,receives a visitor,they talk with each other
+044,none,a meeting at a third place,they talk with each other
+045,none,mediates,they talk with each other
+046,none,negotiates,they talk with each other; breaking off talks is 164
+05,none,diplomatic cooperation,
+050,none,diplomatic cooperation of no particular kind,cooperation
+051,none,praises or endorses,cooperation
+052,none,defends with words,cooperation
+053,none,rallies support for the other,cooperation
+054,none,recognises diplomatically,cooperation
+055,none,apologises,cooperation
+056,none,forgives,cooperation
+057,none,signs an agreement,"cooperation; articles about new duties are found here too, because they name an agreement"
+06,none,cooperation in practice,
+060,none,practical cooperation of no particular kind,cooperation
+061,none,works together in the economy,"cooperation by the codebook; but the machine files most articles about trade here, also those about a trade war, so the channel economic_trade misses them"
+062,none,works together militarily,cooperation; joint exercises are here and not in military_posture
+063,none,works together in matters of law,cooperation
+064,none,shares intelligence,cooperation
+07,none,aid is given,
+070,none,aid of no particular kind,cooperation
+071,none,gives economic aid,cooperation
+072,none,gives military aid,"cooperation between these two; it can be a threat to a third country, which is not in the row"
+073,none,gives humanitarian aid,cooperation
+074,none,gives protection or peacekeepers,cooperation
+075,none,grants asylum,cooperation with persons
+08,none,one side gives way,
+080,none,gives way in no particular matter,tension goes down
+081,none,eases restrictions,tension goes down
+0811,none,eases limits on political freedoms,
+0812,none,lifts a ban on a party or politician,
+0813,none,eases a curfew,
+0814,none,eases a state of emergency,
+082,none,calms protest,tension goes down
+083,none,accepts demands for reform,tension goes down
+0831,none,accepts that leaders change,
+0832,none,accepts another policy,
+0833,none,accepts demands for rights,
+0834,none,accepts other institutions,
+084,none,gives back or releases,tension goes down
+0841,none,releases people,
+0842,none,gives back property,
+085,none,eases economic sanctions,tension goes down; counting it as economic_trade would make a relief look like a blow
+086,none,lets outsiders in,tension goes down
+0861,none,receives peacekeepers,
+0862,none,receives inspectors,
+0863,none,lets humanitarian aid through,
+087,none,calms the fighting,tension goes down
+0871,none,declares a ceasefire,
+0872,none,eases a blockade,
+0873,none,sends soldiers home,
+0874,none,retreats or surrenders,
+09,none,something is investigated,
+090,none,an investigation of no particular kind,an inquiry is no measure yet
+091,none,investigates crime or corruption,an inquiry is no measure yet
+092,none,investigates abuses of human rights,an inquiry is no measure yet
+093,none,investigates a military action,an inquiry is no measure yet
+094,none,investigates war crimes,an inquiry is no measure yet
+10,none,something is demanded,
+100,none,a demand of no particular kind,rhetoric: nothing is done and nothing is threatened
+101,none,demands practical cooperation,rhetoric: nothing is done and nothing is threatened
+1011,none,demands cooperation in the economy,
+1012,none,demands military cooperation,
+1013,none,demands cooperation in matters of law,
+1014,none,demands that intelligence be shared,
+102,none,demands diplomatic support,rhetoric: nothing is done and nothing is threatened
+103,none,demands aid,rhetoric: nothing is done and nothing is threatened
+1031,none,demands economic aid,
+1032,none,demands military aid,
+1033,none,demands humanitarian aid,
+1034,none,demands protection or peacekeepers,
+104,none,demands political reform,rhetoric: nothing is done and nothing is threatened
+1041,none,demands other leaders,
+1042,none,demands another policy,
+1043,none,demands rights,
+1044,none,demands other institutions,
+105,none,demands that the other side give way,rhetoric: nothing is done and nothing is threatened
+1051,none,demands that restrictions be eased,
+1052,none,demands that protest calm down,
+1053,none,demands that people or property be released,
+1054,none,demands that economic sanctions be eased,
+1055,none,demands that outsiders be let in,
+1056,none,demands that the fighting calm down,
+106,none,demands a meeting or negotiations,rhetoric: nothing is done and nothing is threatened
+107,none,demands that a quarrel be settled,rhetoric: nothing is done and nothing is threatened
+108,none,demands a mediator,rhetoric: nothing is done and nothing is threatened
+11,none,disapproval,
+110,none,disapproval of no particular kind,rhetoric; it goes on between many pairs every day and would drown the steps
+111,none,criticises or denounces,rhetoric; it goes on between many pairs every day and would drown the steps
+112,none,accuses,rhetoric; it goes on between many pairs every day and would drown the steps
+1121,none,accuses of crime or corruption,
+1122,none,accuses of abuses of human rights,
+1123,none,accuses of aggression,
+1124,none,accuses of war crimes,
+1125,none,accuses of spying or treason,
+113,none,calls on others to stand against the other side,rhetoric towards third parties
+114,diplomatic,complains officially,a formal protest is an act of diplomacy
+115,none,goes to court,a matter of courts; most are between firms and persons
+116,none,is found guilty or liable,a matter of courts; most are between firms and persons
+12,none,something is refused,
+120,none,a refusal of no particular kind,it does not say what is refused
+121,none,refuses practical cooperation,it does not say what is refused
+1211,economic_trade,refuses cooperation in the economy,what is refused is trade or business
+1212,none,refuses military cooperation,no force is moved and none is threatened
+122,none,refuses aid that was asked for,not to help is no step against somebody
+1221,none,refuses economic aid that was asked for,
+1222,none,refuses military aid that was asked for,
+1223,none,refuses humanitarian aid that was asked for,
+1224,none,refuses protection or peacekeepers that were asked for,
+123,none,refuses political reform,about the inner affairs of a country
+1231,none,refuses to change its leaders,
+1232,none,refuses to change its policy,
+1233,none,refuses to grant rights,
+1234,none,refuses to change its institutions,
+124,none,refuses to give way,it does not say in what
+1241,none,refuses to ease restrictions,
+1242,none,refuses to calm protest,
+1243,none,refuses to release people or property,
+1244,economic_trade,refuses to ease economic sanctions,the sanctions go on
+1245,none,refuses to let outsiders in,
+1246,military_posture,refuses to calm the fighting,the forces stay as they are
+125,diplomatic,refuses to meet or negotiate,a step in the relations between states
+126,diplomatic,refuses a mediator,a step in the relations between states
+127,diplomatic,refuses a plan to settle the quarrel,a step in the relations between states
+128,diplomatic,defies norms or treaties,breaking a treaty is a step in the relations between states
+129,diplomatic,vetoes,a formal act in an international body
+13,none,a threat,
+130,none,a threat that is not said to be of any kind,it does not say with what; putting it into one channel would be a guess
+131,diplomatic,threatens with something short of force,what is left when aid and sanctions have codes of their own
+1311,economic_trade,threatens to cut or stop aid,the means is money
+1312,economic_trade,threatens with sanctions or an embargo,a threat with the instruments of this channel
+1313,diplomatic,threatens to reduce or break relations,
+132,none,threatens with administrative restrictions,a state towards people in its own country
+1321,none,threatens to limit political freedoms,
+1322,none,threatens to ban a party or politician,
+1323,none,threatens with a curfew,
+1324,none,threatens with a state of emergency,
+133,none,threatens with protest,people towards a government
+134,diplomatic,threatens to stop negotiations,a step in the relations between states
+135,diplomatic,threatens to stop mediating,a step in the relations between states
+136,diplomatic,threatens to end the presence of outsiders,a step in the relations between states
+137,none,threatens with repression,a state towards people in its own country
+138,military_posture,threatens with military force,the threat of force
+1381,military_posture,threatens with a blockade,
+1382,military_posture,threatens with an occupation,
+1383,military_posture,threatens with irregular violence,
+1384,military_posture,threatens with a conventional attack,
+1385,military_posture,threatens with weapons of mass destruction,
+139,military_posture,sets an ultimatum,the last threat before a step
+14,none,people protest,
+140,none,protest of no particular kind,people and not states act
+141,none,a demonstration,people and not states act
+1411,none,a demonstration for other leaders,
+1412,none,a demonstration for another policy,
+1413,none,a demonstration for rights,
+1414,none,a demonstration for other institutions,
+142,none,a hunger strike,people and not states act
+1421,none,a hunger strike for other leaders,
+1422,none,a hunger strike for another policy,
+1423,none,a hunger strike for rights,
+1424,none,a hunger strike for other institutions,
+143,economic_trade,people strike or boycott,between two countries it is a boycott of goods or a strike in a foreign firm
+1431,none,a strike for other leaders,a political strike inside a country
+1432,none,a strike for another policy,a political strike inside a country
+1433,none,a strike for rights,a political strike inside a country
+1434,none,a strike for other institutions,a political strike inside a country
+144,none,protesters block the way,people and not states act
+1441,none,the way is blocked to get other leaders,
+1442,none,the way is blocked to get another policy,
+1443,none,the way is blocked to get rights,
+1444,none,the way is blocked to get other institutions,
+145,none,a riot,people and not states act
+1451,none,a riot for other leaders,
+1452,none,a riot for another policy,
+1453,none,a riot for rights,
+1454,none,a riot for other institutions,
+15,none,force is shown,
+150,military_posture,a show of force of no particular kind,forces are shown and not used
+151,none,police are put on alert,police and not armed forces
+152,military_posture,the army is put on alert,forces are shown and not used
+153,none,more police are called up,police and not armed forces
+154,military_posture,troops are called up or moved,forces are shown and not used
+155,military_posture,cyber forces are built up,forces are shown and not used
+16,none,relations are cut back,
+160,diplomatic,relations are cut back in no particular way,a step in the relations between states
+161,diplomatic,diplomatic relations are cut back or broken off,a step in the relations between states
+162,economic_trade,aid is cut or stopped,the means is money
+1621,economic_trade,economic aid is cut or stopped,
+1622,diplomatic,military aid is cut or stopped,an ally turns away; no goods are traded and no force is moved against anybody
+1623,diplomatic,humanitarian aid is cut or stopped,a step in the relations between states; it is no instrument of trade
+163,economic_trade,an embargo or boycott or sanctions are imposed,the instruments of this channel; new duties are filed here when they are recognised at all
+164,diplomatic,negotiations are broken off,a step in the relations between states
+165,diplomatic,mediation is broken off,a step in the relations between states
+166,diplomatic,an organisation is expelled or withdraws,a step in the relations between states
+1661,diplomatic,peacekeepers are expelled or withdraw,
+1662,diplomatic,inspectors or observers are expelled or withdraw,
+1663,diplomatic,aid agencies are expelled or withdraw,
+17,none,the state uses coercion,
+170,none,coercion of no particular kind,it does not say what is done
+171,kinetic,property is seized or damaged,force is used against things
+1711,economic_trade,property is confiscated,taking over foreign firms and assets is an economic instrument; a seized ship is counted here too
+1712,kinetic,property is destroyed,
+172,none,administrative restrictions are imposed,"a state towards people in its own country; the codebook calls them sanctions, but they are not economic ones"
+1721,none,political freedoms are limited,
+1722,none,a party or politician is banned,
+1723,none,a curfew is imposed,
+1724,none,a state of emergency is imposed,
+173,none,people are arrested or charged,police and courts; a citizen of another country is enough to make a pair
+174,diplomatic,people are expelled or deported,"the codebook means persons of any kind, and the machine files expelled diplomats here as often as under 161; deported migrants are counted too"
+175,none,protest is put down with violence,a state towards people in its own country
+176,military_posture,computers or networks are attacked,"hostile, but below armed force"
+18,none,irregular violence,
+180,kinetic,irregular violence of no particular kind,force is used
+181,kinetic,people are kidnapped or a ship or plane is hijacked,force is used
+182,none,people are assaulted,mostly crime between persons of two countries
+1821,none,people are assaulted sexually,
+1822,none,people are tortured,
+1823,none,people are killed by assault,
+183,kinetic,a bomb outside of a battle,force is used
+1831,kinetic,a suicide bombing,
+1832,kinetic,a car bomb,
+1833,kinetic,a bomb at the roadside,
+1834,kinetic,a bomb placed at a target,
+184,kinetic,people are used as a shield,part of an armed conflict
+185,kinetic,an attempt to assassinate,force is used
+186,kinetic,an assassination,force is used
+19,none,military force,
+190,kinetic,military force of no particular kind,armed conflict; the word fight in another sense gets in here too
+191,kinetic,a blockade is imposed,an act of war; for trade it is as grave as an embargo
+192,kinetic,territory is occupied,armed conflict
+193,kinetic,fighting with small arms,armed conflict
+194,kinetic,fighting with artillery or tanks,armed conflict
+195,kinetic,an air strike,armed conflict
+1951,kinetic,an air strike with guided weapons,
+1952,kinetic,an air strike by a drone,
+196,kinetic,a ceasefire is broken,armed conflict
+20,none,mass violence,
+200,kinetic,mass violence of no particular kind,force is used
+201,kinetic,mass expulsion of people,force is used
+202,kinetic,mass killing,force is used
+203,kinetic,ethnic cleansing,force is used
+204,kinetic,weapons of mass destruction are used,force is used
+2041,kinetic,chemical or biological or radiological weapons are used,
+2042,kinetic,nuclear weapons are used,
