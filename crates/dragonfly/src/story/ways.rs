@@ -192,6 +192,18 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
     if let Some(a) = s.alerts.iter().find(|a| a.kind == AlertKind::IntermediarySurge) {
         out.extend(chart(&legs(a), since));
     }
+    if let (Maybe::Known(back), Some(chance)) = (&s.absorption_range, s.by_chance.known()) {
+        // Without this number nobody can tell whether the share is large.
+        out.push(Block::Paragraph(vec![
+            text("Share of the lost trade that came back this way: "),
+            fact(facts, &format!("{id}.absorption")),
+            text(format!(
+                ". Where nothing has happened, a search like this one gives {} in the mean{}.",
+                percent(chance.absorption_ratio_moderate * 100.0),
+                if back.central < chance.absorption_ratio_moderate { ", so this is no more than chance" } else { "" }
+            )),
+        ]));
+    }
     let (large, small): (Vec<_>, Vec<_>) = s.alerts.iter().enumerate().partition(|(i, _)| *i < 4);
     for (_, a) in large {
         out.extend(alert(a, false));
@@ -208,16 +220,24 @@ fn search(s: &Search, facts: &Facts, goods: &Goods) -> Vec<Block> {
         .filter(|l| l.verdict != Verdict::Alert)
         .map(|l| vec![Span::Strong(format!("{}: ", words::capital(&the(l.country)))), text(line(&l.detail, 400))])
         .collect();
-    if let Some(c) = s.by_chance.known() {
-        looked.push(t(format!(
-            "{} and {} without earlier trade were tested. Where nothing has happened, such a search flags {} of them, and {} \
-             pass every check.",
-            count(s.tested as usize, "third country").replace("countrys", "countries"),
-            s.without_trade,
+    let tested = format!(
+        "{} and {} without earlier trade were tested.",
+        count(s.tested as usize, "third country").replace("countrys", "countries"),
+        s.without_trade
+    );
+    looked.push(match &s.by_chance {
+        Maybe::Known(c) => t(format!(
+            "{tested} Where nothing has happened, such a search flags {} of them. {} pass every check on the way to the \
+             third country, and {} also those on the way from there.",
             number(c.flagged, 2),
+            number(c.moderate, 2),
             number(c.strong, 2),
-        )));
-    }
+        )),
+        Maybe::Unknown(why) => t(format!(
+            "{tested} How many alerts chance alone gives is not known: {}.",
+            line(why.unknown.trim_end_matches('.'), 300)
+        )),
+    });
     if !looked.is_empty() {
         out.push(Block::More("Who else was looked at".into(), vec![Block::List(looked)]));
     }
@@ -318,12 +338,18 @@ pub fn alert(a: &EvasionAlert, picture: bool) -> Vec<Block> {
     }
     if !a.checks.is_empty() {
         let one = |c: &dragonfly_core::Check| {
-            let answer = match &c.passed {
-                Maybe::Known(true) => "Speaks for it".to_string(),
-                Maybe::Known(false) => "Speaks against it".into(),
-                Maybe::Unknown(why) => format!("Not known, because {}", line(&why.unknown, 200)),
+            let (answer, why) = match &c.passed {
+                Maybe::Known(true) => ("Speaks for it", None),
+                Maybe::Known(false) => ("Speaks against it", None),
+                Maybe::Unknown(why) => ("Not known", Some(line(&why.unknown, 400))),
             };
-            vec![Span::Strong(format!("{answer}: ")), text(line(&c.detail, 600))]
+            let detail = line(&c.detail, 600);
+            let mut said = vec![Span::Strong(format!("{answer}: ")), text(detail.clone())];
+            // Often the detail is already the reason.
+            if let Some(why) = why.filter(|w| !detail.contains(w.trim_end_matches('.'))) {
+                said.push(text(format!(" It is not known because of this: {}.", why.trim_end_matches('.'))));
+            }
+            said
         };
         out.push(Block::More("What was asked of it".into(), vec![Block::List(a.checks.iter().map(one).collect())]));
     }
@@ -390,6 +416,28 @@ pub fn corridor(c: &Corridor, goods: &Goods) -> Vec<Block> {
             left: 2,
         }));
     }
+    out.push(Block::Paragraph(t(match &c.year_before {
+        Maybe::Known(y) => {
+            // Without a share there was no such trade at all.
+            let of = |share: &Maybe<f64>, all: &str, none: &str| {
+                share.known().map_or(none.to_string(), |s| format!("{} of all that it {all}", percent(s * 100.0)))
+            };
+            format!(
+                "For scale: in {} {} sold goods for {} to {} ({}), and bought goods for {} there ({}). This is by CEPII's BACI, \
+                 which makes one number of what both report.",
+                y.year,
+                the(c.reporter),
+                usd(y.exports_usd),
+                the(c.partner),
+                of(&y.share_of_exports, "sold of this good", "it sold this good to nobody"),
+                usd(y.imports_usd),
+                of(&y.share_of_imports, "bought of it", "it bought it from nobody"),
+            )
+        }
+        Maybe::Unknown(why) => {
+            format!("How much it was in the year before is not known: {}.", line(why.unknown.trim_end_matches('.'), 300))
+        }
+    })));
     out
 }
 
