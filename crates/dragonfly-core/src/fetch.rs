@@ -274,6 +274,12 @@ pub trait Fetch {
     fn fetch(&self, request: &Request) -> Result<Document, FetchError>;
 }
 
+impl<F: Fetch + ?Sized> Fetch for &F {
+    fn fetch(&self, request: &Request) -> Result<Document, FetchError> {
+        (**self).fetch(request)
+    }
+}
+
 /// Documents from files, for tests and for the made-up world. It knows only the addresses that it was told.
 #[derive(Debug, Default)]
 pub struct Folder {

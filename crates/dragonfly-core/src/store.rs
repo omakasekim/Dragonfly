@@ -71,6 +71,8 @@ pub struct Store {
     root: PathBuf,
     state: Connection,
     tables: OnceCell<duckdb::Connection>,
+    /// Whether what is kept is on the disk before anything speaks of it.
+    lasting: bool,
     /// The other store, if this one is made by `as_of`, and how far it follows it.
     behind: Option<(PathBuf, Cell<Moment>)>,
     /// The folder of a store that is only there for a while.
@@ -115,13 +117,23 @@ fn document_in(root: &Path, hash: &ContentHash) -> PathBuf {
 impl Store {
     /// Opens the store in a folder, or makes one.
     pub fn open(root: &Path) -> Result<Store, Failure> {
+        Store::make(root, true)
+    }
+
+    /// The same for a store that can be made again, such as that of the made-up world. It does not wait for the disk, which
+    /// is many times faster with thousands of small documents. If the power fails, it can be damaged.
+    pub fn open_scratch(root: &Path) -> Result<Store, Failure> {
+        Store::make(root, false)
+    }
+
+    fn make(root: &Path, lasting: bool) -> Result<Store, Failure> {
         fs::create_dir_all(root.join("documents")).map_err(at(root))?;
         fs::create_dir_all(root.join("partial")).map_err(at(root))?;
         let path = root.join("state.sqlite");
         let mut state = Connection::open(&path).map_err(say)?;
         state.busy_timeout(Duration::from_secs(20)).map_err(say)?;
         state.pragma_update(None, "journal_mode", "wal").map_err(say)?;
-        state.pragma_update(None, "synchronous", "full").map_err(say)?;
+        state.pragma_update(None, "synchronous", if lasting { "full" } else { "off" }).map_err(say)?;
         let t = state.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(say)?;
         let get = |name: &str| t.pragma_query_value(None, name, |r| r.get::<_, i64>(0)).map_err(say);
         match (get("application_id")?, get("user_version")?) {
@@ -143,7 +155,7 @@ impl Store {
             _ => return Err(Failure(format!("{} is no store of Dragonfly", path.display()))),
         }
         t.commit().map_err(say)?;
-        Ok(Store { root: root.to_path_buf(), state, tables: OnceCell::new(), behind: None, _passing: None })
+        Ok(Store { root: root.to_path_buf(), state, tables: OnceCell::new(), lasting, behind: None, _passing: None })
     }
 
     /// A random name that tells this store from every other. A [`Moment`] of one says nothing about another.
@@ -164,7 +176,7 @@ impl Store {
     /// this store.
     pub fn as_of(&self, moment: Moment, kinds: &[&str]) -> Result<Store, Failure> {
         let folder = tempfile::Builder::new().prefix("dragonfly-").tempdir().map_err(say)?;
-        let mut store = Store::open(folder.path())?;
+        let mut store = Store::open_scratch(folder.path())?;
         store.behind = Some((self.root.clone(), Cell::default()));
         store._passing = Some(folder);
         store.go_on_to(moment, kinds)?;
@@ -280,12 +292,16 @@ impl Store {
         } else {
             fs::create_dir_all(folder).map_err(at(folder))?;
             let f = File::open(file).map_err(at(file))?;
-            f.sync_all().map_err(at(file))?;
+            if self.lasting {
+                f.sync_all().map_err(at(file))?;
+            }
             let mut only_read = f.metadata().map_err(at(file))?.permissions();
             only_read.set_readonly(true);
             fs::set_permissions(file, only_read).map_err(at(file))?;
             fs::rename(file, &to).map_err(at(&to))?;
-            File::open(folder).and_then(|d| d.sync_all()).map_err(at(folder))?;
+            if self.lasting {
+                File::open(folder).and_then(|d| d.sync_all()).map_err(at(folder))?;
+            }
         }
         self.state
             .execute(

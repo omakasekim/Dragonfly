@@ -87,7 +87,14 @@ impl<'a> World<'a> {
         self
     }
 
-    fn keep(&self, request: &Request, bytes: &[u8], at: Timestamp, licence: &str) -> Result<Document, Failure> {
+    fn keep(
+        &self,
+        request: &Request,
+        bytes: &[u8],
+        at: Timestamp,
+        licence: &str,
+        total: Option<u64>,
+    ) -> Result<Document, Failure> {
         let failed = |e: std::io::Error| Failure(e.to_string());
         let mut t = tempfile::NamedTempFile::new_in(self.store.partial()).map_err(failed)?;
         t.write_all(bytes).map_err(failed)?;
@@ -101,7 +108,7 @@ impl<'a> World<'a> {
             licence: licence.into(),
         };
         let (_, path) = t.keep().map_err(|e| failed(e.error))?;
-        self.store.keep(&path, &provenance, None, None)
+        self.store.keep(&path, &provenance, None, total)
     }
 }
 
@@ -125,11 +132,11 @@ impl Fetch for World<'_> {
             ];
             files.iter().find(|(address, _)| request.url.starts_with(address)).map(|(_, bytes)| bytes.to_vec())
         };
-        let (bytes, at, licence) = match own {
+        let (bytes, at, licence, total) = match own {
             Some(bytes) if request.range.is_some() => {
                 return Err(broken(format!("a part of {} bytes was asked for", bytes.len()).into()));
             }
-            Some(bytes) => (bytes, DAY.parse().expect("a time"), LICENCE.to_string()),
+            Some(bytes) => (bytes, DAY.parse().expect("a time"), LICENCE.to_string(), None),
             None => {
                 let answer = self
                     .others
@@ -137,7 +144,7 @@ impl Fetch for World<'_> {
                     .map(|o| o.fetch(request))
                     .find(|a| !matches!(a, Err(FetchError::Offline { .. })));
                 let d = answer.unwrap_or_else(|| Err(FetchError::Offline { url: url() }))?;
-                (d.bytes(request.max_bytes)?, d.provenance.fetched_at, d.provenance.licence)
+                (d.bytes(request.max_bytes)?, d.provenance.fetched_at, d.provenance.licence, d.total)
             }
         };
         if bytes.len() as u64 > request.max_bytes {
@@ -149,7 +156,7 @@ impl Fetch for World<'_> {
         {
             return Ok(there.document);
         }
-        self.keep(request, &bytes, at, &licence).map_err(broken)
+        self.keep(request, &bytes, at, &licence, total).map_err(broken)
     }
 }
 
@@ -345,6 +352,12 @@ mod tests {
         assert_eq!(table.text(1 << 20).unwrap(), FIGARO);
         assert!(table.provenance.licence.starts_with("Made up"), "nobody else's licence stands on it");
         assert_eq!(ask("https://example.org/a").unwrap().text(100).unwrap(), "something else");
+        let part = w.fetch(&Request::new("part", "https://example.org/a", "").range(0, 3)).unwrap();
+        assert_eq!(
+            (part.text(100).unwrap().as_str(), part.total),
+            ("some", Some(14)),
+            "how long the whole is comes along"
+        );
         assert_eq!(store.document(&table.provenance.sha256).unwrap(), Some(table.clone()));
         assert_eq!(ask(&table.provenance.url).unwrap(), table);
         assert_eq!(store.documents_of("t").unwrap().len(), 2, "asked twice, kept once");

@@ -2,6 +2,7 @@
 
 pub mod chart;
 pub mod doc;
+pub mod engine;
 pub mod facts;
 pub mod format;
 pub mod home;
@@ -11,6 +12,7 @@ pub mod replay;
 pub mod runs;
 pub mod schema;
 pub mod story;
+pub mod sync;
 pub mod terminal;
 pub mod text;
 pub mod words;
