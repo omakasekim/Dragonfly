@@ -25,8 +25,9 @@ the source under it is fine.
 **The preview of UN Comtrade is slow and short.** It takes about twenty seconds for an answer, and gives at most 500 records. When
 there were more it does not say so. An answer with 500 records therefore counts as cut, and the question is asked again in halves.
 Between two questions the program waits, and it stops after 500 questions in 24 hours: "users are expected to consider others by
-avoiding excessive usage". What is stored is not asked for again. A search takes 18 to 48 questions for each good, so six to sixteen
-minutes the first time.
+avoiding excessive usage". What is stored is not asked for again. A search takes 18 to 48 questions for one good
+between two countries, so six to sixteen minutes the first time. `dragonfly run` makes three such searches, unless `--watch` says
+otherwise.
 
 **If you have a key** of a free account at UN Comtrade, answers can be longer. Everything works without one.
 

@@ -124,7 +124,7 @@ dragonfly find 2024/2754                  # what the Official Journal says, and 
 dragonfly run shk_32024r2754_chn_1        # from the evidence to the brief
 ```
 
-The first run asks UN Comtrade some ninety questions, one after the other, which takes fifteen to thirty minutes. Then it says:
+The first run asks UN Comtrade some ninety questions, one after the other, which takes about half an hour. Then it says:
 
 ```
 The European Union puts a duty on goods from China

@@ -132,6 +132,11 @@ def names():
     return [(kind, re.compile(p, re.I)) for p, kind in found.items()]
 
 
+# DuckDB's official library names two of its own sources by their path on the computer that built it. That was a Mac of
+# GitHub's too, so its home folder has the same name as the one of the Mac that builds a release of Dragonfly.
+DUCKDB = re.compile(rb"/Users/runner/work/duckdb/duckdb/")
+
+
 def parts(name, data, depth=0):
     """The file itself and what is packed in it."""
     yield name, data
@@ -193,6 +198,7 @@ def scan_names(paths):
             continue  # deleted, not committed yet
         seen += 1
         for part, body in parts(name, data):
+            body = DUCKDB.sub(b"", body)
             for kind, pattern in patterns:
                 if m := pattern.search(body):
                     found += 1
