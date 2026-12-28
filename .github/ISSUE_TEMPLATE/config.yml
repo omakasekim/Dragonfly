@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem, or a wrong number that looks right
+    url: https://github.com/omakasekim/Dragonfly/security/policy
+    about: How to report it in private, so that it can be fixed before everybody knows it.

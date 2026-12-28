@@ -1,0 +1,38 @@
+name: Set up
+description: The compiler that releases are built with, the crates of Cargo.lock, and DuckDB's official library
+
+inputs:
+  rust:
+    description: Version of Rust. CI also builds with the oldest that README names.
+    default: "1.100.1"
+
+runs:
+  using: composite
+  steps:
+    - name: Rust
+      shell: bash
+      env:
+        RUST: ${{ inputs.rust }}
+      run: |
+        rustup toolchain install "$RUST" --profile minimal --component clippy,rustfmt --no-self-update
+        rustup default "$RUST"
+        rustc -vV
+
+    # Only what was downloaded. Everything is compiled anew.
+    - name: Downloaded crates
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          ~/.cargo/registry/index
+          ~/.cargo/registry/cache
+        key: crates-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}
+        restore-keys: crates-${{ runner.os }}-${{ runner.arch }}-
+
+    - name: Crates
+      shell: bash
+      run: cargo fetch --locked --quiet
+
+    # Not compiled, which would take an hour, but fetched from the release and compared with its SHA-256.
+    - name: DuckDB
+      shell: bash
+      run: scripts/duckdb.sh
