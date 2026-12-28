@@ -19,6 +19,7 @@ csv = "1.4"
 # GDELT and nobody else gives MD5 sums. They show a damaged file, not a forged one.
 md-5 = "0.11"
 quick-xml = "0.43"
+regex = "1.13"
 serde = { version = "1", features = ["derive"] }
 # Without this a number that was written and read again can be another one in its last digit.
 serde_json = { version = "1", features = ["float_roundtrip"] }

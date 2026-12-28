@@ -634,6 +634,7 @@ dependencies = [
  "dragonfly-core",
  "md-5",
  "quick-xml",
+ "regex",
  "serde",
  "serde_json",
  "sha2",
