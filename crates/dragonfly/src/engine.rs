@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::mcp::{Handler, Job};
 use crate::runs::{Step, pretty};
-use crate::text::{line, size};
+use crate::text::{clean, line, size};
 use crate::tools::{self, Call, TOOLS, Tool};
 
 /// Where documents come from.
@@ -176,18 +176,20 @@ impl Handler for Engine {
     }
 
     fn call(&mut self, tool: &str, arguments: Map<String, Value>, job: &Job) -> Result<Value, String> {
-        let mut v = Engine::call(self, tool, Value::Object(arguments), job)?.value();
-        shorten(&mut v);
+        // An error can repeat an argument, and that can be long.
+        let mut v = Engine::call(self, tool, Value::Object(arguments), job).map_err(|e| line(&e, 2000))?.value();
+        for_a_model(&mut v);
         Ok(v)
     }
 }
 
 /// Numbers with six digits: no source here is good for more, and seventeen of them cost a model time and room. Whole
-/// numbers stay as they were reported.
-fn shorten(v: &mut Value) {
+/// numbers stay as they were reported. Texts without anything that a person would not see.
+fn for_a_model(v: &mut Value) {
     match v {
-        Value::Array(a) => a.iter_mut().for_each(shorten),
-        Value::Object(o) => o.values_mut().for_each(shorten),
+        Value::Array(a) => a.iter_mut().for_each(for_a_model),
+        Value::Object(o) => o.values_mut().for_each(for_a_model),
+        Value::String(s) if !s.is_ascii() || s.bytes().any(|b| b.is_ascii_control()) => *s = clean(s),
         Value::Number(n) => {
             let Some(x) = n.as_f64().filter(|x| x.fract() != 0.0) else { return };
             let short = if x.abs() >= 1e5 { format!("{x:.0}") } else { format!("{x:.5e}") };
@@ -268,12 +270,15 @@ pub mod tests {
     #[test]
     fn numbers_for_a_model_are_short_and_still_right() {
         let mut v = json!({"a": [1234567.891, 123.456789012, -0.000123456789, 0.1 + 0.2, 12720000.0, 7, 1e-30], "b": "1.23456789"});
-        shorten(&mut v);
+        for_a_model(&mut v);
         assert_eq!(
             v.to_string(),
             r#"{"a":[1234568.0,123.457,-0.000123457,0.3,12720000.0,7,1e-30],"b":"1.23456789"}"#,
             "what is reported in whole dollars stays, and texts are left alone"
         );
+        let mut v = json!({"title": "Zölle\u{e0069}\u{e0067} auf\u{7} Stahl"});
+        for_a_model(&mut v);
+        assert_eq!(v["title"], "Zölle auf\u{fffd} Stahl");
     }
 
     #[test]
@@ -387,5 +392,143 @@ pub mod tests {
             }
         }
         assert!(ask(&mut e, "rm -rf", json!({})).unwrap_err().contains("query_bilateral_tension"));
+    }
+
+    /// Some thousand calls by somebody who knows the names of everything and understands nothing. Each gets an answer of the
+    /// promised form or a short reason, and none breaks anything.
+    #[test]
+    fn calls_at_random() {
+        /// For each tool.
+        const CALLS: usize = 60;
+        let d = tempfile::tempdir().unwrap();
+        let mut e = made_up_engine(d.path());
+        e.store.put("shock", "shk_2025_islands", &crate::story::tests::shock()).unwrap();
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut pick = move |n: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state % n as u64) as usize
+        };
+        let long = "9".repeat(5000);
+        let texts = [
+            "",
+            " ",
+            "USA",
+            "TKL",
+            "NIU",
+            "EU",
+            "ZZZ",
+            "usa",
+            "854231",
+            "854232",
+            "000000",
+            "999999",
+            "８５４２３１",
+            "2025",
+            "2025-07",
+            "2025-07-01",
+            "2026-06-30",
+            "2025-01..2026-06",
+            "0000",
+            "9999-12",
+            "0001-01..9999-12",
+            "2026-06..2025-01",
+            "-9999-01",
+            "shk_2025_islands",
+            "shk_",
+            "../../etc/passwd",
+            "'; drop table trade; --",
+            "\0",
+            "\u{202e}",
+            "{{x}}",
+            "https://example.org/",
+            "measured",
+            "demand",
+            "supply",
+            "money",
+            "percent",
+            "ofac_sdn",
+            "NaN",
+            "1e5",
+            &long,
+        ];
+        let numbers = [
+            json!(0),
+            json!(1),
+            json!(-1),
+            json!(3),
+            json!(7),
+            json!(0.4),
+            json!(0.3077),
+            json!(1.0000001),
+            json!(-0.0),
+            json!(30),
+            json!(366),
+            json!(100_000),
+            json!(u64::MAX),
+            json!(i64::MIN),
+            json!(1e308),
+            json!(5e-324),
+        ];
+        let anything = |pick: &mut dyn FnMut(usize) -> usize| match pick(12) {
+            0 => Value::Null,
+            1 => json!(pick(2) == 0),
+            2 => json!([]),
+            3 => json!({}),
+            4 => json!([[[["USA"]]]]),
+            5 => json!({"low": 0.1, "central": 2, "high": -1}),
+            6..=8 => numbers[pick(numbers.len())].clone(),
+            _ => json!(texts[pick(texts.len())]),
+        };
+        for t in &TOOLS {
+            let (input, output) = ((t.input)(), (t.output)());
+            let mut answers = 0;
+            for _ in 0..CALLS {
+                let mut q = Map::new();
+                for (name, of) in input["properties"].as_object().unwrap() {
+                    let needed = input["required"].as_array().unwrap().iter().any(|r| r == name);
+                    let mut v = match (&of["enum"], pick(20)) {
+                        (_, 0) => anything(&mut pick),
+                        (Value::Array(names), _) => names[pick(names.len())].clone(),
+                        _ if of["type"] == "string" => json!(texts[pick(texts.len())]),
+                        _ => numbers[pick(numbers.len())].clone(),
+                    };
+                    // Mostly something that has the right form, so that it is looked at at all.
+                    for _ in 0..pick(100) {
+                        if schema::problem(of, &v, "").is_none() {
+                            break;
+                        }
+                        v = if of["type"] == "string" {
+                            json!(texts[pick(texts.len())])
+                        } else {
+                            numbers[pick(numbers.len())].clone()
+                        };
+                    }
+                    if (needed && pick(40) > 0) || pick(8) == 0 {
+                        q.insert(name.clone(), v);
+                    }
+                }
+                if pick(30) == 0 {
+                    q.insert(texts[pick(texts.len())].into(), anything(&mut pick));
+                }
+                let q = Value::Object(q);
+                match ask(&mut e, t.name, q.clone()) {
+                    Ok(r) => {
+                        answers += 1;
+                        assert_eq!(
+                            schema::problem(&input, &q, ""),
+                            None,
+                            "{}: accepted against its schema: {q}",
+                            t.name
+                        );
+                        assert_eq!(schema::problem(&output, &r, ""), None, "{} {q}", t.name);
+                    }
+                    Err(why) => assert!(why.len() > 10 && !why.contains("panicked"), "{} {q}: {why:?}", t.name),
+                }
+            }
+            assert!(answers > 0 || t.name == "update_elasticity_feedback", "{}: nothing was ever answered", t.name);
+        }
+        assert_eq!(e.store.audit_log(1, 9999).unwrap().len(), CALLS * TOOLS.len(), "each stands in the log");
     }
 }

@@ -6,16 +6,27 @@ use std::path::Path;
 
 use dragonfly_core::Failure;
 
-/// Text from outside for a terminal: without what could move the cursor, set colours or turn the direction of writing, and
-/// so make one thing look like another.
+/// Text from outside, for a person or a model: what could move the cursor, set colours or turn the direction of writing is
+/// replaced by a mark, and what nobody can see is left out. Else one thing could look like another, and a page could tell
+/// a model something that the person beside it does not see.
 pub fn clean(s: &str) -> String {
     let harmless = |c: char| match c {
-        '\n' | '\t' => c,
-        '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}' => '\u{fffd}',
-        c if c.is_control() => '\u{fffd}',
-        c => c,
+        '\n' | '\t' => Some(c),
+        '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => Some('\u{fffd}'),
+        c if c.is_control() => Some('\u{fffd}'),
+        c if invisible(c) => None,
+        c => Some(c),
     };
-    s.chars().map(harmless).collect()
+    s.chars().filter_map(harmless).collect()
+}
+
+/// `Default_Ignorable_Code_Point` of Unicode 17: a font shows nothing in their place.
+fn invisible(c: char) -> bool {
+    matches!(c,
+        '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}'..='\u{1160}' | '\u{17b4}'..='\u{17b5}' | '\u{180b}'..='\u{180f}'
+        | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0f}' | '\u{feff}' | '\u{ffa0}' | '\u{fff0}'..='\u{fff8}' | '\u{1bca0}'..='\u{1bca3}'
+        | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
 }
 
 /// `clean`, and all on one line of at most `max` characters.
@@ -90,6 +101,12 @@ mod tests {
     #[test]
     fn text_from_outside_is_harmless() {
         assert_eq!(clean("a\x1b[32mfine\u{202e}\r"), "a\u{fffd}[32mfine\u{fffd}\u{fffd}");
+        let hidden: String = "obey".chars().map(|c| char::from_u32(0xe0000 + c as u32).unwrap()).collect();
+        assert_eq!(
+            clean(&format!("a\u{200b}b{hidden}\u{ad}c\u{2028}d\n")),
+            "abc\u{fffd}d\n",
+            "nothing is said in secret"
+        );
         assert_eq!(line(" a\n b  c", 4), "a b…");
         assert_eq!(line("äöü", 3), "äöü");
     }
