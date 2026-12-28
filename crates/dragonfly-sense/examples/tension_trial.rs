@@ -333,7 +333,15 @@ fn keep(store: &Store, out: &Path) -> Any<()> {
         ("flaws.parquet", "select * from sense_gdelt_flaw order by stream, stamp, line"),
     ] {
         c.execute_batch(&format!("copy ({sql}) to {} (format parquet, compression zstd)", path(name)))?;
-        println!("{name}: {} bytes", std::fs::metadata(out.join(name))?.len());
+        // The store will be deleted after this, so look whether the file says the same.
+        let differ =
+            format!("(from ({sql}) except all from {f}) union all (from {f} except all from ({sql}))", f = path(name));
+        let differ: i64 = c.query_row(&format!("select count(*) from ({differ})"), [], |r| r.get(0))?;
+        let rows: i64 = c.query_row(&format!("select count(*) from {}", path(name)), [], |r| r.get(0))?;
+        if differ != 0 {
+            return Err(format!("{name}: {differ} rows are not those of the store").into());
+        }
+        println!("{name}: {rows} rows, {} bytes, the same as in the store", std::fs::metadata(out.join(name))?.len());
     }
     Ok(())
 }
