@@ -758,6 +758,7 @@ pub mod tests {
             "reading": "loss", "together_with": [],
             "total": {"output_delta": around(-345.3), "without_double_counting": around(-338.0),
                 "value_added_delta": around(-219.9)},
+            "total_dampened": {"unknown": "nobody has looked"},
             "economies": [economy("TKL", -266.2, -180.0, -32.0), economy("NFK", -60.5, -30.0, -9.0),
                 economy("USA", -17.2, -9.0, -0.9)],
             "trade_year": 2023,

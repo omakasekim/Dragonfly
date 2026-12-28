@@ -136,7 +136,7 @@ pub struct Cut {
     pub destination: Economy,
     /// All that it delivers there in the year of the table, in the unit of the table.
     pub deliveries: f64,
-    /// The part of it that is lost.
+    /// The part of it that is lost, as a positive number. Negative if deliveries are won.
     pub lost: Range,
     /// The same trade in the customs statistics, for one unit of `deliveries`. Far from 1, the two sources do not speak of
     /// the same goods.
@@ -162,7 +162,8 @@ pub struct Bottleneck {
     pub sector: Sector,
     /// The industry that makes it, in all economies together.
     pub input: Sector,
-    /// In percent of all that this buyer gets from `input`, its own country included.
+    /// In percent of all that this buyer gets from `input`, its own country included. As in [`Cut`] a positive number is a
+    /// loss.
     pub lost_pct: Range,
     /// In the unit of the table.
     pub lost: Range,
@@ -240,6 +241,8 @@ pub struct ContagionReport {
     /// Other shocks that were computed together with this one.
     pub together_with: Vec<ShockId>,
     pub total: Total,
+    /// `total` after the trade that went around.
+    pub total_dampened: Maybe<Total>,
     /// The largest loss of value added first.
     pub economies: Vec<EconomyImpact>,
     /// The year of the trade data behind `base_usd` and the shares of the goods in an industry.
