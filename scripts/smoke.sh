@@ -52,7 +52,35 @@ sed 's/"central": -/"central": -9/' "$step" >"$work/step" && mv "$work/step" "$s
 expect 2 dragonfly replay "$work/changed"
 grep -q 'no longer what this run wrote' "$work/progress" || fail "nobody notices that a result was changed"
 
-# An agent sees seven tools, and gets no shock accepted that nothing proves.
+# A measure is found in its notice, and followed by the id under which it was shown.
+expect 0 dragonfly --made-up find 854231 --country TKL
+said 'dragonfly run shk_2025_99001_tkl_1'
+expect 0 dragonfly --made-up run shk_2025_99001_tkl_1
+[ -s runs/shk_2025_99001_tkl_1/BRIEF.md ] || fail "a measure that was found cannot be run"
+
+# An agent, here a small script, finds it too, and another one that only claims something gets nowhere.
+cat >"$work/agent.sh" <<'EOF'
+case $(cat) in
+*'"paragraphs"'*) echo '{"paragraphs": ["The suppliers lose {{demand.total}} of output."], "further": []}' ;;
+*'- o1: '*) echo '{"propose": "o1"}' ;;
+*) echo '{"call": {"tool": "verify_policy_registry", "arguments": {"entity_or_hs_code": "854231", "registry": "federal_register", "country": "TKL"}}}' ;;
+esac
+EOF
+cat >"$DRAGONFLY_HOME/agents.toml" <<EOF
+[[agent]]
+name = "finder"
+command = ["/bin/sh", "$work/agent.sh"]
+
+[[agent]]
+name = "babbler"
+command = ["/bin/echo", "I am sure that there is a duty of 100 %."]
+EOF
+expect 0 dragonfly --made-up investigate USA TKL --day 2025-06-24
+grep -q 'What an agent makes of it' runs/shk_2025_99001_tkl_1*/BRIEF.md || fail "the words of the agent are not in the brief"
+expect 1 dragonfly --made-up investigate USA TKL --day 2025-06-24 --agent babbler
+said 'No official measure between the United States and Tokelau was proven'
+
+# An agent of its own sees seven tools, and gets no shock accepted that nothing proves.
 {
     printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}'
     printf '%s\n' '{"jsonrpc":"2.0","method":"notifications/initialized"}'
@@ -67,4 +95,4 @@ if grep -q shk_rumour "$work/said"; then fail "a shock without evidence was acce
 # What is not stored is not known, and nobody is asked for it.
 expect 2 dragonfly --offline corridor 854231 USA CHN 2025
 [ ! -s "$work/said" ] || fail "there is an answer without a source"
-echo "smoke: demo, replay, report and the tools for agents work, and what was changed or not proved is noticed"
+echo "smoke: demo, find, run, replay, report and agents work, and what was changed or not proved is noticed"

@@ -7,7 +7,9 @@ use dragonfly_core::{Date, Failure, Maybe, Party, PolicyShock, Registry, ShockId
 use dragonfly_sense::gate::Refusal;
 use dragonfly_sense::notices::{self, Later};
 use dragonfly_sense::registry::Near;
-use dragonfly_sense::verify::{ListEntry, Match, OfficialNotice, Ready, RegistryAnswer, RegistryQuery, Related};
+use dragonfly_sense::verify::{
+    AskedFor, ListEntry, Match, OfficialNotice, Ready, RegistryAnswer, RegistryQuery, Related,
+};
 use serde_json::{Value, json};
 
 use super::out::{print_json, show, with_ticker};
@@ -40,6 +42,15 @@ pub struct Wanted {
 /// lists.
 fn places(what: &str) -> Vec<Registry> {
     let by_number: Vec<Registry> = JOURNALS.into_iter().filter(|r| notices::number(*r, what).is_some()).collect();
+    // How Americans cite: Executive Order 14195, Proclamation 10908, 90 FR 9121.
+    let words: Vec<String> = what.split_whitespace().map(str::to_lowercase).collect();
+    let is_number = |w: &String| !w.is_empty() && w.bytes().all(|b| b.is_ascii_digit());
+    let order =
+        matches!(words.first().map(String::as_str), Some("executive" | "proclamation" | "eo" | "e.o." | "proc."));
+    let page = matches!(&words[..], [a, fr, b] if is_number(a) && fr == "fr" && is_number(b));
+    if order && words.last().is_some_and(is_number) || page {
+        return vec![Registry::FederalRegister];
+    }
     let code = !what.is_empty() && what.chars().all(|c| c.is_ascii_digit() || matches!(c, '.' | ' '));
     match (by_number.is_empty(), code) {
         (false, _) => by_number,
@@ -71,9 +82,10 @@ pub fn find(here: &Here, wanted: &Wanted) -> Result<u8, Failure> {
         answers.push((registry, answer));
     }
     let found = answers.iter().any(|(_, a)| a.as_ref().is_ok_and(|a| matches!(a.r#match, Maybe::Known(Some(_)))));
-    // What nobody could look at is no "no".
+    // What nobody could look at is no "no". Words are no such question: they only list what there is to choose from.
     let missing = answers.iter().find_map(|(r, a)| match a {
         Err(why) => Some((r, why.clone())),
+        Ok(a) if a.asked_for == AskedFor::Words && !a.related.is_empty() => None,
         Ok(a) => a.r#match.why().map(|why| (r, why.to_string())),
     });
     if here.json {
@@ -85,13 +97,15 @@ pub fn find(here: &Here, wanted: &Wanted) -> Result<u8, Failure> {
     } else {
         let mut blocks: Vec<Block> = answers.iter().flat_map(|(registry, a)| shown(*registry, a)).collect();
         let here: Vec<&RegistryAnswer> = answers.iter().filter_map(|(_, a)| a.as_ref().ok()).collect();
-        let mut notes: Vec<&str> = Vec::new();
-        for n in here.iter().flat_map(|a| &a.notes) {
-            if !notes.contains(&n.as_str()) {
-                notes.push(n);
-            }
+        let shared = |n: &&str| here.iter().all(|a| a.notes.iter().any(|m| m == n));
+        fn of(a: &RegistryAnswer) -> Vec<&str> {
+            a.notes.iter().map(String::as_str).collect()
         }
-        blocks.extend(story::unknowns(&[("", notes)]));
+        let mut notes = vec![("", here.first().map_or(vec![], |a| of(a).into_iter().filter(shared).collect()))];
+        for a in &here {
+            notes.push((a.registry.as_str(), of(a).into_iter().filter(|n| !shared(n)).collect()));
+        }
+        blocks.extend(story::unknowns(&notes));
         let ids: Vec<&ShockId> = here.iter().flat_map(|a| offered(a)).map(|r| &r.shock.shock_id).collect();
         blocks.extend(match ids[..] {
             [] => None,
@@ -148,24 +162,23 @@ fn shown(registry: Registry, a: &Result<RegistryAnswer, String>) -> Vec<Block> {
         Maybe::Known(Some(Match::Entries(all))) => out.extend(all.iter().flat_map(entry)),
         Maybe::Known(Some(Match::Notices(all))) => out.extend(all.iter().flat_map(notice)),
         Maybe::Known(None) => out.push(Block::Paragraph(t("Nothing here is exactly this."))),
+        Maybe::Unknown(_) if a.asked_for == AskedFor::Words && !a.related.is_empty() => {
+            out.push(Block::Paragraph(t("Words are no exact question. Choose a notice, and ask with its number.")));
+        }
         Maybe::Unknown(why) => out.push(Block::Note(t(format!("Not known: {}", line(&why.unknown, 1000))))),
     }
     let head = |names: &[&str]| names.iter().map(|n| n.to_string()).collect();
     if !a.related.is_empty() {
-        let row = |r: &Related| {
+        let one = |r: &Related| {
+            let day = r.day.map_or(String::new(), |d| format!(", {}", words::day(d)));
+            let why = r.why.as_deref().map_or(String::new(), |why| format!(" {}", line(why, 300)));
             vec![
-                line(&r.number, 40),
-                r.day.map_or(String::new(), |d| d.to_string()),
-                line(&r.title, 200),
-                line(r.why.as_deref().unwrap_or("Not read: ask with its number."), 300),
+                Span::Strong(line(&r.number, 40)),
+                Span::Text(format!("{day}: {}.{why}", line(&short_title(&r.title), 300).trim_end_matches('.'))),
             ]
         };
         out.push(Block::Smaller(format!("No match, but it may have to do with it ({} in all)", a.related_in_all)));
-        out.push(Block::Table(Table {
-            head: head(&["Notice", "Day", "Title", "Why it is none"]),
-            rows: a.related.iter().map(row).collect(),
-            left: 4,
-        }));
+        out.push(Block::List(a.related.iter().map(one).collect()));
     }
     if !a.near.is_empty() {
         let row = |n: &Near| vec![line(&n.name, 200), line(&n.listed_as, 200), line(&n.entry_id, 60)];
@@ -206,14 +219,17 @@ fn notice(n: &OfficialNotice) -> Vec<Block> {
     let mut out = vec![
         Block::Smaller(line(&n.title, 300)),
         Block::Paragraph(vec![
-            Span::Text(format!("{} {}, published {day}. ", words::capital(&line(&n.kind, 60)), line(&n.number, 40))),
+            Span::Text(format!("{} {}, published {day}. ", words::act(&line(&n.kind, 60)), line(&n.number, 40))),
             Span::Link("Read it".into(), n.page.clone()),
         ]),
     ];
+    let list = |some: &mut dyn Iterator<Item = String>| Block::List(some.take(SHOWN).map(t).collect());
     if n.needs_country {
         out.push(Block::Note(t("What it lays down depends on the country: ask again with --country.")));
     } else if n.shocks.is_empty() {
         out.push(Block::Paragraph(t("Dragonfly finds no measure in it that could be computed.")));
+        let why = |r: &Refusal| line(&format!("{} {}", r.reason, r.to_do), 800);
+        out.extend((!n.refused.is_empty()).then(|| list(&mut n.refused.iter().map(why))));
     }
     if !n.shocks.is_empty() {
         out.push(Block::List(n.shocks.iter().map(ready).collect()));
@@ -227,29 +243,48 @@ fn notice(n: &OfficialNotice) -> Vec<Block> {
             conditions.push(c);
         }
     }
-    let list = |some: &mut dyn Iterator<Item = String>| Block::List(some.take(SHOWN).map(t).collect());
     if !conditions.is_empty() {
-        let all = list(&mut conditions.iter().map(|c| line(c, 600)));
-        out.push(Block::More("What has to be true for these numbers to hold".into(), vec![all]));
+        out.push(Block::Paragraph(t("What is computed from this holds only if:")));
+        out.push(list(&mut conditions.iter().map(|c| line(c, 600))));
     }
-    if !n.refused.is_empty() {
-        let why = list(&mut n.refused.iter().map(|r: &Refusal| line(&r.reason, 600)));
-        out.push(Block::More("What else it says, and why that cannot be used".into(), vec![why]));
+    if !n.shocks.is_empty() && !n.refused.is_empty() {
+        out.push(Block::Paragraph(t("What else it says cannot be used:")));
+        out.push(list(&mut n.refused.iter().map(|r: &Refusal| line(&r.reason, 600))));
     }
     if !n.later.is_empty() {
-        let name = |l: &Later| line(l.number.as_deref().unwrap_or(&l.name), 120);
-        let names: Vec<String> = n.later.iter().map(name).collect();
-        let more = match n.later_in_all - names.len().min(n.later_in_all) {
-            0 => String::new(),
-            more => format!(", and {more} more"),
+        let one = |l: &Later| {
+            let day = l.day().map_or(String::new(), |d| format!(", {}", words::day(d)));
+            let name = line(&short_title(&l.name), 200);
+            format!(
+                "{} it{day}: {}",
+                words::capital(l.how.as_str()),
+                l.number.as_deref().map_or(name.clone(), |n| format!("{}, {name}", line(n, 40)))
+            )
         };
-        out.push(Block::Note(t(format!("Later documents change it: {}{more}.", and(&names)))));
+        out.push(Block::Paragraph(t(format!("Later documents that change it, {} in all:", n.later_in_all))));
+        out.push(list(&mut n.later.iter().map(one)));
     }
     if n.pictures > 0 {
         let pages = count(n.pictures, "page");
         out.push(Block::Note(t(format!("{pages} of it are printed as pictures, which Dragonfly cannot read."))));
     }
     out
+}
+
+/// The title of an act of the Union without its number and day, which stand beside it: `Commission Implementing Regulation (EU)
+/// 2024/2754 of 29 October 2024 imposing a definitive countervailing duty` says what it does only in its second half.
+fn short_title(title: &str) -> String {
+    const ACTS: [&str; 3] = ["Regulation (E", "Decision (", "Directive (E"];
+    let words: Vec<&str> = title.split_whitespace().collect();
+    let year = |w: &str| w.len() == 4 && w.bytes().all(|b| b.is_ascii_digit());
+    // `of 29 October 2024`, near the beginning.
+    let day = words.windows(4).take(16).position(|w| w[0] == "of" && w[1].len() < 3 && year(w[3]));
+    match day {
+        Some(i) if i + 4 < words.len() && ACTS.iter().any(|a| title.contains(a)) => {
+            words::capital(&words[i + 4..].join(" "))
+        }
+        _ => title.into(),
+    }
 }
 
 /// A shock that can be run as it stands.
@@ -275,11 +310,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn titles_say_what_an_act_does() {
+        let long = "Commission Implementing Regulation (EU) 2024/2754 of 29 October 2024 imposing a definitive countervailing \
+                    duty on imports";
+        assert_eq!(short_title(long), "Imposing a definitive countervailing duty on imports");
+        for whole in [
+            "Notice of Modification: Acts of 18 September 2024 and others",
+            "Case T-37/25: Action brought on 22 January 2025",
+            "Regulation (EU) 2024/1 of 2 January 2024",
+            "",
+        ] {
+            assert_eq!(short_title(whole), whole);
+        }
+    }
+
+    #[test]
     fn a_question_goes_where_it_can_be_answered() {
         assert_eq!(places("2024-21217"), [Registry::FederalRegister]);
         assert_eq!(places("32024R2754"), [Registry::EurLex]);
         assert_eq!(places("854231"), JOURNALS);
         assert_eq!(places("8542.31.00"), JOURNALS);
         assert_eq!(places("Coconut Trading Ltd"), LISTS);
+        for cited in ["Executive Order 14195", "E.O. 14195", "Proclamation 10908", "90 FR 9121"] {
+            assert_eq!(places(cited), [Registry::FederalRegister], "{cited}");
+        }
+        assert_eq!(places("Executive Air 14195 Ltd"), LISTS);
+        assert_eq!(places("Regulation (EU) 2024/2754"), [Registry::EurLex]);
     }
 }

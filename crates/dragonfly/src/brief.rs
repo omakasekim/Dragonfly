@@ -17,7 +17,7 @@ use crate::doc::{self, Block, Span, Text, t};
 use crate::facts::Facts;
 use crate::goods::Goods;
 use crate::runs::{Run, pretty};
-use crate::text::{and, line};
+use crate::text::{and, line, sentence};
 use crate::words::{self, the};
 use crate::{flow, story};
 
@@ -169,7 +169,9 @@ impl Findings {
                     ]);
                 }
             }
-            Maybe::Unknown(why) => out.push(t(format!("What the measure costs is not known: {}", why.unknown))),
+            Maybe::Unknown(why) => {
+                out.push(t(format!("What the measure costs is not known: {}", sentence(&why.unknown))))
+            }
         }
         match &self.traced {
             Maybe::Known(r) => {
@@ -181,7 +183,7 @@ impl Findings {
                     ],
                     Maybe::Unknown(why) => t(format!(
                         "How much of the lost trade came back through third countries is not known: {}",
-                        why.unknown
+                        sentence(&why.unknown)
                     )),
                 });
                 let strong: Vec<String> =
@@ -192,7 +194,7 @@ impl Findings {
                 }
             }
             Maybe::Unknown(why) => {
-                out.push(t(format!("Where the goods went was not found out: {}", why.unknown)));
+                out.push(t(format!("Where the goods went was not found out: {}", sentence(&why.unknown))));
             }
         }
         if self.left.known().is_some() {

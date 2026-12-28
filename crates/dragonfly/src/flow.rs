@@ -10,7 +10,8 @@
 use std::path::Path;
 
 use dragonfly_core::jiff::ToSpan;
-use dragonfly_core::{ContagionReport, Date, Failure, Maybe, Period, PolicyShock, ShockId, WatchItem};
+use dragonfly_core::{ContagionReport, Date, Failure, Maybe, Month, Period, PolicyShock, ShockId, WatchItem};
+use dragonfly_sense::gate::Verdict;
 use dragonfly_trace::trace::{self, Traced};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -25,6 +26,7 @@ use crate::runs::{Run, pretty, sources};
 use crate::talk::Answers;
 use crate::text::{count, line};
 use crate::tools::{SHOCKS, Table};
+use crate::words;
 
 /// The names of the steps, in their order.
 pub const SHOCK: &str = "shock";
@@ -70,6 +72,18 @@ pub fn proposal(s: &PolicyShock) -> Result<Value, Failure> {
     Ok(v)
 }
 
+/// Months in which the measure was not in force yet say nothing about it. Whoever asks for them hears that before the work.
+pub fn check_period(s: &PolicyShock, period: Option<Period>) -> Result<(), Failure> {
+    let first = Month::first_whole(dragonfly_core::day(s.timestamp_utc));
+    match (period, first) {
+        (Some(p), Some(first)) if p.first() < first => Err(Failure(format!(
+            "the period {p} begins before {}, the first whole month with the measure",
+            words::month(first)
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Runs the chain for a proposed shock, and writes the brief. `told` hears of each step.
 pub fn run(
     e: &mut Engine,
@@ -95,9 +109,9 @@ pub fn run(
         _ => {
             told("checking the evidence");
             let answer = e.step("emit_policy_shock", proposal.clone(), job)?;
-            if answer.value()["shock"].is_null() {
-                return Ok(Ended::Refused(answer.value()));
-            }
+            let accepted: Option<PolicyShock> = read::<Verdict>(&answer.json)?.shock;
+            let Some(shock) = accepted else { return Ok(Ended::Refused(answer.value())) };
+            check_period(&shock, wish.period)?;
             let made_up = matches!(e.origin, Origin::MadeUp(_));
             let mut run = Run::begin(runs, &e.store, &id, made_up, asked)?;
             run.add(SHOCK, "emit_policy_shock", proposal.clone(), e.store.moment()?, &answer.json)?;
@@ -282,6 +296,19 @@ pub mod tests {
     use super::*;
     use crate::demo;
     use crate::engine::tests::{made_up_engine, with_job};
+
+    #[test]
+    fn a_period_before_the_measure_is_refused_before_the_work() {
+        let d = tempfile::tempdir().unwrap();
+        let runs = d.path().join("runs");
+        let mut e = made_up_engine(d.path());
+        let proposal = with_job(|job| demo::proposal(&mut e, job)).unwrap();
+        let wish = Wish { period: Some("2025-06..2025-12".parse().unwrap()), ..Wish::default() };
+        let ended = with_job(|job| run(&mut e, &runs, &proposal, &wish, None, &|_| {}, job));
+        let why = ended.err().expect("the measure began in July").0;
+        assert_eq!(why, "the period 2025-06..2025-12 begins before July 2025, the first whole month with the measure");
+        assert!(!runs.exists(), "there is no run");
+    }
 
     fn done(e: &mut Engine, runs: &Path, proposal: &Value, wish: &Wish) -> Run {
         match with_job(|job| run(e, runs, proposal, wish, None, &|_| {}, job)).unwrap() {

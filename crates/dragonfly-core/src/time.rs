@@ -27,6 +27,13 @@ impl Month {
         Month::new(day.year(), day.month())
     }
 
+    /// The first month that lies whole after the beginning of this day. One with days before and after a measure says
+    /// nothing about either.
+    pub fn first_whole(since: Date) -> Option<Month> {
+        let month = Month::of(since)?;
+        if since.day() == 1 { Some(month) } else { month.plus(1) }
+    }
+
     pub fn year(self) -> i16 {
         self.year
     }
@@ -195,6 +202,9 @@ mod tests {
             assert!(bad.parse::<Month>().is_err(), "{bad}");
         }
         assert!(m("2199-12").plus(1).is_none() && m("1900-01").plus(i32::MIN).is_none());
+        let whole = |d: &str| Month::first_whole(d.parse().unwrap());
+        assert_eq!((whole("2025-02-01"), whole("2025-02-02")), (Some(m("2025-02")), Some(m("2025-03"))));
+        assert_eq!((whole("2025-12-31"), whole("1899-12-31")), (Some(m("2026-01")), None));
     }
 
     #[test]

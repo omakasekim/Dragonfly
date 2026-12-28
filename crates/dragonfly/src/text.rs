@@ -80,6 +80,11 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
+/// With exactly one full stop at its end: a reason comes with or without.
+pub fn sentence(s: &str) -> String {
+    format!("{}.", s.trim_end().trim_end_matches('.'))
+}
+
 /// Such as `a, b and c`.
 pub fn and(parts: &[String]) -> String {
     match parts {

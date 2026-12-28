@@ -38,8 +38,8 @@ impl Terminal {
         let mut out: Vec<String> = vec![];
         for b in blocks {
             match b {
-                Block::Heading(s) => out.push(self.heading(&line(s, usize::MAX))),
-                Block::Smaller(s) => out.push(self.bold(&line(s, usize::MAX))),
+                Block::Heading(s) => out.push(self.heading(&line(s, usize::MAX), "=")),
+                Block::Smaller(s) => out.push(self.heading(&line(s, usize::MAX), "-")),
                 Block::Paragraph(p) => out.push(self.wrapped(&flat(p), "", "")),
                 Block::Note(p) => out.push(self.wrapped(&format!("Note: {}", flat(p)), "", "      ")),
                 Block::Quote(q, from) => {
@@ -70,14 +70,14 @@ impl Terminal {
         text
     }
 
-    /// Bold, or underlined where nothing can be bold.
-    fn heading(&self, s: &str) -> String {
+    /// Bold, or underlined with `under` where nothing can be bold.
+    fn heading(&self, s: &str, under: &str) -> String {
         let lines = fold(s, self.width.min(100));
         if self.styled {
             return lines.iter().map(|l| self.bold(l)).collect::<Vec<_>>().join("\n");
         }
         let long = lines.iter().map(|l| l.chars().count()).max().unwrap_or(0);
-        format!("{}\n{}", lines.join("\n"), "=".repeat(long))
+        format!("{}\n{}", lines.join("\n"), under.repeat(long))
     }
 
     fn table(&self, t: &Table) -> String {

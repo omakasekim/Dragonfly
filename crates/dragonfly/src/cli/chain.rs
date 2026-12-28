@@ -101,6 +101,7 @@ pub fn simulate(here: &Here, mut q: Value, table: Table) -> Result<u8, Failure> 
 pub fn trace(here: &Here, id: &ShockId, wish: &Wish) -> Result<u8, Failure> {
     let mut e = here.engine("user")?;
     let shock = tools::shock(&e.store, id)?;
+    flow::check_period(&shock, wish.period)?;
     let mut q = json!({"shock_id": id, "mode": "demand", "watch": wish.watch});
     flow::with_table(&mut q, &wish.table);
     let r: ContagionReport = with_ticker(|job| e.call("run_icio_contagion", q, job))?.read()?;
@@ -203,9 +204,13 @@ pub fn all_of_it(
     let (ticker, never) = (Ticker::new(), AtomicBool::new(false));
     let tell = |what: &str| ticker.tell(what);
     let job = Job::new(&never, &tell);
+    let last = std::cell::RefCell::new(String::new());
     let told = |step: &str| {
-        ticker.clear();
-        say(step);
+        // Two steps in a row can do the same for two days, or for both directions.
+        if last.replace(step.into()) != step {
+            ticker.clear();
+            say(step);
+        }
     };
     let ended = flow::run(e, &here.runs, proposed, wish, agent, &told, &job)?;
     ticker.clear();

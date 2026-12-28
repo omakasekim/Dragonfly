@@ -13,7 +13,7 @@ use crate::doc::{Block, Span, Table, Text, Tile, t};
 use crate::facts::{Facts, Show};
 use crate::format::{maybe, number};
 use crate::goods::Goods;
-use crate::text::{count, line, size};
+use crate::text::{count, line, sentence, size};
 use crate::words;
 
 mod contagion;
@@ -75,7 +75,10 @@ pub fn borne_out(checks: &[Check]) -> Vec<Block> {
     if checks.is_empty() {
         return vec![];
     }
-    let row = |c: &Check| vec![claim(&c.claim), line(&c.words, 400), line(&c.place, 200)];
+    // Of the country behind a notice the journal itself is the proof, and its page is linked above.
+    let place =
+        |p: &str| if p.starts_with("https://") { "what the journal says about it".into() } else { line(p, 200) };
+    let row = |c: &Check| vec![claim(&c.claim), line(&c.words, 400), place(&c.place)];
     vec![
         Block::Smaller("What bears it out".into()),
         Block::Table(Table {
@@ -99,9 +102,10 @@ fn claim(s: &str) -> String {
         other => other,
     };
     let (first, rest) = says.split_at(says.find([',', ' ']).unwrap_or(says.len()));
-    let says = match first.parse::<Country>() {
-        Ok(c) => format!("{}{rest}", c.name()),
-        Err(_) => says.into(),
+    let says = match (first.parse::<Country>(), says.parse::<Date>()) {
+        (Ok(c), _) => format!("{}{rest}", c.name()),
+        (_, Ok(day)) => words::day(day),
+        _ => says.into(),
     };
     line(&if says.is_empty() { name.to_string() } else { format!("{name}: {says}") }, 200)
 }
@@ -135,7 +139,7 @@ pub fn news(days: &[Maybe<Tension>]) -> Vec<Block> {
         let d = match d {
             Maybe::Known(d) => d,
             Maybe::Unknown(why) => {
-                out.push(Block::Note(t(format!("A day could not be judged. {}", words::capital(&why.unknown)))));
+                out.push(Block::Note(t(sentence(&words::capital(&why.unknown)))));
                 continue;
             }
         };
@@ -473,6 +477,8 @@ pub mod tests {
             c("hs_codes: 854231", "8542.31 | **processors**"),
             c("magnitude: 25 % on top", "25 percent"),
             c("evidence: ofac_sdn entry 1", "x"),
+            c("timestamp_utc: 2025-07-01", "on or after July 1, 2025"),
+            Check { place: "https://example.org/2025-99001".into(), ..c("source_country: USA", "Notice 2025-99001") },
             c("something else", "x"),
         ];
         let m = doc::markdown("x", &borne_out(&checks));
@@ -481,6 +487,8 @@ pub mod tests {
             r"| Goods: 854231 | 8542.31 \| \*\*processors\*\* | Annex A |",
             "| How strong: 25 % on top |",
             r"| On a list: ofac\_sdn entry 1 |",
+            "| Since: 1 July 2025 | on or after July 1, 2025 |",
+            "| Who took the measure: United States | Notice 2025-99001 | what the journal says about it |",
             "| something else |",
         ] {
             assert!(m.contains(part), "{part}\n{m}");

@@ -150,6 +150,20 @@ pub fn registry(r: Registry) -> &'static str {
     }
 }
 
+/// What a journal calls the kind of a document. The catalogue of the European Union has codes for them.
+pub fn act(kind: &str) -> String {
+    let known = [
+        ("REG", "Regulation"),
+        ("REG_IMPL", "Implementing regulation"),
+        ("REG_DEL", "Delegated regulation"),
+        ("DEC", "Decision"),
+        ("DEC_IMPL", "Implementing decision"),
+        ("DEC_DEL", "Delegated decision"),
+        ("DIR", "Directive"),
+    ];
+    known.iter().find(|(code, _)| *code == kind).map_or_else(|| capital(kind), |(_, name)| name.to_string())
+}
+
 pub fn alert(k: AlertKind) -> &'static str {
     match k {
         AlertKind::IntermediarySurge => "it suddenly gets more",
