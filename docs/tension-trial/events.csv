@@ -1,0 +1,38 @@
+window,first,last,country_a,country_b,channel,expected,what
+2018,2018-03-14,2018-03-15,GBR,RUS,diplomatic,alarm,The United Kingdom expels 23 Russian diplomats
+2018,2018-03-17,2018-03-18,GBR,RUS,diplomatic,alarm,Russia expels 23 British diplomats
+2018,2018-03-18,2018-03-19,TUR,SYR,kinetic,alarm,Turkish troops take Afrin after two months of fighting
+2018,2018-03-22,2018-03-23,USA,CHN,economic_trade,alarm,The United States announce duties on goods from China under Section 301
+2018,2018-03-26,2018-03-27,USA,RUS,diplomatic,alarm,The United States expel 60 Russian diplomats
+2018,2018-03-26,2018-03-27,DEU,RUS,diplomatic,alarm,Germany expels four Russian diplomats together with some twenty other countries
+2018,2018-03-26,2018-03-27,CAN,RUS,diplomatic,alarm,Canada expels four Russian diplomats
+2018,2018-03-29,2018-03-30,USA,RUS,diplomatic,alarm,Russia expels 60 American diplomats
+2018,2018-03-30,2018-03-31,ISR,PSE,kinetic,alarm,Israeli soldiers kill protesters at the border of Gaza
+2018,2018-04-02,2018-04-03,USA,CHN,economic_trade,alarm,China puts duties on 128 goods from the United States
+2018,2018-04-04,2018-04-05,USA,CHN,economic_trade,alarm,Both sides publish lists of goods worth 50 billion dollars each
+2022,2022-02-17,2022-02-18,USA,RUS,diplomatic,alarm,Russia expels the deputy of the American ambassador
+2022,2022-02-22,2022-02-23,USA,RUS,economic_trade,alarm,First American sanctions after the recognition of Donetsk and Luhansk
+2022,2022-02-22,2022-02-23,DEU,RUS,economic_trade,alarm,Germany stops the pipeline Nord Stream 2
+2022,2022-02-22,2022-02-23,GBR,RUS,economic_trade,alarm,The United Kingdom puts five Russian banks under sanctions
+2022,2022-02-24,2022-02-25,RUS,UKR,kinetic,alarm,Russia invades Ukraine
+2022,2022-02-24,2022-02-25,USA,RUS,economic_trade,alarm,American sanctions and export controls after the invasion
+2022,2022-02-24,2022-02-25,EU,RUS,economic_trade,alarm,The European Union agrees on its second package of sanctions
+2022,2022-02-27,2022-02-28,USA,RUS,military_posture,alarm,Russia puts its nuclear forces on alert
+2025,2025-03-18,2025-03-19,ISR,PSE,kinetic,alarm,Israel ends the ceasefire in Gaza with air strikes
+2025,2025-03-24,2025-03-25,USA,VEN,economic_trade,alarm,The United States threaten buyers of oil from Venezuela with duties
+2025,2025-03-28,2025-03-31,THA,MMR,kinetic,quiet,An earthquake: much news about the two and no conflict
+2025,2025-03-28,2025-03-31,THA,MMR,economic_trade,quiet,An earthquake: much news about the two and no conflict
+2025,2025-04-02,2025-04-04,USA,CHN,economic_trade,alarm,The United States announce duties on goods from almost all countries
+2025,2025-04-02,2025-04-04,USA,VNM,economic_trade,alarm,The same: 46 percent for Vietnam
+2025,2025-04-02,2025-04-04,USA,JPN,economic_trade,alarm,The same: 24 percent for Japan
+2025,2025-04-02,2025-04-04,USA,KOR,economic_trade,alarm,The same: 25 percent for South Korea
+2025,2025-04-02,2025-04-04,USA,IND,economic_trade,alarm,The same: 26 percent for India
+2025,2025-04-02,2025-04-04,USA,EU,economic_trade,alarm,The same: 20 percent for the European Union
+2025,2025-04-04,2025-04-05,USA,CHN,economic_trade,alarm,China answers with 34 percent on all goods from the United States
+2025,2025-04-09,2025-04-10,USA,CHN,economic_trade,alarm,The United States raise the duty on goods from China to 125 percent
+2025,2025-04-23,2025-04-25,IND,PAK,diplomatic,alarm,After the attack of Pahalgam India suspends the Indus treaty and sends diplomats home
+2025,2025-04-23,2025-04-25,IND,PAK,economic_trade,alarm,The two close their border to trade
+2025,2025-04-23,2025-04-25,IND,PAK,kinetic,alarm,The attack of Pahalgam and shots across the line of control
+2025,2025-04-30,2025-05-01,USA,UKR,economic_trade,quiet,An agreement about minerals: news about the economy of the two that is no blow
+2025,2025-05-06,2025-05-08,IND,PAK,kinetic,alarm,Indian air strikes in Pakistan
+2025,2025-05-08,2025-05-09,USA,GBR,economic_trade,quiet,A trade deal: news about the trade of the two that is a relief

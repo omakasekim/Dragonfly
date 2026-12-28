@@ -46,7 +46,7 @@ impl Party {
         }
     }
 
-    fn from_cameo(code: &str) -> Option<Party> {
+    pub fn from_cameo(code: &str) -> Option<Party> {
         if code == "EUR" { Some(Party::Europe) } else { Country::from_cameo(code).map(Party::Country) }
     }
 
