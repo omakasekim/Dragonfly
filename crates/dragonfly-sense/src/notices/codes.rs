@@ -124,6 +124,12 @@ impl Found {
     pub fn is_national(&self) -> bool {
         self.code.is_national()
     }
+
+    /// Whether both name some of the same goods. A range is taken by its first and its last code.
+    pub fn overlaps(&self, other: &Found) -> bool {
+        let ends = |f: &Found| [Some(f.code.clone()), f.to.clone()].into_iter().flatten().collect::<Vec<_>>();
+        ends(self).iter().any(|a| ends(other).iter().any(|b| a.0.starts_with(&b.0) || b.0.starts_with(&a.0)))
+    }
 }
 
 /// `7206.10`, `8541.42.00`, `6307.90.9842`, `8504.40.95.10`.

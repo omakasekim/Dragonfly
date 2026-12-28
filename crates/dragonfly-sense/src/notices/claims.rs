@@ -11,11 +11,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
+use dragonfly_core::jiff::ToSpan;
 use dragonfly_core::{Date, Hs6, Party, Registry};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::codes::Cover;
+use super::elsewhere::{self, Stance};
 use super::measures::{Entry, Reading};
 use super::phrases::{Act, Rate, Says, Whose};
 pub(crate) use offers::{Offer, Wanted, offers};
@@ -82,6 +84,8 @@ pub(crate) struct Finding {
     pub wanted: Vec<String>,
 }
 
+/// A notice comes out some days after what it lays down has begun: seven at most among the real ones of the trial.
+const MOST_DAYS_LATE: i32 = 31;
 /// Shorter quotes stand in too many places to prove anything.
 const MIN_QUOTE_WORDS: usize = 5;
 /// Nobody could follow the weighing of more of them. The most in a real notice of the trial are 29.
@@ -309,6 +313,7 @@ impl<'a> Court<'a> {
         let supports = self.by_day(supports);
         self.by_rate(&supports);
         self.exceptions(&supports);
+        self.said_elsewhere(&supports);
         self.pictures(&supports);
         self.goods(&supports);
         self.idle_quotes();
@@ -345,6 +350,12 @@ impl<'a> Court<'a> {
                 format!("By its title {} only proposes or asks something: “{}”", a.number, short(&a.title, 300)),
                 "Look for the notice that decides it. If there is none, there is no measure yet.",
             );
+        } else if a.is_an_end() {
+            self.refuse(
+                "evidence",
+                format!("By its title {} suspends or ends a measure: “{}”", a.number, short(&a.title, 300)),
+                "What was in force on the day cannot be said from this notice alone. Cite the one that sets the duty in force.",
+            );
         } else if correction {
             self.refuse(
                 "evidence",
@@ -352,7 +363,7 @@ impl<'a> Court<'a> {
                 "Cite the notice that it corrects, and mind the correction.",
             );
         }
-        if let Some(i) = self.r.suspends {
+        if let Some(i) = self.r.undone_on(self.c.day) {
             let words = short(self.sentence(i), 500);
             self.refuse(
                 "evidence",
@@ -464,7 +475,7 @@ impl<'a> Court<'a> {
         let (n, r) = (&there.notice, &there.reading);
         let touches = if n.text.pictures() > 0 {
             Some("some of its pages are printed as pictures, which no program can read".to_string())
-        } else if let Some(i) = r.suspends {
+        } else if let Some(i) = r.undone_on(day) {
             let s = &r.statements[i];
             Some(format!("it suspends or ends a measure: “{}”", short(&n.text.blocks[s.block].text[s.at.clone()], 300)))
         } else {
@@ -855,23 +866,27 @@ impl<'a> Court<'a> {
             );
             return;
         }
-        let pictures = t.pictures();
-        let more = if pictures > 0 {
-            format!(
-                " {pictures} pages of the notice are printed as pictures, which no program can read; the list may stand there."
-            )
-        } else if self.r.lists.is_empty() && t.blocks.iter().any(|b| b.text.contains("ECCN")) {
-            " It names its goods by the numbers of the control list (ECCN), and no official table translates these into customs \
-             codes."
-                .to_string()
-        } else {
-            String::new()
-        };
+        let more = self.where_else();
         self.code(
             hs,
             format!("The notice names neither the code nor its heading or chapter.{more}"),
             "Take codes that the notice names. verify_policy_registry shows them.",
         );
+    }
+
+    /// Where the goods of a notice can stand if they are not found.
+    fn where_else(&self) -> String {
+        let t = self.text();
+        match t.pictures() {
+            0 if self.r.lists.is_empty() && t.blocks.iter().any(|b| b.text.contains("ECCN")) => {
+                " It names its goods by the numbers of the control list (ECCN), and no official table translates these into customs \
+                 codes."
+                    .to_string()
+            }
+            0 => String::new(),
+            1 => " One page of the notice is printed as a picture, which no program can read; the list may stand there.".to_string(),
+            n => format!(" {n} pages of the notice are printed as pictures, which no program can read; the list may stand there."),
+        }
     }
 
     /// "All products of Tokelau": what the notice does not name anywhere falls under it.
@@ -974,7 +989,10 @@ impl<'a> Court<'a> {
                     "Write EU as target_country: a measure against the Union is one shock, and not one for each member.",
                 )
             } else {
-                (format!("The measure is on {others}, and not on {target}."), "Take the country that the notice names.")
+                (
+                    format!("The words that lay the measure down name {others}, and not {target}."),
+                    "Take the country that they name.",
+                )
             };
             self.out.bad.extend(&codes);
             self.refuse("target_country", format!("{}: {reason}", some(&codes)), to_do);
@@ -1082,6 +1100,19 @@ impl<'a> Court<'a> {
                 }
             }
         }
+        let came_out = self.n.about.published.known().copied();
+        if let Some(d) = came_out.filter(|d| !out.is_empty() && day < d.saturating_sub(MOST_DAYS_LATE.days())) {
+            self.out.bad.extend(out.iter().map(|s| s.hs));
+            self.refuse(
+                "timestamp_utc",
+                format!(
+                    "The notice came out on {d}, more than a month after {day}. What began so long before it was laid down by another \
+                     document, and this one only repeats it or speaks of it."
+                ),
+                "Cite the notice of that time.",
+            );
+            return Vec::new();
+        }
         let kept: BTreeSet<Hs6> = out.iter().filter(|s| s.judged.touched).map(|s| s.hs).collect();
         out.retain(|s| kept.contains(&s.hs));
         for (named, mut codes) in other {
@@ -1115,6 +1146,11 @@ impl<'a> Court<'a> {
             if !ends.is_empty() {
                 let ends: Vec<Date> = ends.into_iter().collect();
                 self.out.notes.push(format!("The notice names an end: {}.", days(&ends)));
+            }
+            for i in self.r.ends_after(day).take(2) {
+                self.out
+                    .notes
+                    .push(format!("The notice says that a measure ends one day: “{}”", short(self.sentence(i), 300)));
             }
         }
         if !later.is_empty() && !out.is_empty() {
@@ -1304,15 +1340,13 @@ impl<'a> Court<'a> {
             );
         }
         if !unstated.is_empty() {
-            self.refuse(
-                "magnitude",
-                format!(
-                    "{}: no sentence that belongs to the measure gives a rate that begins on {}.",
-                    some(&unstated),
-                    self.c.day
+            let reason = match self.r.by_producer {
+                Some((least, most)) => format!(
+                    "the notice has a rate for each producer, from {least} to {most} percent, and none for all goods of the country."
                 ),
-                to_do,
-            );
+                None => format!("no sentence that belongs to the measure gives a rate that begins on {}.", self.c.day),
+            };
+            self.refuse("magnitude", format!("{}: {reason}", some(&unstated)), to_do);
         }
         let mut found = None;
         for (rate, i, row) in agreed.into_values() {
@@ -1428,12 +1462,15 @@ impl<'a> Court<'a> {
     fn rate_not_claimed(&mut self, agreed: &BTreeMap<String, (Rate, usize, Option<usize>)>, mixed: &[Hs6]) {
         let numbers: BTreeSet<String> =
             agreed.values().flat_map(|(r, ..)| r.numbers()).map(|v| v.to_string()).collect();
-        if !numbers.is_empty() || !mixed.is_empty() {
-            let numbers = numbers.into_iter().collect::<Vec<_>>().join(", ");
-            let what =
-                if numbers.is_empty() { "several rates".to_string() } else { format!("a rate ({numbers} percent)") };
-            self.out.notes.push(format!("The notice gives {what}, which this shock does not claim."));
-        }
+        let numbers = numbers.into_iter().collect::<Vec<_>>().join(", ");
+        let what = match self.r.by_producer.filter(|_| self.c.acts.contains(&Act::Duty)) {
+            _ if !numbers.is_empty() => format!("a rate of {numbers} percent"),
+            _ if !mixed.is_empty() => "more than one rate for goods under the same code".to_string(),
+            Some((least, most)) => format!("a rate for each producer, from {least} to {most} percent"),
+            None => return,
+        };
+        // Whoever reads what is computed from it wants to know why it has no rate, so it goes along with the shock.
+        self.out.conditions.push(format!("The notice names {what}, and this shock names none."));
     }
 
     /// Whether a sentence that takes something out speaks of this measure. It speaks of another one if it names headings of
@@ -1534,6 +1571,114 @@ impl<'a> Court<'a> {
         }
         let part = if cover == Cover::Part { "some of the goods under it" } else { "it" };
         self.code(s.hs, format!("The notice deletes {part} from a list: “{}”", short(why, 300)), "Leave it out.");
+    }
+
+    /// The annexes in which claimed goods stand a second time, beside the one of the measure. Other goods under the same six
+    /// digits do not count.
+    fn in_other_annexes(&self, supports: &[Support<'a>]) -> BTreeMap<Hs6, BTreeSet<usize>> {
+        let r = self.r;
+        let mut out: BTreeMap<Hs6, BTreeSet<usize>> = BTreeMap::new();
+        for s in supports.iter().filter(|s| s.judged.touched) {
+            let Some(own) = s.entry else { continue };
+            for e in r.entries_of(s.hs) {
+                let Some(k) = r.lists[e.list].part.filter(|k| Some(*k) != r.lists[own.list].part) else { continue };
+                let same = e.found.iter().any(|f| own.found.iter().any(|o| f.overlaps(o) && f.cover(s.hs).is_some()));
+                if same {
+                    out.entry(s.hs).or_default().insert(k);
+                }
+            }
+        }
+        out
+    }
+
+    /// What sentences outside of the measure say of the claimed goods or of the country. One that frees them, or gives them another
+    /// rate or a later day, stands against the claim. What depends on something is told with the shock.
+    fn said_elsewhere(&mut self, supports: &[Support<'a>]) {
+        let r = self.r;
+        let target = self.c.target;
+        let (duty, day) = (self.c.duty, self.c.day);
+        let claimed: BTreeMap<Hs6, &Support> =
+            supports.iter().filter(|s| s.judged.touched).map(|s| (s.hs, s)).collect();
+        let here = |w: Who| match (w, target) {
+            (Who::Country(a), Party::Country(b)) => a == b,
+            (w, p) => concerns(w, p, day),
+        };
+        let twice = self.in_other_annexes(supports);
+        let mut open: Vec<String> = Vec::new();
+        for (i, s) in r.statements.iter().enumerate() {
+            if s.row || s.aside.is_some() || !self.text().blocks[s.block].binding || !elsewhere::is_said(&s.s) {
+                continue;
+            }
+            if matches!(&s.s.whose, Whose::Named(all) if !all.iter().any(|w| here(*w))) {
+                continue;
+            }
+            let free: Vec<Hs6> = claimed
+                .iter()
+                .filter(|(_, c)| !c.judged.chain.contains(&i) && self.relevant(&[i], &c.judged))
+                .map(|(hs, _)| *hs)
+                .collect();
+            if free.is_empty() {
+                continue;
+            }
+            let mut worst = Stance::Silent;
+            // What a sentence takes out by code was looked up in its list.
+            let listed = s.s.named.is_empty() && s.s.says.spoils() && s.s.says != Says::Proposes;
+            let mut said: Vec<(Stance, Vec<Hs6>)> = Vec::new();
+            if !listed && !(s.s.codes.is_empty() && s.s.excepted.is_empty() && s.s.named.is_empty()) {
+                said = elsewhere::of_goods(&s.s, free.iter().copied(), duty, day);
+            }
+            for (name, at) in s.s.parts.iter().filter(|_| !twice.is_empty()) {
+                let means = |k: &usize| name.means(&self.text().parts[*k].name);
+                let codes: Vec<Hs6> =
+                    free.iter().copied().filter(|hs| twice.get(hs).is_some_and(|all| all.iter().any(means))).collect();
+                if !codes.is_empty() {
+                    said.push((elsewhere::of_annex(&s.s, *at, duty, day), codes));
+                }
+            }
+            for (stance, codes) in said {
+                worst = worst.max(stance);
+                if stance == Stance::Against {
+                    let words = short(self.sentence(i), 400);
+                    for hs in codes {
+                        self.code(
+                            hs,
+                            format!("The notice says something else of these goods in another place: “{words}”"),
+                            "Leave it out.",
+                        );
+                    }
+                }
+            }
+            let has_goods = !s.s.codes.is_empty()
+                || !s.s.named.is_empty()
+                || r.lists.iter().any(|l| l.direct.contains(&i) || l.linked.contains(&i));
+            if !has_goods {
+                let stance = elsewhere::of_country(&s.s, here, duty, day);
+                if stance == Stance::Against && s.s.out.is_empty() {
+                    let words = short(self.sentence(i), 400);
+                    self.refuse(
+                        "target_country",
+                        format!("The notice says something else of {target} in another place: “{words}”"),
+                        "Take another country, or quote what the notice lays down for this one.",
+                    );
+                }
+                // The exceptions for some goods of a country are told anyway.
+                if s.s.says != Says::Excepts {
+                    worst = worst.max(stance);
+                }
+            }
+            let words = short(self.sentence(i), 400);
+            if worst == Stance::Open && !open.contains(&words) {
+                open.push(words);
+            }
+        }
+        self.say_codes();
+        for w in open.iter().take(SHOWN) {
+            self.out.conditions.push(format!("The notice also says something that this may depend on: “{w}”"));
+        }
+        if open.len() > SHOWN {
+            let more = open.len() - SHOWN;
+            self.out.conditions.push(format!("There are {more} more such sentences in the notice."));
+        }
     }
 
     /// The exceptions that a notice makes in words. No program can say whether they cover the goods of a code. For goods that
@@ -1831,8 +1976,8 @@ impl<'a> Court<'a> {
         let claimed: BTreeSet<Hs6> = self.c.codes.iter().copied().collect();
         if self.out.all_goods {
             self.out.notes.push(format!(
-                "The measure is on all goods of the country, but for exceptions, and this shock names {} codes. {part}.",
-                claimed.len()
+                "The measure is on all goods of the country, but for exceptions, and this shock names {}. {part}.",
+                if claimed.len() == 1 { "one code".to_string() } else { format!("{} codes", claimed.len()) }
             ));
             return;
         }

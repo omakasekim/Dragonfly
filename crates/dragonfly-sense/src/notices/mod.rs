@@ -1,10 +1,12 @@
 //! Official notices: what a program finds in them, and where it stands.
 
 pub(crate) mod claims;
+mod clauses;
 pub mod codes;
 pub mod dates;
 #[cfg(test)]
 pub(crate) mod draft;
+mod elsewhere;
 mod europe;
 mod federal;
 #[cfg(test)]
@@ -12,6 +14,7 @@ mod hostile;
 pub mod measures;
 pub mod phrases;
 pub mod text;
+mod undoes;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -144,6 +147,13 @@ fn only_asks(title: &str, rest: &str) -> bool {
     });
     let decides = |t: &str| DECIDES.is_match(&STILL_ASKS.replace_all(t, " "));
     ONLY_ASKS.is_match(title) && !decides(title) && !decides(rest)
+}
+
+impl About {
+    /// Whether it is there to suspend or end a measure, by its title.
+    pub(crate) fn is_an_end(&self) -> bool {
+        undoes::is_an_end(&self.title)
+    }
 }
 
 /// What the title and the short description of a later document say that it does: `Notice of termination of action`.

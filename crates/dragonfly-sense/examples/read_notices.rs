@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::io::Write;
 
-use dragonfly_core::Hs6;
+use dragonfly_core::{Date, Hs6};
 use dragonfly_sense::notices::measures::Reading;
 use dragonfly_sense::notices::phrases::{Says, Whose};
 use dragonfly_sense::notices::{self, Text};
@@ -120,7 +120,8 @@ fn measures(out: &mut impl Write, text: &Text) -> std::io::Result<()> {
             short(&text.blocks[s.block].text[s.at.clone()], 700),
         )?;
     }
-    for (what, i) in [("raises duties that are there", r.raises), ("suspends or ends something", r.suspends)] {
+    let ends = r.undone_on(Date::MAX);
+    for (what, i) in [("raises duties that are there", r.raises), ("suspends or ends something", ends)] {
         if let Some(i) = i {
             writeln!(out, "this notice {what}: s{i} {}", short(&r.statements[i].s.text, 300))?;
         }

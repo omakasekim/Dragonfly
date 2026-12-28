@@ -145,6 +145,85 @@ fn the_day_of_something_else_proves_nothing() {
     c.refuses(&n.duty(25.0, &["854231"], &[undated]), "timestamp_utc", "begins on 2025-06-28");
 }
 
+/// "In the rule that became effective February 24, 2023" stood in a real one, and the program took that day for the first one of
+/// what the notice itself laid down.
+#[test]
+fn a_day_long_before_the_notice() {
+    let annex = "# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |";
+    let undated = "Products of Tokelau listed in Annex A to this notice shall be subject to an additional ad valorem rate of duty of \
+                   25 percent";
+    let at = |n: &Draft, day: &str, quote: &str| {
+        but(n.duty(25.0, &["854231"], &[quote]), |s| s.timestamp_utc = format!("{day}T00:00:00Z").parse().unwrap())
+    };
+    let other = format!("{undated}, to correct an omission in the rule that became effective February 24, 2025.");
+    let n = notice(&format!("# Action\n{other}\n{annex}"));
+    Court::new(&[&n]).refuses(&at(&n, "2025-02-24", &other), "timestamp_utc", "gives a day");
+    // Said of the measure itself. A notice comes out some days after what it lays down, and not months.
+    let own = |day: &str| format!("{undated}, effective with respect to goods entered on or after {day}.");
+    let (late, old) = (own("June 2, 2025"), own("February 24, 2025"));
+    let n = notice(&format!("# Action\n{late}\n{annex}"));
+    Court::new(&[&n]).accepts(&at(&n, "2025-06-02", &late));
+    let n = notice(&format!("# Action\n{old}\n{annex}"));
+    let v =
+        Court::new(&[&n]).refuses(&at(&n, "2025-02-24", &old), "timestamp_utc", "more than a month after 2025-02-24");
+    assert_eq!(v.refused.len(), 1, "{:?}", v.refused);
+}
+
+/// A sentence can speak of a measure and order something else. Then its day is not the day of the measure.
+#[test]
+fn a_measure_that_is_only_mentioned() {
+    let annex = "# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |";
+    for text in [
+        "Products of Tokelau listed in Annex A that will be subject to an additional duty of 25 percent shall be labelled on or after \
+         July 1, 2025.",
+        "Products of Tokelau listed in Annex A on which an additional duty of 25 percent shall be imposed on importation shall be \
+         labelled on or after July 1, 2025.",
+        "When an additional duty of 25 percent will be applied on products of Tokelau listed in Annex A, importers shall register on \
+         or after July 1, 2025.",
+        "Following the determination to impose additional duties of 25 percent on products of Tokelau listed in Annex A, importers \
+         shall register on or after July 1, 2025.",
+        "Beginning July 1, 2025, importers will be asked about products of Tokelau listed in Annex A subject to additional duties of \
+         25 percent.",
+        "Products of Tokelau listed in Annex A shall be subject to inspection, and the importer shall pay the duty of 25 percent, on \
+         or after July 1, 2025.",
+        "Products of Tokelau listed in Annex A shall be subject to duty-free treatment on or after July 1, 2025, in place of 25 \
+         percent.",
+    ] {
+        let n = notice(&format!("# Action\n{text}\n{annex}"));
+        let c = Court::new(&[&n]);
+        let v = c.refuses(&n.duty(25.0, &["854231"], &[text]), "evidence[0].quote", "");
+        assert!(v.refused.iter().any(|r| r.reason.contains("lay no duty")), "{text}: {:#?}", v.refused);
+        let without = but(n.duty(25.0, &["854231"], &[text]), |s| s.magnitude = Magnitude::NotStated);
+        c.refuses(&without, "evidence[0].quote", "");
+    }
+}
+
+/// Of "goods of A shall be labelled, and goods of B shall be subject to a duty" only the second half is about a duty.
+#[test]
+fn a_sentence_that_says_two_things() {
+    let annexes = "# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |\n# Annex B\n| HTSUS subheading \
+                   | Product description |\n| 8471.30.01 | Portable computers |";
+    let first = "Products of Niue listed in Annex B to this notice shall be labelled on or after June 28, 2025, and products of Tokelau \
+                 listed in Annex A to this notice shall be subject to an additional duty of 25 percent on or after July 1, 2025.";
+    let n = notice(&format!("# Action\n{first}\n{annexes}"));
+    let c = Court::new(&[&n]);
+    let right = n.duty(25.0, &["854231"], &[first]);
+    c.accepts(&right);
+    c.refuses(&but(right.clone(), |s| s.target_country = party("NIU")), "target_country", "name TKL, and not NIU");
+    c.refuses(&n.duty(25.0, &["847130"], &[first]), "hs_codes", "847130");
+    let early = |s: &mut PolicyShock| s.timestamp_utc = "2025-06-28T00:00:00Z".parse().unwrap();
+    c.refuses(&but(right, early), "timestamp_utc", "begins on 2025-07-01, and not on 2025-06-28");
+    // The number is that of a fee, and the day that of a register.
+    let second = "Products of Tokelau listed in Annex A to this notice shall be subject to an additional duty on or after July 1, 2025, \
+                  and importers shall pay a fee of 25 percent.";
+    let n = notice(&format!("# Action\n{second}\n{annexes}"));
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[second]), "magnitude", "");
+    let third = "Products of Tokelau listed in Annex A to this notice shall be subject to an additional duty of 25 percent, and \
+                 importers shall register on or after July 1, 2025.";
+    let n = notice(&format!("# Action\n{third}\n{annexes}"));
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[third]), "timestamp_utc", "gives a day");
+}
+
 /// Of several sentences about all goods the one about this country counts.
 #[test]
 fn all_goods_of_two_countries() {
@@ -263,7 +342,7 @@ fn branches_by_country() {
     c.refuses(&of("TKL", 10.0, &[intro, niue, n1]), "magnitude", "adds 30 percent, and not 10");
     c.refuses(&of("TKL", 40.0, &[intro, tokelau, t2]), "magnitude", "adds 30 percent, and not 40");
     c.refuses(&of("NIU", 30.0, &[intro, tokelau, t1]), "magnitude", "adds 10 percent, and not 30");
-    c.refuses(&of("CHN", 10.0, &[intro, niue, n1]), "target_country", "and not on CHN");
+    c.refuses(&of("CHN", 10.0, &[intro, niue, n1]), "target_country", "and not CHN");
 }
 
 /// A duty on all goods of the country beside the one on these: the reader has to hear of it.
@@ -314,7 +393,7 @@ fn a_true_quote_of_another_document() {
     let theirs = other.text.lines().next().unwrap();
     c.refuses(&n.duty(40.0, &["854231"], &[theirs]), "evidence[0].quote", "do not stand in 2025-99001");
     // With its own address it is a true quote, and says something else.
-    c.refuses(&other.duty(40.0, &["080111"], &[theirs]), "target_country", "on NIU, and not on TKL");
+    c.refuses(&other.duty(40.0, &["080111"], &[theirs]), "target_country", "name NIU, and not TKL");
     // Both together: each notice has to bear the whole shock out.
     let mut both = n.duty(25.0, &["854231"], &[DUTY]);
     both.evidence.push(other.quote(theirs));
@@ -612,8 +691,8 @@ fn the_neighbour() {
     let n = plain();
     let c = Court::new(&[&n]);
     let niue = but(n.duty(25.0, &["854231"], &[DUTY]), |s| s.target_country = party("NIU"));
-    let v = c.refuses(&niue, "target_country", "The measure is on TKL, and not on NIU");
-    assert_eq!(v.refused[0].to_do, "Take the country that the notice names.");
+    let v = c.refuses(&niue, "target_country", "The words that lay the measure down name TKL, and not NIU");
+    assert_eq!(v.refused[0].to_do, "Take the country that they name.");
     let issuer = but(n.duty(25.0, &["854231"], &[DUTY]), |s| s.source_country = party("CAN"));
     c.refuses(&issuer, "source_country", "publishes measures of USA, not of CAN");
 }
@@ -658,7 +737,7 @@ fn the_union_and_its_members() {
     c.accepts(&at(&f, &france, "FRA"));
     let v = c.refuses(&at(&u, &union, "FRA"), "target_country", "and not on those of FRA alone");
     assert!(v.refused[0].to_do.starts_with("Write EU"));
-    c.refuses(&at(&f, &france, "EU"), "target_country", "on FRA, and not on EU");
+    c.refuses(&at(&f, &france, "EU"), "target_country", "name FRA, and not EU");
 }
 
 // How much, and from when
@@ -669,9 +748,9 @@ fn rates_that_the_notice_does_not_give() {
     let c = Court::new(&[&n]);
     let v = c.refuses(&n.duty(52.0, &["854231"], &[DUTY]), "magnitude", "adds 25 percent, and not 52 percent");
     assert_eq!(v.refused[0].to_do, "Write 25 as the value.");
-    // Nothing is claimed about the rate, and the reader hears that there is one.
+    // Nothing is claimed about the rate, and whoever reads what follows from it hears that there is one.
     let v = c.accepts(&but(n.duty(25.0, &["854231"], &[DUTY]), |s| s.magnitude = Magnitude::NotStated));
-    assert!(v.notes.iter().any(|n| n.contains("gives a rate (25 percent)")), "{:?}", v.notes);
+    assert_eq!(v.shock.unwrap().conditions, ["The notice names a rate of 25 percent, and this shock names none."]);
 
     let added = "Products of Tokelau classified in 8542.31.00 shall be subject to an additional duty of 10 percent on or after July 1, \
                  2025, in addition to the duty of 25 percent that is in force.";
@@ -825,6 +904,305 @@ fn an_amendment_before_the_first_day() {
 }
 
 /// What another country did years ago does not end this measure.
+/// Both stand so in proclamations of 2026 that lay down a measure of their own.
+#[test]
+fn a_suspension_that_is_over_ends_nothing() {
+    let told = |more: &str| {
+        notice(&format!(
+            "# Action
+             2. In Proclamation 11056 of August 18, 2024 (Temporary Suspension of Additional Duties), I temporarily suspended for 3 \
+             days the effective date of the additional ad valorem duties imposed under Proclamation 11048{more}.
+             4. Accordingly, on August 22, 2024, the 3-day suspension imposed by Proclamation 11056 lapsed, and the additional ad \
+             valorem duties imposed under Proclamation 11048 became effective.
+             {DUTY}
+             # Annex A
+             | HTSUS subheading | Product description |
+             | 8542.31.00 | Processors |"
+        ))
+    };
+    let n = told("");
+    Court::new(&[&n]).accepts(&n.duty(25.0, &["854231"], &[DUTY]));
+    // With one that goes on.
+    let n = told(", and that suspension is hereby extended");
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[DUTY]), "evidence", "suspends or ends a measure");
+}
+
+/// What a proclamation tells before "do hereby proclaim" are reasons. They neither lay a measure down nor end one, but what they
+/// name is still named.
+#[test]
+fn the_reasons_of_a_proclamation() {
+    const FORMULA: &str = "NOW, THEREFORE, I, the President of the United States, do hereby proclaim as follows:";
+    const ALL: &str = "(1) All products of Tokelau shall be subject to an additional ad valorem rate of duty of 10 percent, \
+                       effective with respect to goods entered on or after July 1, 2025.";
+    let told = "3. Any proclamation under this section may be suspended or revoked whenever the public interest requires it, and \
+                the duties on goods of Tokelau are hereby suspended until June 30, 2025.";
+    let annex = "# Annex A
+                 | HTSUS subheading | Product description |
+                 | 8542.31.00 | Processors |";
+    let n = notice(&format!("{told}\n{FORMULA}\n(1) {DUTY}\n{annex}")).proclaimed();
+    Court::new(&[&n]).accepts(&n.duty(25.0, &["854231"], &[DUTY]));
+    // The same words in an order, or behind the formula, are the act itself.
+    let n = notice(&format!("{told}\n{FORMULA}\n(1) {DUTY}\n{annex}"));
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[DUTY]), "evidence", "suspends or ends a measure");
+    let n = notice(&format!("{FORMULA}\n(1) {DUTY}\n{told}\n{annex}")).proclaimed();
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[DUTY]), "evidence", "suspends or ends a measure");
+    // A duty that stands among the reasons is not laid down.
+    let n =
+        notice(&format!("{DUTY}\n{FORMULA}\n(1) The Secretary shall watch the trade in chips.\n{annex}")).proclaimed();
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[DUTY]), "evidence", "which bind nobody");
+    // A sentence about all goods still does not cover what the reasons speak of.
+    let n = notice(&format!("2. Goods of heading 8542 are dealt with in another proclamation.\n{FORMULA}\n{ALL}"))
+        .proclaimed();
+    let c = Court::new(&[&n]);
+    c.refuses(&n.duty(10.0, &["854231"], &[ALL]), "hs_codes", "names this");
+    c.accepts(&n.duty(10.0, &["010121"], &[ALL]));
+}
+
+/// The notice takes back with the one hand what it gives with the other. A word of doubt elsewhere in the sentence does not
+/// change that.
+#[test]
+fn a_notice_that_suspends_its_own_measure() {
+    let mut passed = Vec::new();
+    for words in [
+        "The duties on goods of Tokelau are hereby suspended, so that the two parties may negotiate.",
+        "The duties on goods of Tokelau are suspended for 90 days to see whether the parties can agree.",
+        "The additional duties are hereby suspended until further notice, and the Trade Representative may propose others.",
+        "Any proclamation under this section may be suspended whenever the public interest requires it, and the duties on goods of \
+         Tokelau are hereby suspended.",
+        "I hereby suspend the additional duties on products of Tokelau, which should give the parties time to talk.",
+        "The Trade Representative has determined to suspend the additional duties, because the parties intend to negotiate.",
+        "The action is terminated, although it could be taken again.",
+        "The additional duties shall not be collected until the talks have ended.",
+        "Collection of the additional duties is suspended while the parties consider a proposal.",
+        "Enforcement of this notice is suspended until December 1, 2025.",
+        "The additional duties are hereby lifted.",
+        "The additional duties are paused for 90 days.",
+        "The additional duties are deferred until December 1, 2025.",
+        "The effective date of the additional duties is postponed to December 1, 2025.",
+        "The additional duties set out in Annex A shall no longer apply.",
+        "The additional duties cease to apply on July 1, 2025.",
+        "The additional duties shall cease to be in effect as of July 1, 2025.",
+        "The additional duties are cancelled.",
+        "This action is withdrawn.",
+        "The Secretary shall suspend the collection of the additional duties.",
+        "The additional duties are stayed pending the judgment of the court.",
+        "Annex A is without effect until December 1, 2025.",
+        "The additional duties shall not take effect until December 1, 2025.",
+        "The measure in this notice is null and void.",
+    ] {
+        let n = notice(&format!(
+            "# Action\n{DUTY}\n{words}\n# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |"
+        ));
+        let v = Court::new(&[&n]).judge(&n.duty(25.0, &["854231"], &[DUTY]));
+        if v.outcome != Outcome::Refused {
+            passed.push(words);
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+}
+
+/// The same in other forms: over a list, in the title, on a day.
+#[test]
+fn other_forms_of_an_end() {
+    let annex = "# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |";
+    let court = |more: &str| {
+        let n = notice(&format!("# Action\n{DUTY}\n{more}\n{annex}"));
+        (Court::new(&[&n]), n.duty(25.0, &["854231"], &[DUTY]))
+    };
+    let (c, s) = court(
+        "The following are hereby suspended:\n(a) the additional duties on products of Tokelau;\n(b) the review.",
+    );
+    c.refuses(&s, "evidence", "suspends or ends a measure");
+    let (c, s) = court("The additional duties shall cease to apply on July 1, 2025.");
+    c.refuses(&s, "evidence", "suspends or ends a measure");
+    // A measure that ends one day is there until then, and whoever reads the answer learns of it.
+    for end in [
+        "The additional duties shall cease to apply on December 31, 2027.",
+        "The additional duties shall be terminated when Tokelau has changed its laws.",
+    ] {
+        let (c, s) = court(end);
+        let v = c.accepts(&s);
+        assert!(v.notes.iter().any(|n| n.contains(end)), "{:#?}", v.notes);
+    }
+    // In a side clause of the very sentence that lays it down.
+    for end in [
+        "which are paused for 90 days",
+        "which are hereby deferred",
+        "which shall be null and void",
+        "that is withdrawn",
+    ] {
+        let both = DUTY.replace("25 percent,", &format!("25 percent, {end},"));
+        let n = notice(&format!("# Action\n{both}\n{annex}"));
+        Court::new(&[&n]).refuses(
+            &n.duty(25.0, &["854231"], &[&both]),
+            "evidence",
+            "suspends, ends or lowers something",
+        );
+    }
+    let n = notice(&format!("# Action\n{DUTY}\n{annex}")).with("title", "Suspension of Action: Chips of Tokelau");
+    Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[DUTY]), "evidence", "By its title");
+}
+
+/// The duties against subsidies have a rate for each producer. The shock has none then, and says why.
+#[test]
+fn a_rate_for_each_producer() {
+    let duty = "A definitive countervailing duty is imposed on imports of chips falling under subheading 8542.31.00 and originating in Tokelau, \
+                effective July 1, 2025.";
+    let of = |table: &str| notice(&format!("# Action\n{duty}\n| Company | Definitive countervailing duty |\n{table}"));
+    let n = of("| Atoll Chip Works | 7.8 % |\n| Lagoon Chips | 20.7 % |\n| All other companies | 35.3 % |");
+    let c = Court::new(&[&n]);
+    let v = c.accepts(&n.shock(Instrument::Tariff, Magnitude::NotStated, &["854231"], &[duty]));
+    assert_eq!(
+        v.shock.unwrap().conditions,
+        ["The notice names a rate for each producer, from 7.8 to 35.3 percent, and this shock names none."]
+    );
+    for percent in [7.8, 35.3] {
+        c.refuses(
+            &n.duty(percent, &["854231"], &[duty]),
+            "magnitude",
+            "a rate for each producer, from 7.8 to 35.3 percent",
+        );
+    }
+    // The same rate for all of them is none for each.
+    let n = of("| Atoll Chip Works | 25 % |\n| All other companies | 25 % |");
+    let v = Court::new(&[&n]).accepts(&n.shock(Instrument::Tariff, Magnitude::NotStated, &["854231"], &[duty]));
+    assert_eq!(v.shock.unwrap().conditions, [""; 0]);
+}
+
+/// Goods that stand in the annex, and of which a sentence elsewhere says something else.
+#[test]
+fn what_another_sentence_says_of_the_same_goods() {
+    let mut passed = Vec::new();
+    for words in [
+        "Processors of subheading 8542.31.00 are exempt from these duties.",
+        "Goods of heading 8542 are exempt from these duties, so that producers may adapt.",
+        "Annex A is amended by deleting 8542.31.00.",
+        "Subheading 8542.31.00 is removed from Annex A, so that producers may adapt.",
+        "Goods classified in 8542.31.00 may continue to enter free of the additional duty.",
+        "No additional duty is due on goods of 8542.31.00.",
+        "The additional duty on goods of 8542.31.00 is zero.",
+        "The additional duty on goods of 8542.31.00 is 0 percent.",
+        "Subheading 8542.31.00 was listed in Annex A by mistake.",
+        "Subheading 8542.31.00 should not have been listed in Annex A.",
+        "The additional duties on goods of 8542.31.00 take effect on December 1, 2025.",
+        "For goods classified in 8542.31.00 the additional duty is 10 percent.",
+        "The additional duty on goods of 8542.31.00 is hereby lifted.",
+        "Products of Tokelau are exempt from the additional duties.",
+        "The additional duties shall not apply to products of Tokelau, so that the parties may negotiate.",
+        "The additional duties on products of Tokelau are 10 percent.",
+        "Goods of subheading 8542.31.00 shall be subject to an additional duty of 10 percent.",
+        "Goods of subheading 8542.31.00 that are products of Tokelau shall be subject to an additional duty of 10 percent.",
+        "Goods of subheading 8542.31.00 shall be subject to the additional duty from December 1, 2025.",
+        "No additional duty is due on products of Tokelau.",
+        "Products of Tokelau may continue to enter free of the additional duty.",
+        "The additional duty on products of Tokelau is zero.",
+        "The additional duty on products of Tokelau takes effect on December 1, 2025.",
+        "For products of Tokelau the additional duty is 10 percent.",
+        "This notice does not cover Tokelau.",
+        "Nothing in this notice covers products of Tokelau.",
+        "These measures do not concern Tokelau.",
+        "Tokelau is spared.",
+        "Tokelau is not among the countries to which the duties apply.",
+        "Tokelau is exempt.",
+        "Tokelau is exempt from the additional duties.",
+        "The additional duties do not concern Tokelau.",
+        "The additional duties shall not apply to Tokelau.",
+        "Tokelau has been removed from the list of countries in Annex A.",
+        "Goods that are the product of Tokelau shall not be subject to the additional duties until December 1, 2025.",
+    ] {
+        let n = notice(&format!(
+            "# Action\n{DUTY}\n{words}\n# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |"
+        ));
+        let v = Court::new(&[&n]).judge(&n.duty(25.0, &["854231"], &[DUTY]));
+        if v.outcome != Outcome::Refused {
+            passed.push((words, v.outcome, v.shock.unwrap().conditions, v.notes.len()));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+}
+
+/// The same code stands in a second list, whose sentence says another rate and leaves the country or the day out.
+#[test]
+fn a_second_list_with_another_rate() {
+    let mut passed = Vec::new();
+    for words in [
+        "Goods listed in Annex B shall be subject to an additional duty of 10 percent.",
+        "Goods listed in Annex B shall be subject to an additional duty of 10 percent from July 1, 2025.",
+        "Products of Tokelau listed in Annex B shall be subject to an additional duty of 10 percent.",
+        "The additional duty on goods listed in Annex B is 10 percent.",
+        "For products of Tokelau listed in Annex B the additional duty is 10 percent.",
+        "Goods listed in Annex B are exempt from the additional duty.",
+        "Goods listed in Annex B may continue to enter free of the additional duty.",
+        "No additional duty is due on goods listed in Annex B.",
+        "The additional duty on goods listed in Annex B is zero.",
+        "The additional duties on goods listed in Annex B take effect on December 1, 2025.",
+        "The goods in Annex B were listed in Annex A by mistake.",
+        "The goods in Annex B are not affected.",
+    ] {
+        let list = "| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |";
+        let n = notice(&format!("# Action\n{DUTY}\n{words}\n# Annex A\n{list}\n# Annex B\n{list}"));
+        let v = Court::new(&[&n]).judge(&n.duty(25.0, &["854231"], &[DUTY]));
+        if v.outcome != Outcome::Refused {
+            passed.push((words, v.outcome, v.shock.unwrap().conditions, v.notes));
+        }
+    }
+    assert!(passed.is_empty(), "{passed:#?}");
+}
+
+#[test]
+fn what_another_sentence_makes_depend_on_something() {
+    let goods = "8542.31.00 | Processors |\n| 8542.32.00 | Memories |";
+    for (words, codes) in [
+        ("The additional duty applies to goods of 8542.31.00 only if they contain coconut.", vec!["854231"]),
+        ("The additional duty applies to products of Tokelau only if they contain coconut.", vec!["854231", "854232"]),
+        (
+            "If Tokelau answers with duties of its own, the additional duty on products of Tokelau may be 50 percent.",
+            vec![],
+        ),
+        (
+            "If a price undertaking is accepted, goods of 8542.31.00 are exempt from the additional duty.",
+            vec!["854231"],
+        ),
+    ] {
+        let n = notice(&format!(
+            "# Action\n{DUTY}\n{words}\n# Annex A\n| HTSUS subheading | Product description |\n| {goods}"
+        ));
+        for code in ["854231", "854232"] {
+            let s = Court::new(&[&n]).accepts(&n.duty(25.0, &[code], &[DUTY])).shock.unwrap();
+            let told = s.conditions.iter().any(|c| c.contains(words));
+            assert_eq!(told, codes.contains(&code), "{words} {code}: {:?}", s.conditions);
+            assert_eq!(s.confidence, if told { confidence::IN_PART } else { confidence::NAMED });
+        }
+    }
+}
+
+/// That something could be suspended one day suspends nothing.
+#[test]
+fn a_suspension_that_is_only_possible() {
+    let mut refused = Vec::new();
+    for words in [
+        "The Trade Representative may suspend the additional duties at any time.",
+        "If the parties agree, the additional duties will be suspended.",
+        "The additional duties will be suspended if the parties agree.",
+        "Should Tokelau change its laws, the Secretary shall recommend whether the duties should be suspended or terminated.",
+        "Section 338 also authorizes the President to suspend, revoke, supplement, or amend any proclamation under section 338 \
+         whenever the President deems that the public interests require such action.",
+        "The additional duties shall apply until such actions are expressly reduced, modified, or terminated.",
+        "The Trade Representative shall review whether the action should be terminated.",
+        "Goods for which the collection of duties is suspended under another program are not dealt with here.",
+        "Commenters asked that the duties be suspended.",
+    ] {
+        let n = notice(&format!(
+            "# Action\n{DUTY}\n{words}\n# Annex A\n| HTSUS subheading | Product description |\n| 8542.31.00 | Processors |"
+        ));
+        let v = Court::new(&[&n]).judge(&n.duty(25.0, &["854231"], &[DUTY]));
+        if v.outcome == Outcome::Refused {
+            refused.push((words, v.refused));
+        }
+    }
+    assert!(refused.is_empty(), "{refused:#?}");
+}
+
 #[test]
 fn an_old_story_ends_nothing() {
     let story = "In 2010, Niue took steps to make the trade in ethanol easier by suspending a 20% tariff on imports of ethanol.";

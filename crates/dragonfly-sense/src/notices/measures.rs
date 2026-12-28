@@ -9,13 +9,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use dragonfly_core::Hs6;
+use dragonfly_core::{Date, Hs6};
 use regex::Regex;
 
 use super::How;
 use super::codes::{self, Cover, Found};
 use super::phrases::{Act, Rate, Says, Sentence, narrows, rate_in};
 use super::text::{Block, Kind, Low, Mark, Text, mark, sentences};
+use super::undoes::{self, Undoes};
 
 /// A sentence that says something about measures or goods, or a row of the tariff with a heading of chapter 99.
 #[derive(Clone, Debug)]
@@ -77,8 +78,10 @@ pub struct Reading {
     /// The sentence that says that the notice raises duties which are there already. What is added in its tables is then not
     /// what comes on top of the duties of the day before.
     pub raises: Option<usize>,
-    /// The sentence with which the notice suspends or ends an action.
-    pub suspends: Option<usize>,
+    /// The least and the highest rate, if it has another one for each producer.
+    pub by_producer: Option<(f64, f64)>,
+    /// The sentences with which the notice suspends or ends a measure, or puts it off.
+    undone: Vec<(usize, Undoes)>,
     /// Every code of goods anywhere in the notice, with its block.
     mentions: Vec<(usize, Found)>,
     /// The entries by their first six digits, and those with shorter codes and ranges.
@@ -95,7 +98,7 @@ pub struct Reading {
 /// Sentences without any of these words are not read any further.
 static RELEVANT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:dut(?:y|ies)|tariffs?|licen[sc]e|prohibit|bann?ed|barred|exclu|except|exempt|appl(?:y|ies)|subject to|impos|delet|suspen|terminat|revo[kc]|rescind|repeal|postpon|effective|in force|annex|[0-9]+ ?(?:%|percent|per cent))|[0-9]{4}[. \x{a0}][0-9]{2}",
+        r"(?i)\b(?:dut(?:y|ies)|tariffs?|licen[sc]e|prohibit|bann?ed|barred|exclu|except|exempt|appl(?:y|ies)|subject to|impos|delet|suspen|terminat|revo[kc]|rescind|repeal|postpon|withdr|lift(?:s|ed|ing)|paus(?:e|es|ed|ing)|stay(?:s|ed|ing)|defer|delay|discontinu|cancel|annul|abolish|vacat|void|nullif|abrogat|sets? aside|eliminat|remov|ceas|expir|laps|covers?|covered|spared|not (?:\w+ )?(?:concern|includ|reach|extend|affect)|no longer|abeyance|on hold|effect(?:ive)?|in force|annex|[0-9]+ ?(?:%|percent|per cent))|[0-9]{4}[. \x{a0}][0-9]{2}",
     )
     .expect("a pattern")
 });
@@ -128,31 +131,29 @@ static RAISES: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a pattern")
 });
 
-/// "The application of Article 2 shall be suspended", "has determined to terminate the current action".
-static SUSPENDS: LazyLock<Regex> = LazyLock::new(|| {
-    let what = r"(?:actions?|dut(?:y|ies)|tariffs?|(?:counter)?measures?|prohibitions?|requirements?|application)";
-    let verb = r"(?:suspen(?:d|ds|ded|ding|sion)|postpon(?:e|es|ed|ing|ement)|delay(?:s|ed|ing)?|terminat(?:e|es|ed|ing|ion)|revok(?:e|es|ed|ing)|revocation|rescind(?:s|ed|ing)?|repeal(?:s|ed|ing)?|withdraw(?:s|n|ing)?)";
-    Regex::new(&format!(r"\b{verb}\b[^;:]{{0,140}}?\b{what}\b|\b{what}\b[^;:]{{0,200}}?\b{verb}\b")).expect("a pattern")
-});
-
 /// "In 2010, Brazil took steps to facilitate trade by suspending a tariff": that is a story and no act of the notice. An act
 /// has one of the words that such a story does without.
 static STORY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\W*in (?:early |late |mid-)?(?:january |february |march |april |may |june |july |august |september |october |november |december )?(?:19|20)[0-9][0-9],? ")
         .expect("a pattern")
 });
+/// "In Proclamation 11056 of August 18, 2026 (...), I temporarily suspended for 3 days": what another document did.
+static OTHER_ACT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\W*(?:[0-9]{1,2}\W+)?(?:in|by) (?:proclamation|executive order|presidential memorandum) (?:no\. )?[0-9]{4,5} of [a-z]+ [0-9]{1,2}, [0-9]{4}\b")
+        .expect("a pattern")
+});
+/// "The 3-day suspension imposed by Proclamation 11056 lapsed": after that the measure is there again.
+static LAPSED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\bsuspension\b[^.;]{0,120}\b(?:lapsed|expired|ended|was lifted)\b").expect("a pattern")
+});
+static NOW: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:hereby|shall|will|is|are|be|now|this|has|have)\b").expect("a pattern"));
 static ACT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\b(?:hereby|shall|will|is|are|be|i|we|this|has|have)\b").expect("a pattern"));
 
 /// Whether a sentence suspends or ends a measure, and which of the two.
 pub(super) fn takes_back(s: &Sentence) -> Option<How> {
-    if s.says != Says::TakesBack {
-        return None;
-    }
-    let low = Low::of(&s.text).text;
-    let m = SUSPENDS.find(&low).filter(|m| !m.as_str().contains("exclusion") && !m.as_str().contains("exempt"))?;
-    let for_a_while = ["suspen", "postpon", "delay"].iter().any(|w| m.as_str().contains(w));
-    Some(if for_a_while { How::Suspends } else { How::Ends })
+    s.undoes.iter().filter_map(|u| u.how()).max()
 }
 
 /// Whether a paragraph or a cell consists of codes and nothing else.
@@ -410,6 +411,32 @@ impl Columns {
     }
 }
 
+/// "Company | Definitive countervailing duty": the duties of the European Union against dumping and subsidies have a rate for
+/// each producer, and none for the goods.
+fn by_producer(text: &Text) -> Option<(f64, f64)> {
+    static PRODUCER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^\W*(?:names? of )?(?:the )?(?:compan(?:y|ies)|(?:exporting )?producers?|exporters?|manufacturers?)\b")
+            .expect("a pattern")
+    });
+    let rates: Vec<Option<Vec<usize>>> = text
+        .tables
+        .iter()
+        .map(|t| {
+            let rates: Vec<usize> = (0..t.columns.len()).filter(|i| RATE_COLUMN.is_match(&t.columns[*i])).collect();
+            (t.columns.iter().any(|c| PRODUCER.is_match(c)) && !rates.is_empty()).then_some(rates)
+        })
+        .collect();
+    let of_row = |b: &Block| -> Vec<f64> {
+        let Some(Some(columns)) = b.table.filter(|_| b.binding && b.kind == Kind::Row).map(|t| &rates[t]) else {
+            return Vec::new();
+        };
+        columns.iter().flat_map(|c| rate_in(&b.cell(*c).to_lowercase()).numbers()).collect()
+    };
+    let mut all: Vec<f64> = text.blocks.iter().flat_map(of_row).collect();
+    all.sort_by(f64::total_cmp);
+    all.first().copied().zip(all.last().copied()).filter(|(least, most)| least < most)
+}
+
 /// What a row of a table says.
 #[derive(Default)]
 struct Row {
@@ -551,7 +578,8 @@ impl Reading {
             lists: Vec::new(),
             entries: Vec::new(),
             raises: None,
-            suspends: None,
+            by_producer: by_producer(text),
+            undone: Vec::new(),
             mentions: Vec::new(),
             by_hs6: HashMap::new(),
             wide: Vec::new(),
@@ -668,17 +696,41 @@ impl Reading {
         }
         out.link(text, &words);
         out.index();
-        let whole = |fits: &dyn Fn(&Statement, &str) -> bool| {
-            out.statements
-                .iter()
-                .position(|s| text.blocks[s.block].binding && s.aside.is_none() && fits(s, &Low::of(&s.s.text).text))
-        };
-        out.raises = whole(&|s, low| {
-            matches!(s.s.says, Says::LaysDown(_) | Says::Nothing)
-                && RAISES.find(low).is_some_and(|m| !m.as_str().contains(" in "))
+        let counts = |s: &Statement| text.blocks[s.block].binding && s.aside.is_none();
+        out.raises = out.statements.iter().position(|s| {
+            counts(s)
+                && matches!(s.s.says, Says::LaysDown(_) | Says::Nothing)
+                && RAISES.find(&Low::of(&s.s.text).text).is_some_and(|m| !m.as_str().contains(" in "))
         });
-        out.suspends = whole(&|s, low| takes_back(&s.s).is_some() && (!STORY.is_match(low) || ACT.is_match(low)));
+        for (i, s) in out.statements.iter().enumerate().filter(|(_, s)| counts(s)) {
+            let mut all = s.s.undoes.clone();
+            if all.is_empty() && s.introduces {
+                let items = out.below(i).iter().map(|b| out.statements[*b].s.text.as_str());
+                all = undoes::found_in_items(&s.s.text, items);
+            }
+            if all.is_empty() {
+                continue;
+            }
+            let low = &Low::of(&s.s.text).text;
+            let is_done = (!STORY.is_match(low) || ACT.is_match(low))
+                && (!(OTHER_ACT.is_match(low) || LAPSED.is_match(low)) || NOW.is_match(low));
+            if is_done {
+                out.undone.extend(all.into_iter().map(|u| (i, u)));
+            }
+        }
         out
+    }
+
+    /// The sentence with which the notice itself suspends or ends a measure, or puts it off, so that nobody can say from it alone
+    /// what was in force on this day.
+    pub fn undone_on(&self, day: Date) -> Option<usize> {
+        self.undone.iter().find(|(_, u)| u.on(day)).map(|(i, _)| *i)
+    }
+
+    /// The sentences with which it says that a measure will end after this day.
+    pub fn ends_after(&self, day: Date) -> impl Iterator<Item = usize> + '_ {
+        let after = move |u: &Undoes| *u == Undoes::OneDay || matches!(u, Undoes::From(d) if *d > day);
+        self.undone.iter().filter(move |(_, u)| after(u)).map(|(i, _)| *i)
     }
 
     /// The list that the codes of a block belong to: what hangs on the same sentences in the same table and annex is one list.
@@ -715,6 +767,7 @@ impl Reading {
         Sentence {
             codes: own.codes,
             excepted: own.excepted,
+            named: own.named,
             exceptions: own.exceptions,
             text: own.text,
             laying: 0..0,

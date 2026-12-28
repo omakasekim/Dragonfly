@@ -138,7 +138,7 @@ fn the_notice_of_the_made_up_world() {
     let q = RegistryQuery { country: Some(party("NIU")), ..journal("854231") };
     let a = verify_policy_registry(&store, &web, &q).unwrap();
     assert_eq!(a.r#match, Maybe::Known(None));
-    assert!(a.related[0].why.as_ref().unwrap().contains("on TKL, and not on NIU"), "{:?}", a.related);
+    assert!(a.related[0].why.as_ref().unwrap().contains("name TKL, and not NIU"), "{:?}", a.related);
 }
 
 // By number

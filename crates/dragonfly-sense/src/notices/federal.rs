@@ -265,7 +265,21 @@ pub(super) fn read(xml: &str) -> Result<(Text, Vec<String>), Failure> {
     let mut text = Text::default();
     let mut numbers = Vec::new();
     walk(&root, true, &mut text, &mut numbers);
+    if root.elements().any(|e| e.name == "PROCLA") {
+        reasons(&mut text);
+    }
     Ok((text.finish(), numbers))
+}
+
+/// A proclamation tells first, in numbered paragraphs, what was before and why. It lays down only what comes after "do hereby
+/// proclaim". The first of these formulas counts: if one stands in a quote before the true one, too much binds, and not too
+/// little.
+fn reasons(text: &mut Text) {
+    static PROCLAIMS: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)\bdo (?:hereby )?proclaim\b").expect("a pattern"));
+    if let Some(i) = text.blocks.iter().position(|b| PROCLAIMS.is_match(&b.text)) {
+        text.blocks[..i].iter_mut().for_each(|b| b.binding = false);
+    }
 }
 
 fn walk(e: &Element, binding: bool, out: &mut Text, numbers: &mut Vec<String>) {
@@ -471,5 +485,19 @@ mod tests {
         let signed = r#"<PRESDOCU><EXECORD><P>Text.</P><GPH SPAN="1" DEEP="80"><GID>Name.EPS</GID></GPH><PSIG> </PSIG></EXECORD></PRESDOCU>"#;
         assert_eq!(read(signed).unwrap().0.pictures(), 0, "a signature is no annex");
         assert!(read("<html><p>Moved</p></html>").is_err());
+    }
+
+    #[test]
+    fn a_proclamation_gives_its_reasons_first() {
+        let binds = |inside: &str| -> Vec<bool> {
+            read(&format!("<PRESDOCU>{inside}</PRESDOCU>")).unwrap().0.blocks.iter().map(|b| b.binding).collect()
+        };
+        let text = "<HD SOURCE=\"HED\">Duties on Coconuts</HD><P>1. I suspended the duty.</P>\
+                    <P>NOW, THEREFORE, I, the President, do hereby proclaim as follows:</P><P>(1) A duty of 25 percent.</P>";
+        assert_eq!(binds(&format!("<PROCLA>{text}</PROCLA>")), [false, false, true, true]);
+        // An order begins with its formula, and what a notice prints of a proclamation is a quote.
+        assert_eq!(binds(&format!("<EXECORD>{text}</EXECORD>")), [true; 4]);
+        // Without the formula nobody knows where the reasons end.
+        assert_eq!(binds("<PROCLA><P>1. I suspended the duty.</P><P>(1) A duty.</P></PROCLA>"), [true; 2]);
     }
 }

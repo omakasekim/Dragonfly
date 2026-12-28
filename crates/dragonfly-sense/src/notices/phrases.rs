@@ -11,9 +11,11 @@ use dragonfly_core::{Date, Party};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
+use super::clauses;
 use super::codes::{self, Found};
 use super::dates::{self, Role};
 use super::text::{Low, PartName, mark, part_kind};
+use super::undoes::{self, Undoes};
 use crate::countries::{self, Group, Who};
 
 /// What a measure does.
@@ -154,12 +156,16 @@ pub struct Sentence {
     pub codes: Vec<Found>,
     /// Codes behind "except" and "other than".
     pub excepted: Vec<Found>,
+    /// Codes that it names in another way: "processors of subheading 8542.31.00 are exempt".
+    pub named: Vec<Found>,
     /// Exceptions that it makes in words.
     pub exceptions: Vec<String>,
     /// Headings of chapter 99, which stand for an extra duty.
     pub headings: Vec<Found>,
     /// Those behind "except".
     pub excepted_headings: Vec<Found>,
+    /// What it does to a measure that is there already, or that the same notice lays down.
+    pub(super) undoes: Vec<Undoes>,
     /// The parts of this notice that it points at, with the place in the text in small letters.
     pub parts: Vec<(PartName, usize)>,
     /// Of a sentence that takes something out: the countries behind "does not apply to", if nothing narrows them.
@@ -176,50 +182,75 @@ fn patterns(all: &[&str]) -> Vec<Regex> {
     all.iter().map(|p| pattern(p)).collect()
 }
 
+/// What may stand between the verb and the duty: "an additional 25 percent ad valorem rate of". In "shall be subject to
+/// inspection, and the importer shall pay the duty" the verb is about something else.
+const WHICH_DUTY: &str = r"(?:(?:\((?:[ivx]{1,4}|[a-z]|[0-9]{1,2})\)|an?|the|this|that|these|those|such|its|their|any|all|another|one|both|other|additional|extra|further|new|following|same|applicable|respective|corresponding|full|initial|temporary|special|supplementary|customs|import|export|country-specific|product-specific|reciprocal|retaliatory|rebalancing|responsive|definitive|provisional|anti-?dumping|countervailing|safeguard|compound|combined|general|specific|higher|increased|fixed|ad valorem|section [0-9]+|rates?|levels?|forms?|amounts?|and|or|and/or|of|at|equal to|[0-9]+(?:[.,][0-9]+)? ?(?:%|per ?cent(?:age points?)?))[ ,]+){0,20}(?:dut(?:y|ies)|tariffs?)\b";
+/// Something between two commas, such as "consistent with law".
+const INSERTED: &str = r"(?:, ?[^,;:]{1,120}(?:,[^,;:]{1,60}){0,2},)?";
+
+/// Each with the act that it is. `v` is the verb, if it does not stand at the beginning, and `n` the noun that has to be its
+/// subject.
 static LAYS_DOWN: LazyLock<Vec<(Act, Regex)>> = LazyLock::new(|| {
-    let of = |act: Act, all: &[&str]| all.iter().map(|p| (act, pattern(p))).collect::<Vec<_>>();
+    let of = |act: Act, all: &[&str]| {
+        let whole = |p: &&str| pattern(&p.replace("DUTY", WHICH_DUTY).replace("INS", INSERTED));
+        all.iter().map(|p| (act, whole(p))).collect::<Vec<_>>()
+    };
     [
         of(
             Act::ImportBan,
             &[
-                r"\bprohibited to\b<40>\b(?:purchase|import)\b",
-                r"\b(?:shall be|are|is|be)(?: hereby)? excluded from (?:importation|entry|import)\b",
-                r"\bimport(?:s|ation)?\b<160>\b(?:is|are|shall be)(?: hereby)? (?:prohibited|banned|barred|forbidden)\b",
+                r"\b(?:is|are|shall be|will be)(?: also| hereby)? prohibitedINS to\b<40>\b(?:purchase|import)\b",
+                EXCLUDED,
+                r"\b(?P<n>import(?:s|ation)?)\b<160>\b(?P<v>is|are|shall be)(?: hereby)? (?:prohibited|banned|barred|forbidden)\b",
             ],
         ),
         of(
             Act::ExportBan,
             &[
-                r"\bprohibited to\b<30>\b(?:sell|supply|export)\b",
-                r"\bexport(?:s|ation)?\b<160>\b(?:is|are|shall be)(?: hereby)? (?:prohibited|banned|barred|forbidden)\b",
+                r"\b(?:is|are|shall be|will be)(?: also| hereby)? prohibitedINS to\b<30>\b(?:sell|supply|export)\b",
+                r"\b(?P<n>export(?:s|ation)?)\b<160>\b(?P<v>is|are|shall be)(?: hereby)? (?:prohibited|banned|barred|forbidden)\b",
             ],
         ),
         of(
             Act::Licence,
             &[
-                r"\blicen[sc]e (?:is|are|shall be|will be) required\b",
+                r"\blicen[sc]e (?P<v>is|are|shall be|will be) required\b",
                 r"\brequires? an? (?:export )?licen[sc]e\b",
                 r"\b(?:is|are|shall be|will be) subject to (?:the |an? |these )?(?:new )?(?:export )?licen[sc]e requirements?\b",
-                r"\bimpos(?:e|es|ing|ition of) (?:an? |the )?(?:new )?(?:export )?licen[sc]e requirements?\b",
+                r"\b(?:imposes|(?:shall|will|hereby|(?:determin|decid)(?:e|es|ed) to) impose) (?:an? |the )?(?:new )?(?:export )?licen[sc]e requirements?\b",
             ],
         ),
         of(
             Act::Duty,
             &[
-                r"\b(?:shall|will)\b<90>\bsubject to\b<200>\b(?:dut(?:y|ies)|tariffs?)\b",
-                r"\b(?:determin(?:e|es|ed)|decid(?:e|es|ed)|determination|hereby|shall|will|taking action)\b<200>\b(?:impos(?:e|es|ing|ition)|levy|levies|collect)\b<80>\b(?:dut(?:y|ies)|tariffs?)\b",
-                r"\b(?:tak(?:e|es|ing)|took) action in the form of\b<60>\b(?:dut(?:y|ies)|tariffs?)\b",
-                r"\b(?:dut(?:y|ies)|tariffs?)\b<200>\b(?:is|are|shall be|will be)(?: hereby| also| further)? (?:imposed|applied|levied|collected|charged) (?:on|upon|to|in respect of|with respect to)\b",
-                r"\b(?:shall|will) apply\b<80>\bdut(?:y|ies)\b<60>\b(?:on|to)\b",
-                r"\b(?:dut(?:y|ies)|tariffs?)\b<120>\b(?:shall|will) apply (?:to|on|for|with respect to|in respect of)\b<40>\b(?:products?|articles?|goods|imports?)\b",
-                r"\bheadings? 99[0-9][0-9]\.[0-9][0-9](?:\.[0-9][0-9])?\b<40>\b(?:applies|imposes)\b",
-                r"\b(?:determin(?:e|es|ed)|decid(?:e|es|ed)|hereby|shall|will)\b<80>\bincreas(?:e|es|ed|ing)\b<120>\b(?:dut(?:y|ies)|tariffs?)\b",
-                r"\b(?:dut(?:y|ies)|tariffs?)\b<160>\b(?:is|are|shall be|will be)(?: hereby| further)? (?:increased|raised)\b",
+                r"\b(?:shall|will)(?: hereby| then| thereafter)?INS beINS subject to DUTY",
+                r"\b(?:determin(?:e|es|ed)|decid(?:e|es|ed))INS to (?:impose|levy|collect|increase|raise)INS DUTY",
+                r"\b(?:shall|will|hereby)(?: also| hereby| now)?INS (?:(?:begin|start) to )?(?:impose|imposes|levy|levies|collect|collects|increase|increases|raise|raises)INS DUTY",
+                r"\b(?:determin(?:e|es|ed)|decid(?:e|es|ed)) that\b[^,;:]{0,80}\baction\b[^,;:]{0,60}\b(?:is|includes?|consists of|shall be|will be) (?:the )?imposition of DUTY",
+                r"\b(?:determin(?:e|es|ed)|decid(?:e|es|ed)) to (?:adjust|act|respond|take|modify|offset|remedy|address|retaliate)\b[^,;:]{0,90}\bby imposing DUTY",
+                r"\b(?:(?:is|are|shall|will|hereby|has|have|(?:determin|decid)(?:e|es|ed) to)(?: hereby)? (?:take|taking|taken)|takes) action (?:by imposing|in the form of) DUTY",
+                r"\b(?:announc(?:e|es|ed|ing)|gives notice of)\b[^,;:]{0,100}\b(?:determination|decision) to (?:impose|levy|collect|increase|take action (?:by imposing|in the form of)) DUTY",
+                r"\b(?P<n>dut(?:y|ies)|tariffs?)\b<200>\b(?P<v>is|are|shall be|will be)(?: hereby| also| further)? (?:imposed|applied|levied|collected|charged) (?:on|upon|to|in respect of|with respect to)\b",
+                r"\b(?:shall|will) applyINS DUTY<60>\b(?:on|to)\b",
+                r"\b(?P<n>dut(?:y|ies)|tariffs?)\b<120>\b(?P<v>shall|will) apply (?:to|on|for|with respect to|in respect of)\b<40>\b(?:products?|articles?|goods|imports?)\b",
+                r"\b(?P<n>headings?) 99[0-9][0-9]\.[0-9][0-9](?:\.[0-9][0-9])?\b<40>\b(?P<v>applies|imposes)\b",
+                r"\b(?P<n>dut(?:y|ies)|tariffs?)\b<160>\b(?P<v>is|are|shall be|will be)(?: hereby| further)? (?:increased|raised)\b",
             ],
         ),
     ]
     .concat()
 });
+
+/// What follows the word duty or tariff where no duty is meant: "duty-free", "tariff quota".
+static NO_DUTY: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"^(?:[- ]rate)?[- ](?:free|paid|quotas?|drawbacks?|suspensions?|reliefs?|exemptions?|reductions?|refunds?|preferences?|treatments?|classifications?|codes?|headings?|subheadings?|schedules?|evasion)\b",
+    )
+});
+
+/// Of goods that may not come in. In "excluded from import duties" it is an exception.
+const EXCLUDED: &str = r"\b(?:shall be|are|is|be)(?: hereby)? excluded from (?:importation|entry|import)(?:,? (?:and|or) (?:importation|entry|import))?(?: for consumption)? (?:into|in) the (?:customs territory|united states|union|european union)\b";
+static KEPT_OUT: LazyLock<Regex> = LazyLock::new(|| pattern(EXCLUDED));
 
 /// Between "shall" and "subject to": what is subject already lays nothing new down, and neither does "shall not be".
 static ALREADY: LazyLock<Regex> = LazyLock::new(|| {
@@ -250,6 +281,8 @@ static TAKES_BACK: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     patterns(&[
         r"\b(?:suspend(?:s|ed|ing)?|suspension|terminat(?:e|es|ed|ing|ion)|rescind(?:s|ed|ing)?|rescission|revok(?:e|es|ed|ing)|revocation|repeal(?:s|ed|ing)?|postpon(?:e|es|ed|ing|ement)|ceas(?:e|es|ed)|no longer|expir(?:e|es|ed|ing))\b",
         r"\bwithdr(?:aw|aws|ew|awing|awal)\b",
+        r"\b(?:dut(?:y|ies)|tariffs?|rates?|measures?|actions?|prohibitions?|requirements?|which|that|they|it)\b<60>\b(?:is|are|be|been|being|was|were|remains?)\b<30>\b(?:lifted|paused|deferred|stayed|cancell?ed|discontinued|abolished|annulled|vacated|nullified|voided|abrogated|set aside|on hold|held in abeyance|withdrawn)\b",
+        r"\bnull and void\b|\bwithout (?:any |legal )?effect\b|\bof no (?:force|(?:legal |further )?effect)\b",
         r"\b(?:reduc(?:e|es|ed|ing|tion)|lower(?:s|ed|ing)|eliminat(?:e|es|ed|ing|ion)|remov(?:e|es|ed|ing|al)|delay(?:s|ed|ing)?|decreas(?:e|es|ed|ing))\b<60>\b(?:dut(?:y|ies)|tariffs?|rates?)\b",
     ])
 });
@@ -260,7 +293,7 @@ static PROPOSES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\b(?:is|are|was|were) considering\b|\bconsiders?\b|\bunder consideration\b",
         r"\brequest(?:s|ed|ing)? (?:for )?(?:public )?(?:comments?|that|the|higher|an?)\b|\binvit(?:e|es|ed|ing) comments?\b",
         r"\bcommenters?\b|\bcomments? (?:\w+ )?(?:support|oppos|suggest|request|assert|not(?:e|ed)\b|stat|argu|alleg|urg|seek|sought|call)",
-        r"\b(?:authoriz(?:e|es|ed)|authoris(?:e|es|ed)|empower(?:s|ed)?) to\b",
+        r"\b(?:authori[sz](?:e|es|ed|ing)|empower(?:s|ed|ing)?)\b<60>\bto\b",
         r"\b(?:up to|not to exceed|at least|no less than|not less than|no more than|not more than|a minimum of|a maximum of) \$?[0-9]",
         r"\bdirect(?:s|ed|ing)? (?:the|that)\b",
         r"\b(?:whether|unless and until|in the event)\b",
@@ -278,9 +311,9 @@ static NOT: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\b(?:not|nor|neither|never|nobody|without|cannot|none|no)\b|n't\b"));
 
 /// Words that look like a doubt or a "not" and are none. They are taken out before the others are looked for.
-static HARMLESS: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static HARMLESS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\bwhether or not\b|\b(?:not|declin(?:e|es|ed|ing)|refus(?:e|es|ed|ing)) to (?:exempt|exclude)\b|\bnot (?:limited to|only|elsewhere|otherwise|later than|exceeding)\b|\bno later than\b|\bnos?\.? ?[0-9]|\bwithout (?:regard|prejudice|limitation)\b|\bif (?:they|it) (?:originates?|(?:are|is) exported|(?:are|is) originating)\b|\bif applicable\b|\b(?:unless|until) (?:such |the |these |this |those )?(?:actions?|dut(?:y|ies)|tariffs?|modifications?|they|it) (?:is|are) (?:expressly )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded)(?:,? (?:or |and )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded))*|\binconsistent with\b<240>\b(?:superseded|terminated|suspended|modified)(?:,? (?:or |and )?(?:superseded|terminated|suspended|modified))*|\bremoval, modification, continuance, or imposition of any\b|\bas (?:may be |it may be )?(?:further )?amended\b|\b(?:which|that) (?:could|may|might|would) (?:contribute|be used|enable|allow|generate)\b|\bwithdrawn from (?:a )?warehouse\b|\bwithdrawal from (?:a )?warehouse\b|\bmay [0-9]{1,2}\b|\b[0-9]{1,2} may [0-9]{4}\b|\bmay [0-9]{4}\b",
+        r"\bwhether or not\b|\b(?:not|declin(?:e|es|ed|ing)|refus(?:e|es|ed|ing)) to (?:exempt|exclude)\b|\bnot (?:limited to|only|elsewhere|otherwise|later than|exceeding)\b|\bno later than\b|\bnos?\.? ?[0-9]|\bwithout (?:regard|prejudice|limitation)\b|\bif (?:they|it) (?:originates?|(?:are|is) exported|(?:are|is) originating)\b|\bif applicable\b|\b(?:unless|until) (?:such |the |these |this |those )?(?:actions?|dut(?:y|ies)|tariffs?|modifications?|they|it) (?:is|are) (?:expressly )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded|supplemented)(?:,? (?:or |and )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded|supplemented))*|\binconsistent with\b<240>\b(?:superseded|terminated|suspended|modified)(?:,? (?:or |and )?(?:superseded|terminated|suspended|modified))*|\bremoval, modification, continuance, or imposition of any\b|\bas (?:may be |it may be )?(?:further )?amended\b|\b(?:which|that) (?:could|may|might|would) (?:contribute|be used|enable|allow|generate)\b|\bwithdrawn from (?:a )?warehouse\b|\bwithdrawal from (?:a )?warehouse\b|\bmay [0-9]{1,2}\b|\b[0-9]{1,2} may [0-9]{4}\b|\bmay [0-9]{4}\b",
     )
 });
 
@@ -357,13 +390,13 @@ static SOME_OF_THEM: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 /// "Shall not apply to the following particular articles the product of X".
-static SOME_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static SOME_BEFORE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"\b(?:following|particular|certain|some|specific|specified|listed|such|those|these|other)(?: [\w-]+){0,2} (?:articles?|products?|goods|merchandise|items?|imports?|(?:sub)?headings?)\b",
     )
 });
 /// Between two countries of a list.
-static NEXT_ONE: LazyLock<Regex> =
+pub(super) static NEXT_ONE: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"^(?: ?\([^)]{0,40}\))?,? ?(?:and/or |and |or |& )?(?:of |from |in |to )?(?:the )?$"));
 
 static ALL_COUNTRIES: LazyLock<Regex> = LazyLock::new(|| {
@@ -377,11 +410,15 @@ static ALL_GOODS: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 /// What narrows "all products of X" behind the country.
-static NARROWED: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static NARROWED: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"^,? ?(?:\([^)]{0,40}\),? ?)?(?:as )?(?:that|which|classified|classifiable|described|listed|specified|provided|covered|identified|enumerated|set (?:out|forth)|falling|in the|in annex|under|with|when|containing|entered under|subject to|for use|used|made|of (?:heading|chapter|subheading)|in (?:heading|chapter|subheading))\b",
+        r"^,? ?(?:\([^)]{0,40}\),? ?)?(?:as )?(?:that|which|classified|classifiable|described|listed|specified|provided|covered|identified|enumerated|set (?:out|forth)|falling|in the|in annex|under|with|when|containing|entered (?:free|duty-free|under)|subject to|for use|used|made|of (?:heading|chapter|subheading)|in (?:heading|chapter|subheading))\b",
     )
 });
+
+/// Words of an exception that speak of what stands before them.
+static IS_EXEMPT: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"\b(?:excluded|exempt|exempted|excepted)\b|\bnot (?:\w+ ){0,2}subject to\b"));
 
 /// Words behind which the codes of the goods stand, and not those of other goods that they are for.
 static UNDER: LazyLock<Regex> = LazyLock::new(|| {
@@ -390,7 +427,7 @@ static UNDER: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-static PARTS: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static PARTS: LazyLock<Regex> = LazyLock::new(|| {
     let id = r"(?:[a-z]|[ivxlc]{1,7}|[0-9]{1,2})\b";
     pattern(&format!(
         r"\b(annex(?:es)?|appendix|appendices|supplements?|schedules?|attachments?)\b(?: nos?\.?)?(?P<ids> {id}(?:(?:,|, and| and| or| to| through) (?:annex |supplement no\. )?{id})*)?(?:, part (?P<part>[a-z0-9]{{1,3}})\b)?,?(?P<of> (?:to|of|in) (?:this|these|the present|the|that|those|our|its|part|council|commission|regulation|directive|decision|implementing|delegated|proclamation|executive|general)\b(?: \w+)?)?"
@@ -459,7 +496,7 @@ fn exceptions(low: &str, laying: Option<&Range<usize>>, first_code: Option<usize
 }
 
 /// The text with blanks where the ranges are, so that all other places stay the same.
-fn blanked(low: &str, ranges: impl IntoIterator<Item = Range<usize>>) -> String {
+pub(super) fn blanked(low: &str, ranges: impl IntoIterator<Item = Range<usize>>) -> String {
     let mut out = low.as_bytes().to_vec();
     for r in ranges {
         out[r].iter_mut().for_each(|b| *b = b' ');
@@ -477,9 +514,20 @@ impl Sentence {
         let all = blanked(&low.text, harmless);
         let laid = LAYS_DOWN.iter().find_map(|(act, r)| {
             let mut from = 0;
-            while let Some(m) = r.find_at(&all, from) {
+            while let Some(c) = r.captures_at(&all, from) {
+                let m = c.get(0).expect("the whole match");
                 let gap = m.as_str().split_once("subject to").filter(|_| *act == Act::Duty).map(|(g, _)| g);
-                if gap.is_none_or(|g| g.contains(" be") && !ALREADY.is_match(g)) {
+                let new = gap.is_none_or(|g| !ALREADY.is_match(g));
+                // "The duty office is open, and fees are imposed on": the noun is not what the verb speaks of.
+                let subject = c.name("n").zip(c.name("v")).is_none_or(|(n, v)| {
+                    let gap = &all[n.end()..v.start()];
+                    let last = gap.rsplit(',').next().unwrap_or_default().trim_start();
+                    !clauses::has_verb(gap) && !["and ", "or ", "but ", "while "].iter().any(|w| last.starts_with(w))
+                });
+                let nouns = [c.name("n").map(|n| n.end()), Some(m.end())];
+                let duty = !nouns.into_iter().flatten().any(|end| NO_DUTY.is_match(&all[end..]));
+                let verb = c.name("v").map_or(m.start(), |v| v.start());
+                if new && subject && duty && clauses::is_main(&low.text[..verb]) {
                     return Some((*act, m.range()));
                 }
                 from = m.start() + 1;
@@ -492,9 +540,10 @@ impl Sentence {
         let excepted = exceptions(&low.text, laid.as_ref().map(|l| &l.1), first_code);
         let main = blanked(&all, excepted.iter().cloned());
         let find = |all: &[Regex]| all.iter().find_map(|r| r.find(&main));
+        let let_in = blanked(&main, KEPT_OUT.find_iter(&main).map(|m| m.range()));
         let (says, word) = if let Some(m) = DELETES.find(&main) {
             (Says::Deletes, Some(m))
-        } else if let Some(m) = find(&EXCEPTS) {
+        } else if let Some(m) = EXCEPTS.iter().find_map(|r| r.find(&let_in)) {
             (Says::Excepts, Some(m))
         } else if let Some(m) = find(&PROPOSES) {
             (Says::Proposes, Some(m))
@@ -508,6 +557,21 @@ impl Sentence {
             (laid.as_ref().map_or(Says::Nothing, |l| Says::LaysDown(l.0)), None)
         };
         let act = laid.as_ref().map_or(Act::Duty, |l| l.0);
+        // Of a sentence that says several things only the clause with the measure tells for whom and for which goods it is, and
+        // how high. What makes it doubtful was looked for in all of it.
+        let clauses = clauses::split(&blanked(&low.text, excepted.iter().cloned()));
+        let own = laid.as_ref().and_then(|l| clauses.iter().position(|c| c.contains(&l.1.start)));
+        let others: Vec<Range<usize>> = match own.filter(|_| matches!(says, Says::LaysDown(_))) {
+            Some(own) => clauses.iter().enumerate().filter(|(i, _)| *i != own).map(|(_, c)| c.clone()).collect(),
+            None => Vec::new(),
+        };
+        let narrow = blanked(&main, others.iter().cloned());
+        let rate = match (rate_in(&narrow), rate_in(&main)) {
+            (Rate::NotStated, Rate::Compound) => Rate::Compound,
+            (Rate::NotStated, _) => Rate::NotStated,
+            // A second number in the sentence makes the first one doubtful.
+            (_, all) => all,
+        };
         let mut out = Sentence {
             says,
             word: word.map_or(String::new(), |m| m.as_str().trim().to_string()),
@@ -515,23 +579,41 @@ impl Sentence {
             laying: low.original(laying),
             whose: Whose::Unnamed,
             all_goods: false,
-            rate: rate_in(&main),
+            rate,
             begins: Vec::new(),
             ends: Vec::new(),
             takes_effect: TAKES_EFFECT.is_match(&main),
             codes: Vec::new(),
             excepted: Vec::new(),
+            named: Vec::new(),
             exceptions: excepted.iter().map(|r| text[low.original(r.clone())].trim().to_string()).collect(),
             headings: Vec::new(),
             excepted_headings: Vec::new(),
-            parts: parts(&blanked(&low.text, excepted.iter().cloned())),
+            undoes: undoes::found(&all, &low.text),
+            parts: parts(&blanked(&low.text, excepted.iter().chain(&others).cloned())),
             out: Vec::new(),
             text: text.to_string(),
         };
+        if out.undoes.is_empty() && says == Says::TakesBack {
+            out.undoes.extend(undoes::in_words(&all, &low.text));
+        }
         let excepted: Vec<Range<usize>> = excepted.into_iter().map(|r| low.original(r)).collect();
-        out.countries(&low, &main, act, &excepted);
-        out.days(&excepted);
-        out.goods(&low, found, &excepted);
+        // The day of a clause that neither lays the measure down nor says that something takes effect is the day of something else.
+        let idle: Vec<Range<usize>> = clauses
+            .iter()
+            .enumerate()
+            .filter(|(i, c)| clauses.len() > 1 && Some(*i) != own && !TAKES_EFFECT.is_match(&main[(*c).clone()]))
+            .map(|(_, c)| low.original(c.clone()))
+            .collect();
+        let others: Vec<Range<usize>> = others.into_iter().map(|r| low.original(r)).collect();
+        let is_in = |ranges: &[Range<usize>], at: usize| ranges.iter().any(|r| r.contains(&at));
+        out.countries(&low, &narrow, act, &excepted);
+        out.days(&excepted, &idle);
+        let own =
+            found.iter().filter(|f| is_in(&excepted, f.at.start) || !is_in(&others, f.at.start)).cloned().collect();
+        out.goods(&low, own, &excepted);
+        let known = |f: &Found| out.codes.iter().chain(&out.excepted).any(|g| g.at == f.at);
+        out.named = found.into_iter().filter(|f| !f.is_national() && !f.is_everything() && !known(f)).collect();
         out
     }
 
@@ -576,6 +658,9 @@ impl Sentence {
                 self.all_goods = !NARROWED.is_match(&main[to..]);
             }
         }
+        if self.says == Says::Excepts && self.out.is_empty() && IS_EXEMPT.is_match(&self.word) {
+            self.subject_is_out(low, main, excepted);
+        }
         if named.iter().any(|(_, origin)| *origin) {
             named.retain(|(_, origin)| *origin);
         }
@@ -593,12 +678,41 @@ impl Sentence {
         }
     }
 
-    fn days(&mut self, excepted: &[Range<usize>]) {
+    /// "Products of Tokelau are exempt from the duties": who is taken out stands before the verb.
+    fn subject_is_out(&mut self, low: &Low, main: &str, excepted: &[Range<usize>]) {
+        let verb = self.word_at.saturating_sub(self.word.len() + 1);
+        let own = clauses::split(main).into_iter().find(|c| c.contains(&verb)).map_or(0, |c| c.start);
+        let mut end = None;
+        for m in countries::mentions(&self.text) {
+            let (from, to) = (low.place(m.at.start), low.place(m.at.end));
+            if from < own || to > verb || excepted.iter().any(|e| e.contains(&m.at.start)) {
+                continue;
+            }
+            let next = end.is_some_and(|e: usize| e <= from && NEXT_ONE.is_match(&main[e..from]));
+            if !next {
+                self.out.clear();
+            }
+            let goods = ["goods", "products", "articles", "imports", "exports"];
+            let of_goods = m.adjective && goods.iter().any(|w| main[to..].trim_start().starts_with(w));
+            let before = &main[own.max(from.saturating_sub(140))..from];
+            if (next || of_goods || !m.adjective && ORIGIN.is_match(before)) && !SOME_BEFORE.is_match(before) {
+                self.out.push(m.who);
+                end = Some(to);
+            }
+        }
+        // "Products of Tokelau that are listed in Annex B are exempt" takes only some of them out.
+        if end.is_some_and(|e| NARROWED.is_match(&main[e..verb])) {
+            self.out.clear();
+        }
+    }
+
+    fn days(&mut self, excepted: &[Range<usize>], idle: &[Range<usize>]) {
         for (at, day, role) in dates::days(&self.text) {
             if excepted.iter().any(|e| e.contains(&at.start)) {
                 continue;
             }
             let to = match role {
+                Role::Begins if idle.iter().any(|c| c.contains(&at.start)) => continue,
                 Role::Begins => &mut self.begins,
                 Role::Ends => &mut self.ends,
                 Role::Other => continue,
@@ -989,6 +1103,101 @@ mod tests {
              duty of 25 percent.",
         );
         assert_eq!((s.says, s.begins), (LaysDown(Act::Duty), vec![Date::constant(2025, 5, 2)]));
+    }
+
+    /// Each of them was once taken for a sentence that lays the measure down, with the day of what it orders.
+    #[test]
+    fn sentences_that_only_speak_of_a_measure() {
+        for text in [
+            "Imports of products of Tokelau that are prohibited under Annex A shall be reported on or after July 1, 2025.",
+            "Exporters of the items listed in Annex A to Tokelau for which a license is required shall keep records on or after July 1.",
+            "The additional duties that are imposed on products of Tokelau shall be published on or after July 1, 2025.",
+            "Products of Tokelau that will be subject to an additional duty of 25 percent shall be labelled on or after July 1, 2025.",
+            "Products of Tokelau on which an additional duty of 25 percent shall be imposed on importation shall be labelled.",
+            "Importers of products of Tokelau, which shall be subject to an additional duty of 25 percent, shall register.",
+            "A person who is prohibited to export the goods listed in Annex A to Tokelau shall report on or after July 1, 2025.",
+            "Goods of Tokelau that are excluded from importation into the United States shall be reported.",
+            "Goods of Tokelau are excluded from import duties, effective July 1, 2025.",
+            "Goods of Tokelau are excluded from entry requirements, effective July 1, 2025.",
+            "When an additional duty of 25 percent will be applied on products of Tokelau, importers shall register.",
+            "Where a license is required for exports of the items listed in Annex A to Tokelau, the application shall be made online.",
+            "The forms for products of Tokelau, on which additional duties of 25 percent are imposed on importation, shall be used.",
+            "From 1 July 2025 the Commission shall be informed of products of Tokelau subject to an additional duty of 25 percent.",
+            "Beginning July 1, 2025, importers will be asked about products of Tokelau subject to additional duties of 25 percent.",
+            "The Commission shall, from 1 July 2025, review each year the imposition of additional duties on products of Tokelau.",
+            "The Commission shall examine from 1 July 2025 the need to impose additional duties on products of Tokelau.",
+            "Following the determination to impose additional duties of 25 percent on products of Tokelau, importers shall register.",
+            "The Secretary shall set up a register in order to impose additional duties on products of Tokelau.",
+            "CBP will inform importers of products of Tokelau of the decision to levy additional duties of 25 percent.",
+            "Exports to Tokelau of the items for which this part requires a license shall be reported on or after July 1, 2025.",
+            "The Office shall collect statistics on duties on products of Tokelau on or after July 1, 2025.",
+            "The Department shall publish which duties are imposed on products of Tokelau.",
+            "Products of Tokelau shall be labelled as subject to an additional duty of 25 percent.",
+            "It is recalled that it is prohibited to import products of Tokelau.",
+            "Persons shall keep records of imports of products of Tokelau when such imports are prohibited.",
+            "After additional duties are imposed on products of Tokelau, records shall be kept.",
+            "Products of Tokelau shall be subject to duty-free treatment on or after July 1, 2025.",
+            "Products of Tokelau shall be subject to a tariff-rate quota on or after July 1, 2025.",
+            "Products of Tokelau shall be subject to inspection, and the importer shall pay the duty of 25 percent.",
+            "The duty office for products of Tokelau is open, and fees of 25 percent are imposed on importers.",
+            "The duties imposed pursuant to Proclamation 1 on products of Tokelau shall apply in addition to duties imposed pursuant to \
+             section 232 of the Trade Expansion Act of 1962.",
+        ] {
+            assert_eq!(read(text).says.act(), None, "{text}");
+        }
+        let s = read(
+            "Certain products of Canada are excluded from importation into the United States, effective July 1, 2025.",
+        );
+        assert_eq!(s.says, Says::LaysDown(Act::ImportBan));
+    }
+
+    #[test]
+    fn only_the_clause_of_the_measure_speaks_of_it() {
+        let of = |text: &str| {
+            let s = read(text);
+            let parts: Vec<String> = s.parts.iter().map(|p| p.0.to_string()).collect();
+            let days: Vec<String> = s.begins.iter().map(Date::to_string).collect();
+            format!("{}| {} | {}", shows(&s), parts.join(" "), days.join(" "))
+        };
+        for (text, is) in [
+            (
+                "Products of Tokelau listed in Annex A shall be subject to an additional duty of 25 percent, and importers shall \
+                 register on or after July 1, 2025.",
+                "LaysDown(Duty) | TKL |  | Added(25.0) | | Annex A | ",
+            ),
+            (
+                "Products of Tokelau listed in Annex A shall be subject to an additional duty of 25 percent, and such duty shall \
+                 apply on or after July 1, 2025.",
+                "LaysDown(Duty) | TKL |  | Added(25.0) | | Annex A | 2025-07-01",
+            ),
+            (
+                "Importers shall register on or after July 1, 2025, and products of Tokelau listed in Annex A shall be subject to an \
+                 additional duty of 25 percent from August 1, 2025.",
+                "LaysDown(Duty) | TKL |  | Added(25.0) | | Annex A | 2025-08-01",
+            ),
+            (
+                "Products of Niue listed in Annex B shall be labelled, and products of Tokelau listed in Annex A shall be subject to \
+                 an additional duty of 25 percent on or after July 1, 2025.",
+                "LaysDown(Duty) | TKL |  | Added(25.0) | | Annex A | 2025-07-01",
+            ),
+            (
+                "Products of Tokelau listed in Annex A shall be subject to an additional duty on or after July 1, 2025, and importers \
+                 shall pay a fee of 25 percent.",
+                "LaysDown(Duty) | TKL |  | NotStated | | Annex A | 2025-07-01",
+            ),
+            (
+                "Goods classified in 8471.30.01 shall be labelled, and goods of Tokelau classified in 8542.31.00 shall be subject to \
+                 an additional duty of 25 percent on or after July 1, 2025.",
+                "LaysDown(Duty) | TKL |  | Added(25.0) | 85423100|  | 2025-07-01",
+            ),
+            (
+                "Products of Tokelau shall be subject to a duty of 10 percent from July 1, 2025, and products of Niue shall be \
+                 subject to a duty of 25 percent from August 1, 2025.",
+                "LaysDown(Duty) | TKL |  | Several([10.0, 25.0]) | |  | 2025-07-01",
+            ),
+        ] {
+            assert_eq!(of(text), is, "{text}");
+        }
     }
 
     #[test]

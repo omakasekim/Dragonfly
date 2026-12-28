@@ -14,6 +14,8 @@ pub(crate) struct Draft {
     pub text: String,
     pub about: Value,
     pub later: Vec<Value>,
+    /// Whether the President proclaims it.
+    pub proclaimed: bool,
 }
 
 /// Comes out on the 24th of June 2025, a week before what it lays down begins.
@@ -35,12 +37,18 @@ pub(crate) fn notice(text: &str) -> Draft {
             "corrections": []
         }),
         later: Vec::new(),
+        proclaimed: false,
     }
 }
 
 impl Draft {
     pub fn with(mut self, field: &str, value: impl Into<Value>) -> Draft {
         self.about[field] = value.into();
+        self
+    }
+
+    pub fn proclaimed(mut self) -> Draft {
+        self.proclaimed = true;
         self
     }
 
@@ -71,7 +79,12 @@ impl Draft {
 
     pub fn xml(&self) -> String {
         let safe = |t: &str| t.trim().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        let mut out = format!("<NOTICE><PREAMB><SUBJECT>{}</SUBJECT></PREAMB><SUPLINF>", safe(self.field("title")));
+        let (begin, end) = match self.proclaimed {
+            true => ("<PRESDOCU><PROCLA>", "</PROCLA></PRESDOCU>"),
+            false => ("<NOTICE><PREAMB>", "</NOTICE>"),
+        };
+        let (from, to) = if self.proclaimed { ("", "") } else { ("</PREAMB><SUPLINF>", "</SUPLINF>") };
+        let mut out = format!("{begin}<SUBJECT>{}</SUBJECT>{from}", safe(self.field("title")));
         let mut table = false;
         for line in self.text.lines().map(str::trim).filter(|l| !l.is_empty()) {
             if let Some(row) = line.strip_prefix('|') {
@@ -98,7 +111,7 @@ impl Draft {
         if table {
             out += "</GPOTABLE>";
         }
-        out + &format!("</SUPLINF><FRDOC>[FR Doc. {} Filed 6-23-25; 8:45 am]</FRDOC></NOTICE>", self.number())
+        out + &format!("{to}<FRDOC>[FR Doc. {} Filed 6-23-25; 8:45 am]</FRDOC>{end}", self.number())
     }
 
     pub fn url(&self) -> &str {

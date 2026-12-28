@@ -42,6 +42,18 @@ static END: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a pattern")
 });
 
+/// "The rule that became effective February 24, 2023", "a rule which takes effect on": the day is that of another document, or of
+/// what was before. The first day of what a notice lays down itself is never told like that.
+static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
+    let paper = r"(?:rules?|orders?|notices?|regulations?|proclamations?|directives?|decisions?|determinations?|acts?|agreements?|amendments?|laws?)";
+    let old = r"(?:became|was|were|went|came|took|had been|has been|have been)";
+    let state = r"(?:effective|applicable|applied|imposed|effect|(?:in|into) (?:force|effect))";
+    Regex::new(&format!(
+        r"(?i)(?:\b{old} (?:\w+ )?{state}\b|\bentered into (?:force|effect)\b|\b(?:that|which|duty|duties|tariffs?|rates?|it|they) (?:applied|began|started|commenced)\b|\b{paper},? (?:that|which) (?:is|are|will|shall|becomes?|takes?|enters?|comes?|applies|apply)\b)[^.;]*$"
+    ))
+    .expect("a pattern")
+});
+
 /// Every day that a text names, where it stands, and what happens on it.
 pub fn days(text: &str) -> Vec<(Range<usize>, Date, Role)> {
     let mut out: Vec<(Range<usize>, Date, Role)> = Vec::new();
@@ -80,6 +92,7 @@ pub fn days(text: &str) -> Vec<(Range<usize>, Date, Role)> {
         };
         let role = match (last(&BEGIN), last(&END)) {
             (Some(b), Some(e)) if b < e => Role::Ends,
+            (Some(_), _) if ELSEWHERE.is_match(before) => Role::Other,
             (Some(_), _) => Role::Begins,
             (None, Some(_)) => Role::Ends,
             (None, None) => Role::Other,
@@ -114,6 +127,12 @@ mod tests {
             ("This rule is effective on May 19, 2023.", vec![("2023-05-19", Role::Begins)]),
             ("It shall apply from 16 May 2025.", vec![("2025-05-16", Role::Begins)]),
             ("until 31 December 2025", vec![("2025-12-31", Role::Ends)]),
+            ("an omission in the rule that became effective February 24, 2023", vec![("2023-02-24", Role::Other)]),
+            ("the order which takes effect on March 4, 2025", vec![("2025-03-04", Role::Other)]),
+            ("the duties that applied from July 6, 2018", vec![("2018-07-06", Role::Other)]),
+            ("the Agreement entered into force on 1 July 2020", vec![("2020-07-01", Role::Other)]),
+            ("goods that were entered for consumption on or after July 6, 2018", vec![("2018-07-06", Role::Begins)]),
+            ("a duty that takes effect on July 6, 2018", vec![("2018-07-06", Role::Begins)]),
             ("the notice of April 6, 2018 (83 FR 14906)", vec![("2018-04-06", Role::Ends)]),
             (
                 "Regulation (EU) 2018/724 of 16 May 2018 (OJ L 122, 17.5.2018, p. 14)",

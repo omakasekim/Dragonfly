@@ -401,9 +401,10 @@ fn nothing(of: &Read, w: &Wanted, day: Date, out: &mut Offers) {
     court.say_codes();
     if court.out.refused.is_empty() {
         let goods = if w.goods.is_empty() { String::new() } else { format!(" under {}", w.goods) };
+        let more = court.where_else();
         court.refuse(
             "hs_codes",
-            format!("The notice lists no goods{goods} by code under a sentence that lays a duty, a ban or a licence down."),
+            format!("The notice lists no goods{goods} by code under a sentence that lays a duty, a ban or a licence down.{more}"),
             "Ask with a code if the notice speaks of all goods of a country: then the program can say whether the code is excepted.",
         );
     }
