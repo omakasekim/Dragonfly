@@ -78,3 +78,72 @@ looks like a trade war. The answer of the program therefore says how many of the
 
 Nothing else was changed: neither the thresholds, nor the pairs, nor the list of events. The change was made with the window of
 2025 alone. The windows of 2018, 2022 and 2026 were not loaded when it was committed; they are judged with both tables.
+
+### 2018 and 2022, which had no part in the change
+
+Expected alarms that came, with the first and the second table of channels:
+
+| window | channel | expected | first table | second table |
+| --- | --- | --- | --- | --- |
+| 2018 | kinetic | 2 | 2 | 2 |
+| 2018 | diplomatic | 6 | 5 | 5 |
+| 2018 | economic_trade | 3 | 1 | 2 |
+| 2022 | kinetic | 1 | 1 | 1 |
+| 2022 | military_posture | 1 | 0 | 0 |
+| 2022 | diplomatic | 1 | 0 | 0 |
+| 2022 | economic_trade | 5 | 5 | 5 |
+| **both** | | **19** | **14** | **15** |
+
+The second table finds one event more. It does not bury the sanctions of 2022 under other news about trade, which was the
+danger. The program uses the second table.
+
+### 2025 again, with the second table
+
+This is no test, because the change was made with this window: 9 of 14 expected alarms (before: 4), and of the 4 quiet cases
+only 2 stayed quiet (before: 4). The agreement about minerals between the United States and Ukraine and the trade deal between
+the United States and the United Kingdom now look like blows. That is the price that was named before.
+
+### What was missed
+
+With the second table 9 of the 33 expected alarms did not come:
+
+- **The second blow of a crisis.** When Russia expelled 60 American diplomats on the 29th of March 2018, there were 92 articles.
+  But three days before there had been 217, and these are in the thirty days with which the 29th is compared: z = 1.3. In a crisis
+  that goes on the detector goes deaf. The Chinese duties of the 2nd of April 2018 are the same case, and so are the two misses of
+  February 2022, the nuclear alert and the expulsion of the deputy of the American ambassador a week before the war.
+- **The smaller partners.** The duties of April 2025 on Japan, South Korea and India, and the threat to the buyers of oil from
+  Venezuela: never more than 10 articles a day for one of them.
+- **What GDELT files elsewhere.** That India and Pakistan closed their border to trade is in 2 articles of the channel.
+
+### The alarms that nobody expected
+
+Alarms among all judged days of the 50 most named pairs, second table:
+
+| window | days | kinetic | military_posture | diplomatic | economic_trade | alarms | on the list |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 2018 | 25 | 3.4 % | 1.0 % | 1.6 % | 1.4 % | 93 | 10 |
+| 2022 | 18 | 4.1 % | 1.0 % | 2.9 % | 4.8 % | 115 | 12 |
+| 2025 | 55 | 1.4 % | 0.6 % | 0.8 % | 1.1 % | 107 | 4 |
+| 2026 | 23 | 0.5 % | 0.6 % | 0.8 % | 0.3 % | 25 | nothing was listed |
+
+What are they? For 2026 all 25 were read, by the address of the article that was told most ([2026-read.csv](2026-read.csv)):
+
+- 5 are about something between the two that fits the channel,
+- 6 are about the two, but of another kind: missiles counted as diplomacy, a trade deal as well,
+- 8 have nothing to do with the two: the 85th anniversary of Pearl Harbor is a spike of force between Japan and the United
+  States, a murder in Brooklyn one between China and the United States,
+- 6 cannot be told from the address.
+
+### What follows
+
+- A spike is a reason to look, and nothing more. Of the 25 spikes of the last window only 11 certainly had to do with the two.
+- No spike means nothing at all: more than one in four of the well-known shocks of these windows made none.
+- This is why Dragonfly takes no measure from the news. A policy shock needs the official notice or the entry in a list.
+
+Not tried: the translated stream, other windows than 30 days, and pairs that are seldom in the news.
+
+## To compute it again
+
+`cargo run --release -p dragonfly-sense --example tension_trial` says how. It fetches the files of a window from GDELT (between 250
+and 610 MB) and writes the tables of this folder. The first table of channels is the one of the commit "The first window of the
+trial".

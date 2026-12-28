@@ -1,0 +1,26 @@
+day,country_a,country_b,channel,reading,article_told_most
+2026-12-07,JPN,USA,kinetic,not_between_them,the 85th anniversary of Pearl Harbor
+2026-12-07,GBR,RUS,kinetic,not_between_them,a live report on the war in Ukraine
+2026-12-08,CHN,USA,kinetic,not_between_them,a murder case in Brooklyn
+2026-12-14,GBR,RUS,kinetic,fits,"the United Kingdom accuses Russia of a cyber attack on its energy sector: an attack, though not with weapons"
+2026-12-22,IRN,USA,kinetic,fits,a round-up of the region; on that day Iran blames the United States for a drone strike
+2026-12-22,IRN,ISR,kinetic,unclear,"the same drone strike, but it is the United States that are blamed"
+2026-12-07,GBR,RUS,military_posture,not_between_them,"Ukraine warns of attacks by Russia, during a visit to the United Kingdom"
+2026-12-14,GBR,RUS,military_posture,unclear,the British parliament on the defence of the country
+2026-12-21,IRN,ISR,military_posture,fits,an attack on Iran was planned and called off
+2026-12-23,IRN,USA,military_posture,unclear,oil becomes dearer because of attacks on tankers
+2026-12-23,ISR,USA,military_posture,unclear,the address says nothing
+2026-12-23,IRN,ISR,military_posture,fits,no plan for new military action against Iran for now
+2026-12-26,RUS,UKR,military_posture,other_kind,missiles on Kyiv after a truce: that is force and no posture
+2026-12-10,CAN,USA,diplomatic,other_kind,a trade deal is unlikely this year
+2026-12-17,CHN,USA,diplomatic,unclear,a case before a court in Florida
+2026-12-17,ISR,PSE,diplomatic,other_kind,more homes for settlers
+2026-12-18,GBR,USA,diplomatic,not_between_them,an indictment in the United States
+2026-12-20,IRN,USA,diplomatic,not_between_them,a meeting of an American party
+2026-12-23,ISR,PSE,diplomatic,other_kind,the United States would back military action
+2026-12-23,ISR,USA,diplomatic,not_between_them,Florida against states of the EU
+2026-12-23,IRN,ISR,diplomatic,other_kind,no plan for military action for now
+2026-12-26,RUS,UKR,diplomatic,other_kind,explosions in Kyiv after a truce
+2026-12-14,GBR,RUS,economic_trade,unclear,cyber threats at a summit; whether there were sanctions the address does not say
+2026-12-17,CHN,USA,economic_trade,fits,whether more chips may be sold to China
+2026-12-23,ISR,PSE,economic_trade,not_between_them,a dispute about a newspaper's report

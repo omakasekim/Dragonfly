@@ -1,0 +1,17 @@
+what,country_a,country_b,channel,expected,day,articles,z_count,z_share,verdict,any_event_articles,any_event_z_share,any_event_verdict
+Russia expels the deputy of the American ambassador,USA,RUS,diplomatic,alarm,2022-02-17,18,1.11,0.54,usual,464,1.25,usual
+Russia expels the deputy of the American ambassador,USA,RUS,diplomatic,alarm,2022-02-18,22,1.57,1.03,usual,455,1.38,usual
+First American sanctions after the recognition of Donetsk and Luhansk,USA,RUS,economic_trade,alarm,2022-02-22,133,27.31,25.92,spike,704,2.80,spike
+First American sanctions after the recognition of Donetsk and Luhansk,USA,RUS,economic_trade,alarm,2022-02-23,196,7.89,7.59,spike,689,2.12,usual
+Germany stops the pipeline Nord Stream 2,DEU,RUS,economic_trade,alarm,2022-02-22,14,5.22,2.88,spike,190,1.52,usual
+Germany stops the pipeline Nord Stream 2,DEU,RUS,economic_trade,alarm,2022-02-23,18,4.94,3.25,spike,132,0.26,usual
+The United Kingdom puts five Russian banks under sanctions,GBR,RUS,economic_trade,alarm,2022-02-22,131,31.36,25.54,spike,346,3.24,spike
+The United Kingdom puts five Russian banks under sanctions,GBR,RUS,economic_trade,alarm,2022-02-23,96,3.73,3.55,spike,266,2.32,usual
+Russia invades Ukraine,RUS,UKR,kinetic,alarm,2022-02-24,1023,18.71,12.83,spike,3199,6.57,spike
+Russia invades Ukraine,RUS,UKR,kinetic,alarm,2022-02-25,933,4.59,4.84,spike,3078,4.34,spike
+American sanctions and export controls after the invasion,USA,RUS,economic_trade,alarm,2022-02-24,173,3.79,3.34,spike,1141,4.11,spike
+American sanctions and export controls after the invasion,USA,RUS,economic_trade,alarm,2022-02-25,206,3.67,3.73,spike,1070,3.30,spike
+The European Union agrees on its second package of sanctions,EU,RUS,economic_trade,alarm,2022-02-24,96,4.49,3.91,spike,439,5.43,spike
+The European Union agrees on its second package of sanctions,EU,RUS,economic_trade,alarm,2022-02-25,92,3.19,3.24,spike,448,4.32,spike
+Russia puts its nuclear forces on alert,USA,RUS,military_posture,alarm,2022-02-27,12,-1.03,-0.68,usual,663,2.72,usual
+Russia puts its nuclear forces on alert,USA,RUS,military_posture,alarm,2022-02-28,16,-0.69,-0.97,usual,953,1.78,usual
