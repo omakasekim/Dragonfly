@@ -452,10 +452,8 @@ pub struct Residual {
 pub fn residual(m: &Matrix, inverse: &Matrix, threads: usize) -> Residual {
     let n = m.rows;
     assert!(m.cols == n && inverse.rows == n && inverse.cols == n);
-    let blocks: Vec<(usize, Packed)> = (0..n)
-        .step_by(BLOCK)
-        .map(|first| (first, Packed::new(m, 0..n, first..(first + BLOCK).min(n))))
-        .collect();
+    let blocks: Vec<(usize, Packed)> =
+        (0..n).step_by(BLOCK).map(|first| (first, Packed::new(m, 0..n, first..(first + BLOCK).min(n)))).collect();
     let found = Mutex::new((0.0, 0.0));
     const WIDE: usize = 48;
     in_parallel(threads, inverse.data.chunks(WIDE * n.max(1)).enumerate(), |(k, columns)| {

@@ -1,3 +1,12 @@
-//! Stage 2: what a shock does to every industry of every country, by input-output tables.
+//! Stage 2: what a shock does to every industry of every economy, by input-output tables.
 
+pub mod baci;
 pub mod dense;
+pub mod figaro;
+mod lines;
+mod sector;
+pub mod table;
+#[cfg(test)]
+mod testing;
+
+pub use sector::Covers;
