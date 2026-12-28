@@ -29,8 +29,8 @@ pub enum Valuation {
 #[serde(deny_unknown_fields)]
 pub struct TradeMonth {
     pub month: Month,
-    /// 0 means that the reporter has published this month and shows nothing here: there was no trade, or it is kept secret.
-    /// A month that the reporter has not published is unknown.
+    /// 0 means that the reporter has published this month and shows nothing here: there was no trade, or nothing tells that it
+    /// is kept secret. A month that the reporter has not published is unknown, and so is one in which this may be a secret.
     pub usd: Maybe<f64>,
     /// Net weight.
     pub kg: Maybe<f64>,

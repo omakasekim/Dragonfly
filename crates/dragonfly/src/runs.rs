@@ -7,7 +7,6 @@
 
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::ErrorKind;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,32 +93,38 @@ impl Held {
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
         let path = folder.with_file_name(format!(".{name}.lock"));
         let runs = path.parent().unwrap_or(Path::new(""));
-        let made = !runs.as_os_str().is_empty() && !runs.exists();
-        // A process that is just being started holds the lock for a moment, too: hence more than one try.
+        let busy = || std::io::Error::other("another Dragonfly is at work on it");
+        let (mut made, mut why) = (false, busy());
+        // A process that is just being started holds the lock for a moment, too: hence more than one try. And whoever else had
+        // made the folder of all runs may just be removing it, for which each system has other errors.
         for tries in 0..=20 {
             if tries > 0 {
                 std::thread::sleep(Duration::from_millis(25));
             }
-            fs::create_dir_all(runs).map_err(say)?;
-            let file = match OpenOptions::new().write(true).create(true).truncate(false).open(&path) {
-                Ok(file) => file,
-                // Whoever had made the folder has just removed it again.
-                Err(e) if e.kind() == ErrorKind::NotFound => continue,
-                Err(e) => return Err(say(e)),
-            };
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(TryLockError::WouldBlock) => continue,
-                Err(TryLockError::Error(e)) => return Err(say(e)),
-            }
-            // Whoever had it has removed it in the end, and by now somebody else may have locked a new one.
-            let ours = file.metadata().map_err(say)?;
-            if fs::metadata(&path).is_ok_and(|now| (now.dev(), now.ino()) == (ours.dev(), ours.ino())) {
-                return Ok(Held(Arc::new(Lock { folder, path, made, _file: file })));
+            made |= !runs.as_os_str().is_empty() && !runs.exists();
+            match lock(&path) {
+                Ok(Some(file)) => return Ok(Held(Arc::new(Lock { folder, path, made, _file: file }))),
+                Ok(None) => why = busy(),
+                Err(e) => why = e,
             }
         }
-        Err(Failure(format!("{}: another Dragonfly is at work on it", folder.display())))
+        Err(say(why))
     }
+}
+
+/// Locks a file that is only there as long as somebody has it. `None` if somebody else does.
+fn lock(path: &Path) -> std::io::Result<Option<File>> {
+    fs::create_dir_all(path.parent().unwrap_or(Path::new("")))?;
+    let file = OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
+    match file.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Ok(None),
+        Err(TryLockError::Error(e)) => return Err(e),
+    }
+    // Whoever had it has removed it in the end, and by now somebody else may have locked a new one.
+    let ours = file.metadata()?;
+    let same = fs::metadata(path).is_ok_and(|now| (now.dev(), now.ino()) == (ours.dev(), ours.ino()));
+    Ok(same.then_some(file))
 }
 
 impl Drop for Lock {
@@ -127,7 +132,7 @@ impl Drop for Lock {
         // It is still locked. Whoever waits for it sees that it is gone, and takes a new one.
         let _ = fs::remove_file(&self.path);
         if self.made {
-            // This works only if nothing has come of the run and the folder is empty.
+            // This works only if the folder is empty: nothing has come of the run, and nobody else is just beginning one.
             let _ = self.path.parent().map(fs::remove_dir);
         }
     }
@@ -438,14 +443,19 @@ mod tests {
     #[test]
     fn the_place_of_a_run_is_given_from_hand_to_hand() {
         let d = tempfile::tempdir().unwrap();
-        // It is made for the first one, and nothing comes of any of them.
+        // It is made for one of them, removed under the hands of the others, and nothing comes of any run.
         let runs = d.path().join("runs");
         let inside = std::sync::atomic::AtomicUsize::new(0);
         std::thread::scope(|s| {
             for _ in 0..4 {
                 s.spawn(|| {
                     for _ in 0..25 {
-                        let held = std::iter::repeat_with(|| Held::take(&runs, "shk_1")).find_map(Result::ok).unwrap();
+                        let held = loop {
+                            match Held::take(&runs, "shk_1") {
+                                Ok(held) => break held,
+                                Err(e) => assert!(e.0.ends_with("another Dragonfly is at work on it"), "{}", e.0),
+                            }
+                        };
                         assert_eq!(inside.fetch_add(1, std::sync::atomic::Ordering::SeqCst), 0, "two at once");
                         inside.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                         drop(held);
@@ -453,7 +463,20 @@ mod tests {
                 });
             }
         });
-        assert!(names(d.path()).is_empty(), "{:?}", names(d.path()));
+        // Whoever made the folder leaves it to somebody who came later, and that one does not know whose it is.
+        assert!(!runs.exists() || names(&runs).is_empty(), "{:?}", names(&runs));
+        // Alone, there is nothing to leave it to.
+        let alone = d.path().join("others/runs");
+        fs::create_dir(d.path().join("others")).unwrap();
+        drop(Held::take(&alone, "shk_1").unwrap());
+        assert!(!alone.exists());
+        // One that was there stays, and what is no folder is named as the reason.
+        fs::create_dir(&alone).unwrap();
+        drop(Held::take(&alone, "shk_1").unwrap());
+        assert!(names(&alone).is_empty());
+        fs::write(d.path().join("file"), b"").unwrap();
+        let why = Held::take(&d.path().join("file"), "shk_1").unwrap_err().0;
+        assert!(why.contains("file/shk_1: ") && !why.contains("Dragonfly"), "{why}");
     }
 
     #[test]
