@@ -115,7 +115,8 @@ enum Command {
     },
     /// Look for a notice, a code of goods or a name in the official journals and lists, and show the measures that it proves
     Find {
-        /// A number such as 2024-21217 or 32024R2754, a code of goods such as 854231, or the name of a firm or a ship
+        /// A number such as 2024-21217, "90 FR 9121" or 2024/2754, a code of goods such as 854231, or the name of a firm or
+        /// a ship
         what: String,
         /// Only measures on this country: three letters of ISO 3166, or EU
         #[arg(long, value_name = "COUNTRY")]
@@ -553,5 +554,75 @@ mod tests {
     fn the_command_line_is_sound() {
         Cli::command().debug_assert();
         assert!(sources_help().contains("figaro"));
+    }
+
+    /// The words of a line for a shell, without what comes after `#`.
+    fn words(line: &str) -> Vec<String> {
+        let (mut out, mut word, mut quote) = (vec![], None::<String>, None);
+        for c in line.chars() {
+            match (quote, c) {
+                (Some(q), c) if c == q => quote = None,
+                (None, '"' | '\'') => {
+                    quote = Some(c);
+                    word.get_or_insert_default();
+                }
+                (None, ' ') => out.extend(word.take()),
+                (None, '#') if word.is_none() => break,
+                (_, c) => word.get_or_insert_default().push(c),
+            }
+        }
+        out.extend(word);
+        out
+    }
+
+    /// Whoever copies a command out of the documents gets one that is there, with options that are there.
+    #[test]
+    fn the_commands_of_the_documents_exist() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let mut files = vec![root.join("README.md"), root.join("CONTRIBUTING.md"), root.join("CHANGELOG.md")];
+        files.extend(std::fs::read_dir(root.join("docs")).unwrap().map(|e| e.unwrap().path()));
+        files.retain(|f| f.extension().is_some_and(|e| e == "md"));
+        let (mut whole, mut named) = (0, 0);
+        for f in files {
+            let text = std::fs::read_to_string(&f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
+            let mut inside = false;
+            for one in text.lines() {
+                if one.trim_start().starts_with("```") {
+                    inside = !inside;
+                    continue;
+                }
+                let command = one.trim_start().trim_start_matches("$ ");
+                if inside && command.starts_with("dragonfly ") {
+                    let r = Cli::try_parse_from(words(command));
+                    let fine = r.err().is_none_or(|e| !e.use_stderr());
+                    assert!(fine, "{}: {command}", f.display());
+                    whole += 1;
+                }
+                // In a sentence it can be a command without its arguments, or with a word that stands for one.
+                for (i, code) in one.split('`').enumerate().filter(|_| !inside) {
+                    let words = words(code);
+                    if i % 2 == 0 || words.len() < 2 || words[0] != "dragonfly" {
+                        continue;
+                    }
+                    let mut at = Cli::command();
+                    let global: Vec<String> = at.get_opts().filter_map(|o| o.get_long()).map(String::from).collect();
+                    for w in &words[1..] {
+                        let long = w.strip_prefix("--").map(|l| l.split('=').next().unwrap_or(l).to_string());
+                        if let Some(long) = long {
+                            let there = global.contains(&long)
+                                || at.get_opts().any(|o| o.get_long() == Some(&long))
+                                || ["help", "version"].contains(&long.as_str());
+                            assert!(there, "{}: {code}: there is no --{long}", f.display());
+                        } else if let Some(next) = at.find_subcommand(w).cloned() {
+                            at = next;
+                        } else if at.has_subcommands() && w != "help" && !w.chars().any(char::is_uppercase) {
+                            panic!("{}: {code}: there is no {w}", f.display());
+                        }
+                    }
+                    named += 1;
+                }
+            }
+        }
+        assert!(whole >= 4 && named > 20, "the documents were not read as they are written: {whole}, {named}");
     }
 }
