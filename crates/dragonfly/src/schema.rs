@@ -55,7 +55,7 @@ pub fn period() -> Value {
 }
 
 pub fn shock_id() -> Value {
-    pattern("The id that emit_policy_shock gave back, such as shk_2026_001", "^[a-z0-9_]{1,64}$")
+    pattern("The id that emit_policy_shock gave back, such as shk_2026_001", "^shk_[a-z0-9_]{1,56}$")
 }
 
 pub fn registry() -> Value {
@@ -100,7 +100,7 @@ pub fn policy_shock() -> Value {
             "evidence",
         ],
         json!({
-            "shock_id": pattern("A new name for it: small letters, digits and _, such as shk_2026_001", "^[a-z0-9_]{1,64}$"),
+            "shock_id": pattern("A new name for it: shk_ and then small letters, digits and _, such as shk_2026_001", "^shk_[a-z0-9_]{1,56}$"),
             "timestamp_utc": text("When it takes effect, such as 2026-12-28T00:00:00Z", 40),
             "source_country": party("Who has taken the measure"),
             "target_country": party("At whom it is aimed"),
@@ -298,7 +298,7 @@ mod tests {
         for (p, yes, no) in [
             ("^[A-Z]{3}$", &["USA"][..], &["US", "USAA", "usa", ""][..]),
             ("^([A-Z]{3}|EU)$", &["USA", "EU"], &["E", "EUR1", "eu"]),
-            ("^[a-z0-9_]{1,64}$", &["shk_1", "a"], &["", "A", "a-b"]),
+            ("^shk_[a-z0-9_]{1,56}$", &["shk_1", "shk_a_b"], &["", "a", "shk_", "shk_A", "shk_a-b"]),
             (
                 "^[0-9]{4}(-[0-9]{2})?(\\.\\.[0-9]{4}-[0-9]{2})?$",
                 &["2025", "2025-07", "2025-01..2025-06"],

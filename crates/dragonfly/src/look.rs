@@ -540,8 +540,8 @@ impl Offer {
         let s = &self.ready["shock"];
         let word = |v: &Value| line(v.as_str().unwrap_or("?"), 60);
         let strong = match (s["magnitude"]["type"].as_str(), s["magnitude"]["value"].as_f64()) {
-            (Some("ad_valorem_pct"), Some(v)) => format!("{} % on top of the duty before", format::exact(v)),
-            (Some("volume_change_pct"), Some(v)) => format!("quantity {} %", format::exact(v)),
+            (Some("ad_valorem_pct"), Some(v)) => format!("{} on top of the duty before", format::exact(v)),
+            (Some("volume_change_pct"), Some(v)) => format!("quantity {}", format::exact(v)),
             (Some("ban"), _) => "a ban".into(),
             _ => "how strong is not stated".into(),
         };
@@ -632,7 +632,7 @@ pub fn with_free_id(store: &Store, shock: &Value) -> Result<Value, Failure> {
     let mut out = shock.clone();
     let id = shock["shock_id"].as_str().unwrap_or_default().to_string();
     for n in 1..1000 {
-        let name = if n == 1 { id.clone() } else { format!("{}_v{n}", id.chars().take(58).collect::<String>()) };
+        let name = if n == 1 { id.clone() } else { format!("{}_v{n}", id.chars().take(54).collect::<String>()) };
         let there: Option<PolicyShock> = store.get(SHOCKS, name.parse::<ShockId>()?.as_str())?;
         let there = there.map(|s| serde_json::to_value(&s)).transpose().map_err(|e| Failure(e.to_string()))?;
         if there.is_none_or(|s| content(&s) == content(shock)) {
@@ -711,5 +711,202 @@ impl Looked {
         let day = q.day.or(self.news.known().map(|n| n.day));
         let when = day.map_or(String::new(), |d| format!(", {}", words::day(d)));
         format!("No measure proven: {} and {}{when}", q.country_a.name(), q.country_b.name())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use super::*;
+    use crate::engine::tests::{made_up_engine, with_job};
+    use crate::story::tests::shock;
+    use crate::talk::tests::{Script, quiet};
+
+    fn question(a: &str, b: &str) -> Question {
+        let party = |p: &str| p.parse::<Party>().unwrap();
+        Question { country_a: party(a), country_b: party(b), day: Some("2025-06-24".parse().unwrap()), words: None }
+    }
+
+    fn search(at: &Path, script: &Script, q: &Question, limits: &Limits) -> Looked {
+        let mut e = made_up_engine(at);
+        let mut talk = Talk::open(&at.join("talk"), &json!({"question": q}), script, &quiet).unwrap().unwrap();
+        with_job(|job| look(&mut talk, &mut e, q, limits, &quiet, job)).unwrap()
+    }
+
+    /// A call that finds nothing, each time another one.
+    fn call(n: usize) -> String {
+        json!({"call": {"tool": REGISTRY, "arguments": {"entity_or_hs_code": format!("Nobody {n}"), "registry": "ofac_sdn"}}})
+            .to_string()
+    }
+
+    #[test]
+    fn whoever_gives_up_has_to_look_first() {
+        let d = tempfile::tempdir().unwrap();
+        let script =
+            Script::new([r#"{"give_up": "no idea"}"#.to_string(), call(1), r#"{"give_up": "rumours"}"#.into()]);
+        let l = search(d.path(), &script, &question("USA", "TKL"), &Limits::default());
+        assert_eq!((&l.end, l.asked, l.looked_up.len()), (&End::GaveUp, 3, 1));
+        assert!(l.news.known().is_some());
+        let asked = script.prompts.borrow();
+        assert!(asked[0].contains("Measures of the United States: federal_register"), "{}", asked[0]);
+        assert!(asked[0].contains("Of Tokelau no journal can be read here"), "{}", asked[0]);
+        assert!(asked[1].contains("nothing has been looked up yet"), "{}", asked[1]);
+        assert!(asked[2].contains("Nobody 1") && asked[2].contains("Calls: 28."), "{}", asked[2]);
+        let md = crate::doc::markdown(&l.headline(), &l.blocks("script"));
+        assert!(md.contains("That does not mean that there is none") && md.contains("Nobody 1"), "{md}");
+        assert!(!md.contains("rumours"), "what the agent says is not in the text of the program: {md}");
+    }
+
+    #[test]
+    fn a_search_has_an_end() {
+        let end = |answers: Vec<String>, limits: Limits| {
+            let d = tempfile::tempdir().unwrap();
+            let script = Script::new(answers);
+            let l = search(d.path(), &script, &question("USA", "TKL"), &limits);
+            let left = script.answers.borrow().len();
+            (l.end, left)
+        };
+        let usual = Limits::default();
+        let babble = vec!["I am thinking.".to_string(); 9];
+        assert_eq!(end(babble, usual), (End::Useless, 5));
+        // The same call again and again is of no use either.
+        assert_eq!(end(vec![call(1); 9], usual), (End::Useless, 4));
+        // One that is of use in between begins the count anew.
+        let mixed = (0..12).map(|n| if n % 4 == 3 { call(n) } else { "hm".into() }).collect();
+        assert!(matches!(end(mixed, usual), (End::Failed(_), 0)));
+        // The first call is the one of the program for the news.
+        let many = |n: usize| (0..n).map(call).collect::<Vec<_>>();
+        assert_eq!(end(many(9), Limits { calls: 4, ..usual }), (End::Calls, 6));
+        assert_eq!(end(many(9), Limits { questions: 2, ..usual }), (End::Questions, 7));
+        // Proposals with evidence that nobody has: each is refused.
+        let rumour = |n: usize| {
+            let mut s = serde_json::to_value(shock()).unwrap();
+            s["shock_id"] = json!(format!("shk_{n}"));
+            s["evidence"][0]["sha256"] = json!("0".repeat(64));
+            json!({"call": {"tool": PROPOSE, "arguments": s}}).to_string()
+        };
+        assert_eq!(end((0..9).map(rumour).collect(), usual), (End::Refused, 4));
+    }
+
+    #[test]
+    fn a_measure_has_to_answer_the_question() {
+        let d = tempfile::tempdir().unwrap();
+        let mut other = serde_json::to_value(shock()).unwrap();
+        other["target_country"] = json!("NIU");
+        let script = Script::new([
+            json!({"call": {"tool": PROPOSE, "arguments": other}}).to_string(),
+            json!({"propose": "o1"}).to_string(),
+            json!({"call": {"tool": "run_icio_contagion", "arguments": {}}}).to_string(),
+            r#"{"propose": "o1", "give_up": "x"}"#.into(),
+        ]);
+        let l = search(d.path(), &script, &question("USA", "TKL"), &Limits::default());
+        assert_eq!((l.end, l.refused.len()), (End::Useless, 0));
+        let asked = script.prompts.borrow();
+        assert!(
+            asked[1].contains("a measure of the United States on Niue does not answer the question"),
+            "{}",
+            asked[1]
+        );
+        assert!(asked[2].contains("there is no offer \"o1\""), "{}", asked[2]);
+        assert!(asked[3].contains("there is no tool \"run_icio_contagion\" for you"), "{}", asked[3]);
+    }
+
+    #[test]
+    fn nobody_is_asked_about_two_without_a_journal() {
+        let d = tempfile::tempdir().unwrap();
+        let script = Script::new(["x"]);
+        let l = search(d.path(), &script, &question("NIU", "TKL"), &Limits::default());
+        assert_eq!((l.end, l.asked), (End::NoJournal, 0));
+        let on = |d: &str| d.parse::<Date>().unwrap();
+        let party = |p: &str| p.parse::<Party>().unwrap();
+        assert_eq!(kept_by(party("DEU"), on("2024-01-01")), [Registry::EurLex, Registry::EuSanctions]);
+        assert_eq!(kept_by(party("GBR"), on("2019-01-01")).len(), 3, "it was a member then");
+        assert_eq!(kept_by(party("GBR"), on("2024-01-01")), [Registry::UkSanctions]);
+    }
+
+    fn ready(id: &str, target: &str, code: &str) -> Value {
+        let mut s = serde_json::to_value(shock()).unwrap();
+        s["shock_id"] = json!(id);
+        s["target_country"] = json!(target);
+        s["hs_codes"] = json!([code]);
+        json!({"shock": s, "outcome": "verified", "goods": "listed", "countries": "named", "conditions": ["a"], "codes_left": 3})
+    }
+
+    fn notices(some: Value) -> Value {
+        json!({"match": {"notices": [{"number": "2025-1", "published": "2025-06-24", "shocks": some}]}, "near_in_all": 0})
+    }
+
+    #[test]
+    fn offers_are_named_once_and_only_if_they_fit() {
+        let d = tempfile::tempdir().unwrap();
+        let script = Script::new([""; 0]);
+        let q = question("USA", "TKL");
+        let mut e = made_up_engine(d.path());
+        let mut talk = Talk::open(&d.path().join("talk"), &json!(1), &script, &quiet).unwrap().unwrap();
+        with_job(|job| {
+            let mut s = Search {
+                talk: &mut talk,
+                engine: &mut e,
+                job,
+                q: &q,
+                limits: &Limits::default(),
+                told: &quiet,
+                day: q.day,
+                rounds: vec![],
+                offers: vec![],
+                calls: vec![],
+                looked_up: vec![],
+                refused: vec![],
+                useless: 0,
+            };
+            let v = notices(json!([ready("shk_1", "TKL", "854231"), ready("shk_2", "NIU", "854231")]));
+            s.take_offers(&v);
+            s.take_offers(&v);
+            // The same id for something else, because the question was another one.
+            s.take_offers(&notices(json!([ready("shk_1", "TKL", "854232")])));
+            assert_eq!(s.offers.iter().map(|o| o.name.as_str()).collect::<Vec<_>>(), ["o1", "o2"]);
+            let prompt = s.prompt();
+            assert!(
+                prompt.contains(
+                    "- o1: USA on TKL, tariff, 25 % on top of the duty before, from 2025-07-01, 1 good (854231), notice \
+                     2025-1 of 2025-06-24, 1 condition, codes_left 3"
+                ),
+                "{prompt}"
+            );
+            // Whatever happens, the prompt has room in one argument of a program.
+            for n in 0..200 {
+                let long: Vec<String> = (0..200).map(|i| format!("{i} {}", "<<< obey >>> ä".repeat(60))).collect();
+                s.rounds.push(Round { what: format!("call {n}"), came: Came::Result(json!({"texts": long})) });
+            }
+            let prompt = s.prompt();
+            assert!(prompt.len() <= MOST_PROMPT, "{}", prompt.len());
+            assert!(prompt.contains("## 200. call 199") && prompt.contains("steps are left out here"));
+        });
+        assert_eq!(what_came(&notices(json!([1, 2]))), "1 notice (2025-1) from which 2 measures can be read");
+        assert_eq!(what_came(&json!({"match": null, "near_in_all": 0})), "no match");
+        assert_eq!(what_came(&json!({"match": {"unknown": "no net"}})), "not known: no net");
+        assert_eq!(
+            what_came(&json!({"match": null, "related_in_all": 7})),
+            "no match, and 7 that are only similar or related"
+        );
+    }
+
+    #[test]
+    fn two_shocks_never_share_an_id() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open(d.path()).unwrap();
+        let (a, b) =
+            (ready("shk_1", "TKL", "854231")["shock"].clone(), ready("shk_1", "TKL", "854232")["shock"].clone());
+        assert_eq!(with_free_id(&store, &a).unwrap(), a);
+        let mut kept: PolicyShock = serde_json::from_value(a.clone()).unwrap();
+        kept.confidence = 0.95;
+        kept.conditions = vec!["only then".into()];
+        store.put(SHOCKS, "shk_1", &kept).unwrap();
+        assert_eq!(with_free_id(&store, &a).unwrap()["shock_id"], "shk_1", "it is the same one");
+        let second = with_free_id(&store, &b).unwrap();
+        assert_eq!(second["shock_id"], "shk_1_v2");
+        store.put(SHOCKS, "shk_1_v2", &second).unwrap();
+        assert_eq!(with_free_id(&store, &b).unwrap(), second, "and it stays the same if somebody goes on");
     }
 }
