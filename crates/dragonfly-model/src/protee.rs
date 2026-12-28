@@ -50,13 +50,14 @@ pub struct Elasticity {
     pub basis: Basis,
 }
 
-/// The part of the source's exponent `e - 1` that came true: at least one in ten, most likely one in three, at most all of
-/// it. The reasons are in docs/method.md.
+/// By what the source's exponent `e - 1` is divided: a tenth of it came true at least, a quarter most likely, and all of it at
+/// most.
 ///
-/// Its numbers are for the long run, for duties that are meant to stay. What the American duties of 2018 on goods from China
-/// took away was much less: about as much as a fifth of the exponent says in the first year, and a third from the third year
-/// on. Between a tenth and all of it lies what most industries lost. Of single goods only half are inside.
-pub const SEEN: Cases = [10.0, 3.0, 1.0];
+/// Its numbers are for the long run, for duties that are meant to stay. What the American duties of 2018 took away from the
+/// Chinese, and the European ones from the Americans, was much less: an eighth to a sixth of the exponent foretells what was
+/// lost in the first whole year, and a little more than a quarter what was lost from the third year on. Between a tenth and
+/// all of it lies what most industries lost, but only half of the single goods. The trial is in docs/trade-trial.
+pub const SEEN: Cases = [10.0, 4.0, 1.0];
 
 /// The estimates of goods that belong together.
 #[derive(Clone, Copy, Debug)]
@@ -208,7 +209,7 @@ mod tests {
         let e = Elasticities::read(&document(world::ELASTICITIES.as_bytes())).unwrap();
         let chips = of(&e, "854231");
         assert_eq!((chips.value, chips.basis), (-4.0, Basis::Own));
-        assert_eq!(chips.exponents, [-0.5, -5.0 / 3.0, -5.0]);
+        assert_eq!(chips.exponents, [-0.5, -1.25, -5.0]);
     }
 
     #[test]
@@ -219,7 +220,7 @@ mod tests {
         assert_eq!(of(&e, "854231").basis, Basis::Own);
         let marked = of(&e, "854233");
         assert_eq!((marked.value, marked.basis), (-6.0, Basis::Heading));
-        assert_eq!(marked.exponents, [-0.5, -7.0 / 3.0, -9.0], "as wide as the heading");
+        assert_eq!(marked.exponents, [-0.5, -1.75, -9.0], "as wide as the heading");
         assert_eq!(of(&e, "854239"), marked, "marked and without a number: the mean is worked out here");
         assert_eq!(of(&e, "854290"), marked, "not in the file at all");
         let chapter = of(&e, "850110");

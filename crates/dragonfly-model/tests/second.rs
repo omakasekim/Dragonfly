@@ -1,10 +1,33 @@
-//! The model against a second implementation, which shares nothing with it: `second.py` works with exact fractions and
-//! without any of the shortcuts, and `second.json` is what it wrote.
+//! The model against a second implementation, which shares nothing with it: `second.py` works with exact fractions or with 60
+//! digits and without any of the shortcuts, and `second.json` is what it wrote.
 
+use dragonfly_core::Country;
 use dragonfly_model::dense::Matrix;
+use dragonfly_model::measure::Market;
+use dragonfly_model::protee::{Basis, Elasticity};
 use dragonfly_model::spread::{Dearer, Spread, Taken, demand, prices, supply};
 use dragonfly_model::table::{FinalUse, Names, Solved, Table};
 use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Second {
+    tables: Vec<Case>,
+    markets: Vec<Duties>,
+}
+
+#[derive(Deserialize)]
+struct Duties {
+    exponent: f64,
+    sellers: Vec<Seller>,
+}
+
+#[derive(Deserialize)]
+struct Seller {
+    share: f64,
+    duties: Vec<f64>,
+    left: f64,
+    dearer: f64,
+}
 
 #[derive(Deserialize)]
 struct Case {
@@ -77,9 +100,37 @@ fn same(case: usize, what: &str, got: &[f64], right: &[f64]) {
     }
 }
 
+fn second() -> Second {
+    serde_json::from_str(include_str!("second.json")).unwrap()
+}
+
 #[test]
-fn both_implementations_agree() {
-    let cases: Vec<Case> = serde_json::from_str(include_str!("second.json")).unwrap();
+fn both_find_the_same_after_duties() {
+    let cases = second().markets;
+    assert!(cases.len() >= 10);
+    for (n, c) in cases.iter().enumerate() {
+        let elasticity = Elasticity { value: -5.0, exponents: [c.exponent; 3], basis: Basis::Own };
+        let countries: Vec<Country> = Country::all().take(c.sellers.len()).collect();
+        let mut market = Market::default();
+        for (who, s) in countries.iter().zip(&c.sellers) {
+            s.duties.iter().for_each(|d| market.duty(*who, [s.share; 3], *d));
+        }
+        for (who, s) in countries.iter().zip(&c.sellers) {
+            // One duty after the other finds what the ones before it have left.
+            let parts: Vec<_> = s.duties.iter().map(|d| market.effect(*who, *d, &elasticity)).collect();
+            for k in 0..3 {
+                let left: f64 = parts.iter().map(|e| 1.0 - e.lost[k]).product();
+                let dearer: f64 = parts.iter().map(|e| e.dearer[k]).sum();
+                assert!((left / s.left - 1.0).abs() < 1e-11, "case {n}, {who}: {left} is left and not {}", s.left);
+                assert!((dearer - s.dearer).abs() < 1e-11, "case {n}, {who}: dearer by {dearer} and not {}", s.dearer);
+            }
+        }
+    }
+}
+
+#[test]
+fn both_find_the_same_in_a_table() {
+    let cases = second().tables;
     assert!(cases.len() >= 10);
     for (n, c) in cases.iter().enumerate() {
         let s = solved(c);

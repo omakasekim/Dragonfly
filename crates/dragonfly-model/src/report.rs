@@ -372,8 +372,9 @@ fn notes(inputs: &Inputs, shocks: &[&PolicyShock], mode: Mode, c: &Cuts, ranking
     if duty {
         say(
             "What a duty takes away is worked out from CEPII's elasticities, and those are for the long run: the most is all of \
-             what they say, the middle number a third of the exponent and the least a tenth. A third is what the American \
-             duties of 2018 on goods from China came to from their third year on. In the first year it was less.",
+             what they say, the middle number a quarter of the exponent and the least a tenth. A quarter fits best what the \
+             American duties of 2018 on goods from China and the European ones on American goods took away in the years after. \
+             In the first year it was less.",
         );
         say(
             "The range is made for whole industries. Of single goods hit by those duties about half lost less or more than it \

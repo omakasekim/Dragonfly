@@ -1,20 +1,25 @@
 #!/usr/bin/env python3
-"""A second implementation of the model, written from the formulas in docs/method.md, with exact fractions.
+"""A second implementation of the model, written from the formulas in docs/method.md.
 
-It makes up small tables by chance, cuts deliveries out of them and works out what has to come out: slowly, by elimination
-with fractions, without inverting anything and without the shortcut that the program takes for the smaller table. The results
-stand in second.json beside it, and a test of the program compares. `python3 second.py` writes that file anew;
+The tables: with exact fractions. It makes up small ones by chance, cuts deliveries out of them and works out what has to come
+out: slowly, by elimination, without inverting anything and without the shortcut that the program takes for the smaller table.
+The markets: duties that come and go on several sellers of the same goods, with 60 digits.
+
+The results stand in second.json beside it, and a test of the program compares. `python3 second.py` writes that file anew;
 `python3 second.py --check` says whether it is what the script would write.
 """
 
 import json
 import random
 import sys
+from decimal import Decimal as D
+from decimal import getcontext
 from fractions import Fraction as F
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 USES = ["consumption", "investment", "stocks"]
+getcontext().prec = 60
 
 
 class Dice:
@@ -174,9 +179,48 @@ def case(dice, economies, sectors, how_many, extremes=False, grow=False):
     }
 
 
+def market(dice, sellers, hundredths):
+    """Buyers who spend the same amount on some goods, and sellers whose duties change. `hundredths` is the exponent."""
+    exponent = D(hundredths) / 100
+    exponents = {"trade": exponent, "price": exponent + 1}
+    rest, names = 100, []
+    for n in range(sellers):
+        share = dice.randrange(0, 2 * rest // (sellers - n) + 1) if n + 1 < sellers else dice.randrange(0, rest + 1)
+        share = min(share, rest)
+        rest -= share
+        duties = [dice.choice([25, 10, 7.5, 50, 145, 2, -25, -10, -60, -2]) for _ in range(dice.randrange(1, 4))]
+        come, go = (sum((D(str(abs(d))) for d in duties if (d > 0) == up), D(0)) / 100 for up in (True, False))
+        names.append({"share": D(share) / 100, "duties": duties, "times": (1 + come) / (1 + go)})
+
+    to_the = lambda number, power: (number.ln() * power).exp()
+    whole = 1 - sum(s["share"] for s in names) + sum(s["share"] * to_the(s["times"], exponents["price"]) for s in names)
+    # How many times as dear all goods together are, and what each seller would add to that alone.
+    if exponents["price"] == 0:
+        together = sum(s["share"] * s["times"].ln() for s in names).exp()
+        alone = [s["times"].ln() for s in names]
+    else:
+        together = to_the(whole, 1 / exponents["price"])
+        alone = [(to_the(s["times"], exponents["price"]) - 1) / exponents["price"] for s in names]
+    added = sum(s["share"] * a for s, a in zip(names, alone))
+    # If nothing is added, because nobody on whom there is a duty sells anything yet, each stands alone.
+    part = (together - 1) / added if added != 0 else D(1)
+    return {
+        "exponent": float(exponent),
+        "sellers": [
+            {
+                "share": float(s["share"]),
+                "duties": s["duties"],
+                "left": float(to_the(s["times"], exponents["trade"]) / whole),
+                "dearer": float(part * a),
+            }
+            for s, a in zip(names, alone)
+        ],
+    }
+
+
 def text():
     dice = Dice(20261228)
-    cases = [
+    tables = [
         case(dice, 2, 1, 1),
         case(dice, 2, 2, 1),
         case(dice, 2, 2, 4),
@@ -189,7 +233,9 @@ def text():
         case(dice, 3, 2, 3, grow=True),
         case(dice, 4, 3, 8, extremes=True, grow=True),
     ]
-    return "[\n" + ",\n".join(json.dumps(c) for c in cases) + "\n]\n"
+    markets = [market(dice, 1 + n % 5, h) for n, h in enumerate([-5, -40, -99, -100, -101, -167, -200, -333, -500, -1267, -2950])]
+    lines = lambda some: ",\n".join(json.dumps(c) for c in some)
+    return f'{{"tables": [\n{lines(tables)}\n],\n"markets": [\n{lines(markets)}\n]}}\n'
 
 
 def main():

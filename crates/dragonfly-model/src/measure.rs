@@ -285,14 +285,14 @@ mod tests {
     }
 
     fn elasticity(exponents: Cases) -> Elasticity {
-        Elasticity { value: 1.0 + 3.0 * exponents[1], exponents, basis: Basis::Own }
+        Elasticity { value: 1.0 + 4.0 * exponents[1], exponents, basis: Basis::Own }
     }
 
     fn country(c: &str) -> Country {
         c.parse().unwrap()
     }
 
-    const E: Cases = [-0.5, -5.0 / 3.0, -5.0];
+    const E: Cases = [-0.5, -1.25, -5.0];
 
     #[test]
     fn one_duty() {
