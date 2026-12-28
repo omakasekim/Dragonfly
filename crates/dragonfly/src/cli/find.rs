@@ -70,9 +70,7 @@ pub fn find(here: &Here, wanted: &Wanted) -> Result<u8, Failure> {
         }
         answers.push((registry, answer));
     }
-    let found = answers
-        .iter()
-        .any(|(_, a)| a.as_ref().is_ok_and(|a| matches!(a.r#match, Maybe::Known(Some(_)))));
+    let found = answers.iter().any(|(_, a)| a.as_ref().is_ok_and(|a| matches!(a.r#match, Maybe::Known(Some(_)))));
     // What nobody could look at is no "no".
     let missing = answers.iter().find_map(|(r, a)| match a {
         Err(why) => Some((r, why.clone())),
@@ -85,15 +83,24 @@ pub fn find(here: &Here, wanted: &Wanted) -> Result<u8, Failure> {
         });
         print_json(&all.collect::<Result<Vec<Value>, _>>()?);
     } else {
-        for (registry, a) in &answers {
-            show(&shown(*registry, a));
+        let mut blocks: Vec<Block> = answers.iter().flat_map(|(registry, a)| shown(*registry, a)).collect();
+        let here: Vec<&RegistryAnswer> = answers.iter().filter_map(|(_, a)| a.as_ref().ok()).collect();
+        let mut notes: Vec<&str> = Vec::new();
+        for n in here.iter().flat_map(|a| &a.notes) {
+            if !notes.contains(&n.as_str()) {
+                notes.push(n);
+            }
         }
-        let first = answers.iter().filter_map(|(_, a)| a.as_ref().ok()).flat_map(offered).next();
-        if let Some(r) = first {
-            let id = &r.shock.shock_id;
-            let how = format!("dragonfly run {id} follows the first of these measures to a brief, and so for every other id.");
-            show(&[Block::Paragraph(t(how))]);
-        }
+        blocks.extend(story::unknowns(&[("", notes)]));
+        let ids: Vec<&ShockId> = here.iter().flat_map(|a| offered(a)).map(|r| &r.shock.shock_id).collect();
+        blocks.extend(match ids[..] {
+            [] => None,
+            [id] => Some(Block::Paragraph(t(format!("dragonfly run {id} follows this measure to a brief.")))),
+            [id, ..] => Some(Block::Paragraph(t(format!(
+                "dragonfly run and an id follows one of these measures to a brief, such as: dragonfly run {id}"
+            )))),
+        });
+        show(&blocks);
     }
     match missing {
         Some((registry, why)) if !found => Err(Failure(format!(
@@ -169,7 +176,6 @@ fn shown(registry: Registry, a: &Result<RegistryAnswer, String>) -> Vec<Block> {
             left: 3,
         }));
     }
-    out.extend(story::unknowns(&[("", a.notes.iter().map(String::as_str).collect())]));
     out
 }
 

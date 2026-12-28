@@ -22,15 +22,6 @@ use crate::talk::Answers;
 use crate::tools::{self, SHOCKS, Table};
 use crate::{demo, story, words};
 
-/// A shock as it was proposed: what the program has written into it since is left out, because nobody may propose that.
-fn proposal(s: &PolicyShock) -> Value {
-    let mut v = serde_json::to_value(s).unwrap_or_default();
-    if let Some(o) = v.as_object_mut() {
-        o.remove("conditions");
-    }
-    v
-}
-
 /// What the user names: a measure that `dragonfly find` has shown, a file, or `-`. An id can be no path, because it has neither
 /// a point nor a slash; if there is a file of that name, the id wins.
 fn from(store: &Store, what: &str) -> Result<Value, Failure> {
@@ -39,7 +30,7 @@ fn from(store: &Store, what: &str) -> Result<Value, Failure> {
     }
     let id = what.parse::<ShockId>().ok();
     if let Some(s) = id.as_ref().map(|id| find::offer(store, id)).transpose()?.flatten() {
-        return Ok(proposal(&s));
+        return flow::proposal(&s);
     }
     match id {
         Some(id) if !Path::new(what).is_file() => Err(Failure(match tools::shock(store, &id) {
@@ -185,10 +176,20 @@ pub fn run(here: &Here, what: &str, wish: &Wish, agent: Option<&str>) -> Result<
     let mut e = agent::engine(here, program.as_ref())?;
     let known = what.parse::<ShockId>().ok().and_then(|id| tools::shock(&e.store, &id).ok());
     let proposed = match known {
-        Some(s) => proposal(&s),
+        Some(s) => flow::proposal(&s)?,
         None => from(&e.store, what)?,
     };
     all_of_it(here, &mut e, &proposed, wish, program.as_ref().map(|p| p as &dyn Answers))
+}
+
+/// The whole chain in the made-up world.
+pub fn demo(here: &Here) -> Result<u8, Failure> {
+    let here =
+        Here { data: here.data.clone(), runs: here.runs.clone(), offline: false, made_up: true, json: here.json };
+    say("This happens in a made-up world: the countries exist, but not this measure and not these numbers.");
+    let mut e = here.engine("user")?;
+    let proposed = with_ticker(|job| demo::proposal(&mut e, job))?;
+    all_of_it(&here, &mut e, &proposed, &Wish::default(), None)
 }
 
 /// Follows a proposed shock to the end and shows what came of it.

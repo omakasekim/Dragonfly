@@ -476,12 +476,12 @@ mod tests {
     use std::path::Path;
 
     use super::*;
-    use crate::brief;
     use crate::engine::Engine;
     use crate::engine::tests::{made_up_engine, with_job};
     use crate::flow::{self, Ended, Wish};
     use crate::talk::outline;
     use crate::talk::tests::Script;
+    use crate::{brief, demo};
 
     const WISH: Wish = Wish {
         table: crate::tools::Table { table: dragonfly_model::sources::Kind::Figaro, year: None },
@@ -489,12 +489,16 @@ mod tests {
         watch: 1,
     };
 
-    /// Goes through a run in the made-up world whose evidence has been checked already.
+    fn proposal(e: &mut Engine) -> Value {
+        with_job(|job| demo::proposal(e, job)).unwrap()
+    }
+
+    /// Goes through a run in the made-up world.
     fn run(e: &mut Engine, at: &Path, script: &Script) -> Result<Run, Failure> {
         let runs = at.join("runs");
         let proposal = match Run::open(&runs, "shk_2025_islands") {
             Ok(r) => r.manifest.asked["shock"].clone(),
-            Err(_) => flow::tests::checked(e, &runs, &WISH, Some("script")),
+            Err(_) => proposal(e),
         };
         match with_job(|job| flow::run(e, &runs, &proposal, &WISH, Some(script), &|_| {}, job))? {
             Ended::Done(r) => Ok(*r),
@@ -590,7 +594,7 @@ mod tests {
             }
         }
         let runs = d.path().join("runs");
-        let proposal = flow::tests::checked(&e, &runs, &WISH, Some("script"));
+        let proposal = proposal(&mut e);
         let first = Dies(Script::new([CHOICE]));
         let go = |e: &mut Engine, a: &dyn Answers| {
             with_job(|job| flow::run(e, &runs, &proposal, &WISH, Some(a), &|_| {}, job)).map(|_| ())

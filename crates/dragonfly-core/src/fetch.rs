@@ -1,11 +1,11 @@
 //! How the stages get documents: behind a small trait, so that tests can hand them files.
 
-use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -292,7 +292,13 @@ impl<F: Fetch + ?Sized> Fetch for &F {
 pub struct Folder {
     files: BTreeMap<String, (PathBuf, Timestamp)>,
     /// The parts of files that were asked for, for as long as this value lives.
-    parts: OnceCell<tempfile::TempDir>,
+    parts: OnceLock<tempfile::TempDir>,
+}
+
+impl Clone for Folder {
+    fn clone(&self) -> Folder {
+        Folder { files: self.files.clone(), parts: OnceLock::new() }
+    }
 }
 
 impl Folder {

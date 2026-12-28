@@ -19,7 +19,9 @@ found.
 name = "claude"
 command = ["claude", "-p", "--tools", ""]                    # the question comes on standard input
 
-[[agent]] name = "gemini" command = ["gemini", "--approval-mode", "plan", "-p", "{prompt}"]
+[[agent]]
+name = "gemini"
+command = ["gemini", "--approval-mode", "plan", "-p", "{prompt}"]
 
 [[agent]]
 name = "local"

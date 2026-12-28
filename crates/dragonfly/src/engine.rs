@@ -235,15 +235,15 @@ pub mod tests {
     /// An engine in the made-up world, with everything in its store. That takes seconds, so it is done once, and every test
     /// gets a copy.
     pub fn made_up_engine(at: &std::path::Path) -> Engine {
-        static BASE: OnceLock<tempfile::TempDir> = OnceLock::new();
-        let base = BASE.get_or_init(|| {
+        static BASE: OnceLock<(tempfile::TempDir, Folder)> = OnceLock::new();
+        let (base, server) = BASE.get_or_init(|| {
             let d = tempfile::tempdir().unwrap();
-            with_job(|job| demo::open(d.path(), "test", job)).unwrap();
-            d
+            let made = with_job(|job| demo::open(d.path(), "test", job)).unwrap();
+            let Origin::MadeUp(server) = made.origin else { panic!("another world") };
+            (d, server)
         });
         copy(&base.path().join("data"), &at.join("data"));
-        // The files of stage 1 are in the store by now, and to write them again takes seconds as well.
-        Engine::new(Store::open_scratch(&at.join("data")).unwrap(), Origin::MadeUp(Folder::new()), "test")
+        Engine::new(Store::open_scratch(&at.join("data")).unwrap(), Origin::MadeUp(server.clone()), "test")
     }
 
     fn copy(from: &std::path::Path, to: &std::path::Path) {
@@ -343,15 +343,65 @@ pub mod tests {
             answer(e, "verify_policy_registry", json!({"entity_or_hs_code": what, "registry": "ofac_sdn"}))
         };
         let r = ask_for(&mut e, name);
-        assert_eq!(r["match"]["evidence"]["entry_id"], r["match"]["entry"]["id"], "{r}");
+        let first = &r["match"]["entries"][0];
+        assert!(first["entry_id"].is_string() && first["evidence"]["entry_id"] == first["entry_id"], "{r}");
         let no = ask_for(&mut e, "The Coconut Company of Nowhere");
         assert_eq!(no["match"], Value::Null);
-        assert!(no["notes"][0].as_str().unwrap().contains("says nothing about other lists"));
-        // Nobody may take what could not be looked up for a no.
-        for r in ["global_trade_alert", "federal_register"] {
-            let e = ask(&mut e, "verify_policy_registry", json!({"entity_or_hs_code": "854231", "registry": r}));
-            assert!(e.is_err(), "{r}");
+        assert!(no["notes"][0].as_str().unwrap().contains("does not mean that there are no sanctions"), "{no}");
+        // Nobody may take what could not be looked up for a no: a list has no goods, the journal of the Union is not searched
+        // for a code without a country, and one source is closed.
+        for r in ["ofac_sdn", "eur_lex", "global_trade_alert"] {
+            let a = answer(&mut e, "verify_policy_registry", json!({"entity_or_hs_code": "854231", "registry": r}));
+            assert!(a["match"]["unknown"].is_string(), "{r}: {a}");
         }
+    }
+
+    /// What a notice bears out is accepted as it stands, and nothing beyond it.
+    #[test]
+    fn a_measure_holds_only_as_its_notice_says_it() {
+        let d = tempfile::tempdir().unwrap();
+        let mut e = made_up_engine(d.path());
+        let q = json!({"entity_or_hs_code": "8542", "registry": "federal_register", "country": "TKL"});
+        let r = answer(&mut e, "verify_policy_registry", q);
+        let shock = &r["match"]["notices"][0]["shocks"][0]["shock"];
+        for (field, wrong) in [
+            ("hs_codes", json!(["854231", "854239"])),
+            ("target_country", json!("NIU")),
+            ("source_country", json!("EU")),
+            ("instrument", json!("export_control")),
+            ("magnitude", json!({"type": "ad_valorem_pct", "value": 250.0})),
+            ("magnitude", json!({"type": "ban"})),
+            ("timestamp_utc", json!("2025-06-01T00:00:00Z")),
+            ("hs_revision", json!("HS1992")),
+            ("evidence_urls", json!(["https://example.org/another"])),
+        ] {
+            let mut lie = shock.clone();
+            lie[field] = wrong;
+            let v = answer(&mut e, "emit_policy_shock", lie);
+            assert!(v["outcome"] == "refused" && v["shock"].is_null(), "{field}: {v}");
+        }
+        for (field, wrong) in [
+            (
+                "quote",
+                json!("Products of Tokelau shall be subject to an additional ad valorem rate of duty of 25 percent."),
+            ),
+            ("url", json!("https://www.federalregister.gov/documents/full_text/xml/2025/06/24/2025-99002.xml")),
+            ("sha256", json!("0".repeat(64))),
+        ] {
+            let mut lie = shock.clone();
+            if field == "url" {
+                lie["evidence_urls"] = json!([wrong]);
+            }
+            lie["evidence"][0][field] = wrong;
+            let v = answer(&mut e, "emit_policy_shock", lie);
+            assert!(v["outcome"] == "refused" && v["shock"].is_null(), "{field}: {v}");
+        }
+        assert!(e.store.ids(tools::SHOCKS).unwrap().is_empty(), "nothing of that is kept");
+        // Whoever is sure of themselves gains nothing by it.
+        let mut sure = shock.clone();
+        sure["confidence"] = json!(1.0);
+        let v = answer(&mut e, "emit_policy_shock", sure);
+        assert_eq!((&v["outcome"], &v["shock"]["confidence"]), (&json!("verified"), &json!(0.95)), "{v}");
     }
 
     /// The shock of the made-up world, as somebody proposes it who has not looked anything up.
@@ -415,9 +465,18 @@ pub mod tests {
             ),
             (
                 "verify_policy_registry",
-                vec![json!({"entity_or_hs_code": "x", "registry": "eu_sanctions"})],
+                vec![
+                    json!({"entity_or_hs_code": "x", "registry": "eu_sanctions"}),
+                    json!({"entity_or_hs_code": "2025-99001", "registry": "federal_register", "country": "EU",
+                        "since": "2025-01-01", "until": "2025-12-31", "max_codes": 1}),
+                ],
                 vec![
                     json!({"entity_or_hs_code": "x"}),
+                    json!({"entity_or_hs_code": "x", "registry": "eu_sanctions", "country": "Tokelau"}),
+                    json!({"entity_or_hs_code": "x", "registry": "eu_sanctions", "since": "yesterday"}),
+                    json!({"entity_or_hs_code": "x", "registry": "eu_sanctions", "max_codes": 0}),
+                    json!({"entity_or_hs_code": "x", "registry": "eu_sanctions", "max_codes": 2001}),
+                    json!({"entity_or_hs_code": "x", "registry": "eu_sanctions", "url": "https://example.org"}),
                     json!({"entity_or_hs_code": "x", "registry": "OFAC"}),
                     json!({"entity_or_hs_code": "", "registry": "eu_sanctions"}),
                     json!({"entity_or_hs_code": "x".repeat(301), "registry": "eu_sanctions"}),
@@ -487,6 +546,9 @@ pub mod tests {
             "000000",
             "999999",
             "８５４２３１",
+            "٨٥٤٢٣١",
+            "8542",
+            "2025-99001",
             "2025",
             "2025-07",
             "2025-07-01",
@@ -511,6 +573,8 @@ pub mod tests {
             "money",
             "percent",
             "ofac_sdn",
+            "federal_register",
+            "eur_lex",
             "NaN",
             "1e5",
             &long,

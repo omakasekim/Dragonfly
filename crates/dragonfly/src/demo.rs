@@ -8,8 +8,11 @@ use std::path::{Path, PathBuf};
 use dragonfly_core::{Failure, Maybe, Request, Store};
 use dragonfly_model::prices;
 use dragonfly_sense::made_up;
+use dragonfly_sense::verify::{Match, RegistryAnswer};
+use serde_json::{Value, json};
 
 use crate::engine::{Engine, Origin};
+use crate::flow;
 use crate::mcp::Job;
 use crate::sync::{self, SOURCES, Wish};
 
@@ -45,4 +48,24 @@ pub fn open(folder: &Path, actor: &str, job: &Job) -> Result<Engine, Failure> {
     })?;
     engine.store.close_tables();
     Ok(engine)
+}
+
+/// The name of the shock of the made-up world.
+pub const SHOCK: &str = "shk_2025_islands";
+
+/// The duty of the made-up world, found as everybody finds a measure: in the notice that announces it.
+pub fn proposal(e: &mut Engine, job: &Job) -> Result<Value, Failure> {
+    let q = json!({"entity_or_hs_code": made_up::NOTICE_NUMBER, "registry": "federal_register"});
+    let answer: RegistryAnswer = e.call("verify_policy_registry", q, job)?.read()?;
+    let Maybe::Known(Some(Match::Notices(found))) = answer.r#match else {
+        return Err("the journal of the made-up world has no notice".into());
+    };
+    let mut shock = found
+        .into_iter()
+        .flat_map(|n| n.shocks)
+        .map(|r| r.shock)
+        .next()
+        .ok_or("the notice of the made-up world bears nothing out")?;
+    shock.shock_id = SHOCK.parse()?;
+    flow::proposal(&shock)
 }

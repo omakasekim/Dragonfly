@@ -69,6 +69,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Show everything once in a made-up world, in seconds and without the network
+    Demo,
     /// Say what is here, what is missing and how to get it
     Doctor,
     /// Fetch sources, after saying from whom, how much and under which licence
@@ -372,6 +374,7 @@ impl Here {
 fn run(here: &Here, command: Command) -> Result<u8, Failure> {
     let json = here.json;
     match command {
+        Command::Demo => chain::demo(here),
         Command::Doctor => {
             let agents = agents::all(&here.data);
             let found = doctor::look(&here.store().map_err(|e| e.0), &agents, Run::all(&here.runs).len());

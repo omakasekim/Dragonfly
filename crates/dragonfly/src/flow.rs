@@ -61,6 +61,15 @@ pub enum Ended {
     Refused(Value),
 }
 
+/// A shock as somebody proposes it: what the program has written into it is left out, because nobody may propose that.
+pub fn proposal(s: &PolicyShock) -> Result<Value, Failure> {
+    let mut v = serde_json::to_value(s).map_err(|e| Failure(e.to_string()))?;
+    if let Some(o) = v.as_object_mut() {
+        o.remove("conditions");
+    }
+    Ok(v)
+}
+
 /// Runs the chain for a proposed shock, and writes the brief. `told` hears of each step.
 pub fn run(
     e: &mut Engine,
@@ -271,23 +280,8 @@ pub mod tests {
     use dragonfly_model::report::Feedback;
 
     use super::*;
+    use crate::demo;
     use crate::engine::tests::{made_up_engine, with_job};
-    use crate::story;
-
-    /// A run in the made-up world that was broken off when the evidence had been checked.
-    pub fn checked(e: &Engine, runs: &Path, wish: &Wish, agent: Option<&str>) -> Value {
-        let shock = story::tests::shock();
-        e.store.put(SHOCKS, shock.shock_id.as_str(), &shock).unwrap();
-        let proposal = serde_json::to_value(&shock).unwrap();
-        let mut asked = json!({"shock": proposal, "how": wish});
-        if let Some(a) = agent {
-            asked["agent"] = json!(a);
-        }
-        let mut run = Run::begin(runs, &e.store, &shock.shock_id, true, asked).unwrap();
-        let answer = pretty(&json!({"shock": shock, "published": "2025-06-24", "notes": []}));
-        run.add(SHOCK, "emit_policy_shock", proposal.clone(), e.store.moment().unwrap(), &answer).unwrap();
-        proposal
-    }
 
     fn done(e: &mut Engine, runs: &Path, proposal: &Value, wish: &Wish) -> Run {
         match with_job(|job| run(e, runs, proposal, wish, None, &|_| {}, job)).unwrap() {
@@ -351,7 +345,8 @@ pub mod tests {
         let runs = d.path().join("runs");
         let mut e = made_up_engine(d.path());
         let wish = Wish::default();
-        let proposal = checked(&e, &runs, &wish, None);
+        // Stage 1: the measure as its notice bears it out. The run gives it to the check of the evidence, as any other.
+        let proposal = with_job(|job| demo::proposal(&mut e, job)).unwrap();
         let r = done(&mut e, &runs, &proposal, &wish);
         let expected = expected();
         let story = &expected["story"];
@@ -433,17 +428,8 @@ pub mod tests {
         }
 
         // The same from the stored documents alone.
-        let again = with_job(|job| {
-            crate::replay::replay(&r, &e.store, &mut |s, step| {
-                if step.name == SHOCK {
-                    let v: Value = r.read(SHOCK).unwrap().unwrap();
-                    s.put(SHOCKS, "shk_2025_islands", &v["shock"]).unwrap();
-                    return Ok(r.result(step).unwrap());
-                }
-                Engine::again(s, step, job)
-            })
-        })
-        .unwrap();
+        let again =
+            with_job(|job| crate::replay::replay(&r, &e.store, &mut |s, step| Engine::again(s, step, job))).unwrap();
         assert!(again.same(), "{again:?}");
         if let Some(to) = std::env::var_os("DRAGONFLY_SHOW") {
             for p in brief::paths(&r) {
