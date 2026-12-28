@@ -1,0 +1,16 @@
+[package]
+name = "dragonfly-core"
+description = "What the three stages share: countries, goods, shocks, alerts, where every number came from, and the store"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+

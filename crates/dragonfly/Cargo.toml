@@ -1,0 +1,19 @@
+[package]
+name = "dragonfly"
+description = "The command line, the MCP server, the loop of an agent over the three stages, and the reports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dragonfly-core = { path = "../dragonfly-core" }
+dragonfly-model = { path = "../dragonfly-model" }
+dragonfly-sense = { path = "../dragonfly-sense" }
+dragonfly-trace = { path = "../dragonfly-trace" }

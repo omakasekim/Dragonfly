@@ -1,0 +1,16 @@
+[package]
+name = "dragonfly-trace"
+description = "Stage 3: what trade really did: surges at intermediaries, mirror gaps, and how much of a shock was routed around"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+dragonfly-core = { path = "../dragonfly-core" }
