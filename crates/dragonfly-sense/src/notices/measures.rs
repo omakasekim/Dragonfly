@@ -762,6 +762,7 @@ impl Reading {
             whole += text.blocks[a.block].text[a.at.clone()].trim_end_matches(['”', '"', '’', ' ', ':']);
             whole += ", ";
         }
+        let shift = Low::of(&whole).text.len();
         let read = Sentence::read(&(whole + &own.text));
         // Its goods and its exceptions are its own.
         Sentence {
@@ -771,6 +772,7 @@ impl Reading {
             exceptions: own.exceptions,
             text: own.text,
             laying: 0..0,
+            shift,
             ..read
         }
     }
@@ -817,7 +819,7 @@ impl Reading {
                     Says::Nothing if !s.s.begins.is_empty() && s.s.takes_effect && text.blocks[s.block].binding => {
                         linked.insert(i);
                     }
-                    Says::Excepts if *at >= s.s.word_at && s.s.codes.is_empty() && !narrows(&s.s.text, *at) => {
+                    Says::Excepts if *at >= s.s.word_at && s.s.codes.is_empty() && !narrows(&s.s, *at) => {
                         l.spoilt = l.spoilt.or_else(|| Some((Says::Excepts, quote(s))));
                     }
                     Says::Excepts if *at >= s.s.word_at => l.excepting.push(i),

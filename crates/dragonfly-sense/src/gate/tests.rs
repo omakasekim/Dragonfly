@@ -1149,6 +1149,20 @@ fn a_second_list_with_another_rate() {
     assert!(passed.is_empty(), "{passed:#?}");
 }
 
+/// An item is read together with the sentence above it, which can be much longer. The annex that it names is still found.
+#[test]
+fn an_item_that_takes_an_annex_out() {
+    let intro = "The additional duties shall not apply to the following goods, whatever their origin, their value, their weight, \
+                 their colour or their use may be:";
+    let list = "| HTSUS subheading | Product description |\n| 8542.32.00 | Memories |";
+    let n = notice(&format!(
+        "# Action\n{DUTY}\n{intro}\n(1) goods in Annex B;\n# Annex A\n{list}\n| 8542.31.00 | Processors |\n# Annex B\n{list}"
+    ));
+    let c = Court::new(&[&n]);
+    c.accepts(&n.duty(25.0, &["854231"], &[DUTY]));
+    c.refuses(&n.duty(25.0, &["854232"], &[DUTY]), "hs_codes", "854232");
+}
+
 #[test]
 fn what_another_sentence_makes_depend_on_something() {
     let goods = "8542.31.00 | Processors |\n| 8542.32.00 | Memories |";

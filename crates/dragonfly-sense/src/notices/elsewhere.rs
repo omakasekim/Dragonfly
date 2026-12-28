@@ -160,6 +160,8 @@ pub(super) fn of_goods(
 /// What a sentence says of the goods in another annex, in which the claimed ones stand too: "goods listed in Annex B are exempt".
 /// `at`: where it names the annex, in small letters.
 pub(super) fn of_annex(s: &Sentence, at: usize, duty: Option<f64>, day: Date) -> Stance {
+    // What the sentence above names is weighed there.
+    let Some(at) = at.checked_sub(s.shift) else { return Stance::Silent };
     let low = Low::of(&s.text);
     let Some(m) = PARTS.find_at(&low.text, at).filter(|m| m.start() == at) else { return Stance::Silent };
     let all = blanked(&low.text, HARMLESS.find_iter(&low.text).map(|m| m.range()));

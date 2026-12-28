@@ -168,6 +168,9 @@ pub struct Sentence {
     pub(super) undoes: Vec<Undoes>,
     /// The parts of this notice that it points at, with the place in the text in small letters.
     pub parts: Vec<(PartName, usize)>,
+    /// An item of a list is read together with the sentence above it. So much of that stood before it, in small letters, and
+    /// `word_at` and the places of the parts count from there.
+    pub(super) shift: usize,
     /// Of a sentence that takes something out: the countries behind "does not apply to", if nothing narrows them.
     pub out: Vec<Who>,
 }
@@ -591,6 +594,7 @@ impl Sentence {
             excepted_headings: Vec::new(),
             undoes: undoes::found(&all, &low.text),
             parts: parts(&blanked(&low.text, excepted.iter().chain(&others).cloned())),
+            shift: 0,
             out: Vec::new(),
             text: text.to_string(),
         };
@@ -803,8 +807,10 @@ pub(super) fn rate_in(main: &str) -> Rate {
 
 /// Whether the words behind the name of an annex mean only some of its goods: "goods listed in Annex II that were loaded before
 /// June 1". `at` is the place of the name in the text in small letters.
-pub(super) fn narrows(text: &str, at: usize) -> bool {
-    let low = Low::of(text).text;
+pub(super) fn narrows(s: &Sentence, at: usize) -> bool {
+    // What the sentence above names is weighed there.
+    let Some(at) = at.checked_sub(s.shift) else { return true };
+    let low = Low::of(&s.text).text;
     PARTS.captures_at(&low, at).and_then(|c| c.get(0)).is_none_or(|m| SOME_OF_THEM.is_match(&low[m.end()..]))
 }
 
