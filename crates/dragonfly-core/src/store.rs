@@ -386,6 +386,12 @@ impl Store {
         Ok(all.into_iter().map(|s| s.document).filter(|d| d.path.is_file()).collect())
     }
 
+    /// Everything that was ever fetched of a source, the oldest first: the editions of a list, for example.
+    pub fn versions(&self, source: &str) -> Result<Vec<Document>, Failure> {
+        let all = self.documents("where source = ?1 order by id", source)?;
+        Ok(all.into_iter().map(|s| s.document).filter(|d| d.path.is_file()).collect())
+    }
+
     /// The server says that its last answer to this address still holds.
     pub fn still_valid(&self, url: &str, at: Timestamp) -> Result<(), Failure> {
         self.state
@@ -539,6 +545,9 @@ mod tests {
         assert_eq!(s.latest("https://example.org/a").unwrap().unwrap().document.bytes(10).unwrap(), b"two");
         let of: Vec<_> = s.documents_of("test").unwrap().iter().map(|d| d.provenance.sha256).collect();
         assert_eq!(of, [ContentHash::of(b"two"), hash]);
+        let every: Vec<_> = s.versions("test").unwrap().iter().map(|d| d.provenance.sha256).collect();
+        assert_eq!((every.first(), every.last()), (Some(&ContentHash::of(b"one")), Some(&ContentHash::of(b"two"))));
+        assert!(every.len() > of.len() && s.versions("nobody").unwrap().is_empty());
     }
 
     #[test]

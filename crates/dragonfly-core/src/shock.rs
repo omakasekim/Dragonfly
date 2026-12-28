@@ -148,27 +148,42 @@ impl Magnitude {
 pub enum Registry {
     /// The Specially Designated Nationals of the US Treasury.
     OfacSdn,
+    /// The other lists of the US Treasury in one file, such as the sectoral sanctions. Being on it means less than being on the
+    /// first.
+    OfacConsolidated,
     /// The consolidated list of persons, groups and entities under EU financial sanctions.
     EuSanctions,
     /// The UK sanctions list.
     UkSanctions,
     /// Rules and notices in the US Federal Register.
     FederalRegister,
+    /// Legal acts of the European Union.
+    EurLex,
     /// Needs an account of one's own: Dragonfly only links to it.
     GlobalTradeAlert,
 }
 
 impl Registry {
-    pub const ALL: [Registry; 5] = [
+    pub const ALL: [Registry; 7] = [
         Registry::OfacSdn,
+        Registry::OfacConsolidated,
         Registry::EuSanctions,
         Registry::UkSanctions,
         Registry::FederalRegister,
+        Registry::EurLex,
         Registry::GlobalTradeAlert,
     ];
 
     pub fn as_str(self) -> &'static str {
-        ["ofac_sdn", "eu_sanctions", "uk_sanctions", "federal_register", "global_trade_alert"][self as usize]
+        [
+            "ofac_sdn",
+            "ofac_consolidated",
+            "eu_sanctions",
+            "uk_sanctions",
+            "federal_register",
+            "eur_lex",
+            "global_trade_alert",
+        ][self as usize]
     }
 }
 
@@ -356,6 +371,13 @@ mod tests {
         let back = serde_json::to_value(&s).unwrap();
         for (key, value) in serde_json::from_str::<serde_json::Value>(SPEC).unwrap().as_object().unwrap() {
             assert_eq!(&back[key], value, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_registry_has_one_name() {
+        for r in Registry::ALL {
+            assert_eq!(serde_json::to_value(r).unwrap(), r.as_str());
         }
     }
 
