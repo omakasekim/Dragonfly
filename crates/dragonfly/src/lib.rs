@@ -14,6 +14,7 @@ pub mod goods;
 pub mod home;
 pub mod mcp;
 pub mod proc;
+pub mod prose;
 pub mod replay;
 pub mod runs;
 pub mod schema;
