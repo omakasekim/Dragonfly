@@ -20,7 +20,7 @@ With `"args": ["--made-up", "mcp"]` the agent works in the made-up world of `dra
 | Tool | Takes | Gives |
 | --- | --- | --- |
 | `query_bilateral_tension` | `country_a`, `country_b`, `window_days` | How much more than usual the news files the two as opponents, in four channels, with the addresses behind it |
-| `verify_policy_registry` | `entity_or_hs_code`, `registry` | The entry of an official list that has exactly this, or `null` |
+| `verify_policy_registry` | `entity_or_hs_code`, `registry`, and if wanted `country`, `since`, `until`, `max_codes` | What an official journal has on a number or a code of goods, as measures that `emit_policy_shock` takes as they stand; or the entries of a sanctions list with exactly this name |
 | `emit_policy_shock` | a `PolicyShock` | The id of the shock if its evidence holds, or what is wrong with it |
 | `run_icio_contagion` | `shock_id`, `mode` | The industries with the largest loss, and a watchlist of goods |
 | `fetch_comtrade_corridor` | `hs_code`, `reporter`, `partner`, `period` | The trade in one good month by month, as both countries report it |
@@ -29,6 +29,10 @@ With `"args": ["--made-up", "mcp"]` the agent works in the made-up world of `dra
 
 `dragonfly tool --json` prints the whole definitions with all optional arguments. `dragonfly tool NAME JSON` calls one from the
 command line, with the same checks.
+
+A way through them: ask `query_bilateral_tension` what the news say about two countries; look for the measure with
+`verify_policy_registry`; hand one of its shocks to `emit_policy_shock`; and with the id that comes back ask
+`run_icio_contagion` who is hit.
 
 ## What the agent can and cannot do
 
@@ -47,3 +51,5 @@ Every call stands in the audit log with its arguments and the hash of the answer
 
 The search for ways around a whole watchlist is no tool, because it puts hundreds of questions to UN Comtrade.
 `dragonfly trace` and `dragonfly run` do it.
+
+The other way round, Dragonfly can ask an agent itself: [agents.md](agents.md).

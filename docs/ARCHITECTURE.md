@@ -46,7 +46,7 @@ A folder with four parts:
 | Part | What is in it |
 | --- | --- |
 | `documents/` | Every document that was ever fetched, under the SHA-256 of its content. Nothing is changed or replaced |
-| `state.sqlite` | Which address gave which document when and under which licence, the accepted shocks, and the audit log |
+| `state.sqlite` | Which address gave which document when and under which licence, the measures that `dragonfly find` has shown, the accepted shocks, and the audit log |
 | `dragonfly.duckdb` | Tables made from the documents. They can be thrown away and made again |
 | `solved/` | Solved input-output tables, for the same reason |
 
@@ -57,8 +57,9 @@ Every line of the audit log has the hash of the line before it. `dragonfly docto
 `dragonfly-core::fetch` is the only part that talks to the network. It asks a host one question at a time, waits as long as the
 server says, goes on where a download was broken off, stops at a size limit, and compares the checksum where the publisher gives
 one. It calls itself `dragonfly/VERSION` with the address of this repository, and says nothing about you. Everything that would
-be large comes with `dragonfly sync` only, which first says from whom, how much and under which licence. The tools of stage 3
-put small questions to UN Comtrade and Eurostat when they are used; `--offline` forbids even that.
+be large comes with `dragonfly sync` only, which first says from whom, how much and under which licence. Looking something up in
+a journal or a list, and the tools of stage 3, put small questions to the publishers when they are used; `--offline` forbids
+even that.
 
 ## Runs
 
