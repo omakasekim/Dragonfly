@@ -13,7 +13,7 @@ use dragonfly_core::{ContentHash, Date, Failure, Folder, Registry, Timestamp};
 use md5::{Digest, Md5};
 
 use crate::gdelt::{ExportFile, Stream};
-use crate::{cameo, registry};
+use crate::{cameo, notices, registry};
 
 /// The first and the last day of the events. They are news of the day after.
 pub const FIRST_DAY: Date = Date::constant(2025, 5, 22);
@@ -260,9 +260,31 @@ fn lists(folder: &Path, mut server: Folder, at: Timestamp) -> Result<Folder, Fai
     Ok(server)
 }
 
+/// The text of the notice: from the 1st of July 2025 on, 25 percent on the chips 854231 and 854232 from Tokelau.
+const NOTICE: &str = include_str!("../../../data/fixtures/sense/notice.xml");
+/// What the Federal Register would say about it.
+const ABOUT_THE_NOTICE: &str = include_str!("../../../data/fixtures/sense/notice.json");
+pub const NOTICE_NUMBER: &str = "2025-99001";
+
+/// The address and the hash of the text of the notice, for evidence.
+pub fn notice() -> (&'static str, ContentHash) {
+    let url = "https://www.federalregister.gov/documents/full_text/xml/2025/06/24/2025-99001.xml";
+    (url, ContentHash::of(NOTICE.as_bytes()))
+}
+
+/// Lets a server have the notice, and find it under its codes.
+fn journal(folder: &Path, mut server: Folder, at: Timestamp) -> Result<Folder, Failure> {
+    for (url, text) in notices::as_the_journal(ABOUT_THE_NOTICE, NOTICE, &["8542", "854231", "854232"])? {
+        let path = folder.join(ContentHash::of(url.as_bytes()).to_string());
+        fs::write(&path, text).map_err(say)?;
+        server = server.with(&url, path, at);
+    }
+    Ok(server)
+}
+
 /// Everything that stage 1 needs, written into a folder that is there. What it returns answers for the addresses of the real
 /// sources, as if it had been fetched on the 1st of July 2025.
 pub fn world(folder: &Path) -> Result<Folder, Failure> {
     let at = quarter(LAST_DAY.saturating_add(1.day()), 8)?;
-    lists(folder, events(folder)?.open(Folder::new(), at)?, at)
+    journal(folder, lists(folder, events(folder)?.open(Folder::new(), at)?, at)?, at)
 }

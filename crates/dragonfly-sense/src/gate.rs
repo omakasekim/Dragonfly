@@ -15,10 +15,9 @@ use dragonfly_core::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::notices::claims::{self, Claim, Finding};
-use crate::notices::measures::Reading;
+use crate::notices::claims::{self, Claim, Finding, Read};
 use crate::notices::phrases::Act;
-use crate::notices::{self, Notice};
+use crate::notices::{self, Notice, Shelf};
 use crate::registry::{self, EntryKind};
 
 pub use crate::notices::claims::{Check, Refusal};
@@ -295,7 +294,8 @@ impl<'p> Case<'p> {
                 break;
             }
         }
-        let Some(n) = found else { return self.not_here(store, &c.quotes[0].0, c.url) };
+        let Some(n) = found.map(Read::new) else { return self.not_here(store, &c.quotes[0].0, c.url) };
+        let shelf = Shelf::new(store, n.notice.about.registry);
         let Some(acts) = self.acts() else { return Ok(()) };
         let f = {
             let claim = Claim {
@@ -308,10 +308,9 @@ impl<'p> Case<'p> {
                 quotes: c.quotes,
                 blanket: self.rules.blanket,
             };
-            let look = |number: &str| notices::here(store, n.about.registry, number).ok().flatten();
-            claims::examine(&n, &Reading::of(&n.text), &claim, &look)
+            claims::examine_and_help(&n, &claim, &|number| shelf.get(number))
         };
-        self.take(&n, f);
+        self.take(&n.notice, f);
         Ok(())
     }
 
@@ -496,7 +495,11 @@ impl<'p> Case<'p> {
                 Some(p) if *p < self.day => self.refuse(
                     "timestamp_utc",
                     format!("The entry was already on the list on {p}, so the measure did not begin on {}.", self.day),
-                    "Take the day on which it was listed. OFAC tells it in its press releases, and in the Federal Register.",
+                    if issuer == "USA" {
+                        "Take the day on which it was listed. OFAC tells it in its press releases, and in the Federal Register."
+                    } else {
+                        "Take the day on which it was listed. The legal act that the entry names tells it."
+                    },
                 ),
                 _ => self.conditions.push(format!(
                     "This holds only if the entry {id} of the list {} has been there since {}. The list does not say since when, so \
@@ -593,3 +596,6 @@ fn unique(all: Vec<Refusal>) -> Vec<Refusal> {
 fn short(text: &str) -> String {
     text.chars().take(60).collect()
 }
+
+#[cfg(test)]
+mod tests;

@@ -13,6 +13,8 @@ use crate::xml::{self, Element, Inside};
 
 const SPARQL: &str = "https://publications.europa.eu/webapi/rdf/sparql";
 const TEXTS: &str = "https://publications.europa.eu/resource/cellar/";
+/// The source of the documents that say something about one act.
+pub(super) const ABOUT: &str = "eur_lex_about";
 pub(super) const LICENCE: &str =
     "European Union, EUR-Lex and Cellar: reuse is allowed with the source named (Decision 2011/833/EU)";
 pub(super) const MAX_TEXT: u64 = 40 << 20;
@@ -73,7 +75,7 @@ const ENGLISH: &str = "cdm:expression_uses_language <http://publications.europa.
 
 pub(super) fn about_request(celex: &str) -> Request {
     ask(
-        "eur_lex_about",
+        ABOUT,
         &format!(
             "{PREFIXES} SELECT DISTINCT ?celex ?title ?type ?entry ?end ?published ?issue ?signed ?item WHERE {{
              ?w cdm:resource_legal_id_celex ?celex . FILTER(?celex = \"{celex}\"^^xsd:string)
@@ -109,15 +111,21 @@ pub(super) fn later_request(about: &About) -> Request {
     )
 }
 
-/// The newest acts with these words in the title.
-pub(super) fn search_request(words: &str, since: Option<Date>, until: Option<Date>, most: usize) -> Request {
-    let safe = |w: &str| w.chars().filter(|c| c.is_alphanumeric() || *c == '-').collect::<String>();
-    let all: Vec<String> = words
-        .split_whitespace()
-        .map(safe)
-        .filter(|w| w.len() > 2)
-        .take(6)
-        .map(|w| format!("FILTER(CONTAINS(LCASE(STR(?title)), \"{}\"))", w.to_lowercase()))
+/// The newest acts with a word of each group in the title.
+pub(super) fn search_request(groups: &[Vec<String>], since: Option<Date>, until: Option<Date>, most: usize) -> Request {
+    // Nothing of a question can end the text that it stands in.
+    let safe = |w: &String| {
+        let w: String =
+            w.chars().map(|c| if c.is_alphanumeric() || matches!(c, '-' | '/' | '\'') { c } else { ' ' }).collect();
+        clean(&w).to_lowercase()
+    };
+    let one = |w: String| format!("CONTAINS(LCASE(STR(?title)), \"{w}\")");
+    let all: Vec<String> = groups
+        .iter()
+        .map(|g| g.iter().map(safe).filter(|w| w.len() > 2).map(one).collect::<Vec<_>>().join(" || "))
+        .filter(|g| !g.is_empty())
+        .take(8)
+        .map(|g| format!("FILTER({g})"))
         .collect();
     let day =
         |sign: &str, d: Option<Date>| d.map_or(String::new(), |d| format!("FILTER(?signed {sign} \"{d}\"^^xsd:date)"));
@@ -246,13 +254,28 @@ pub(super) fn later(json: &str) -> Result<Vec<Later>, Failure> {
     Ok(out)
 }
 
-/// Number, title and day of the acts in the answer to a search.
-pub(super) fn found(json: &str) -> Result<Vec<(String, String, Option<Date>)>, Failure> {
+/// The acts in the answer to a search. The catalogue says little about them there.
+pub(super) fn found(json: &str) -> Result<Vec<About>, Failure> {
     let one = |r: &Value| {
-        let day = value(r, "signed").get(..10).and_then(|d| d.parse().ok());
-        (value(r, "celex").to_string(), clean(value(r, "title")), day)
+        let number = value(r, "celex").to_string();
+        CELEX.is_match(&number).then(|| About {
+            registry: Registry::EurLex,
+            title: clean(value(r, "title")),
+            kind: "Act".into(),
+            action: String::new(),
+            summary: String::new(),
+            dates: String::new(),
+            citations: Vec::new(),
+            published: Maybe::unknown("the answer to a search does not say it"),
+            signed: value(r, "signed").get(..10).and_then(|d| d.parse().ok()),
+            begins: Vec::new(),
+            ended: None,
+            page: format!("https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:{number}"),
+            text_url: String::new(),
+            number,
+        })
     };
-    Ok(rows(json)?.iter().map(one).filter(|(n, ..)| CELEX.is_match(n)).collect())
+    Ok(rows(json)?.iter().filter_map(one).collect())
 }
 
 static ADOPTED: LazyLock<Regex> = LazyLock::new(|| {

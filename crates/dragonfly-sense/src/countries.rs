@@ -125,6 +125,24 @@ pub fn by_name(name: &str) -> Option<Country> {
     BY_NAME.get(&key(name)).copied()
 }
 
+/// How titles write a country, in small letters: the shortest names that all others contain.
+pub fn names_of(country: Country) -> Vec<String> {
+    let more = MORE.iter().filter(|(_, iso3)| *iso3 == country.iso3()).map(|(name, _)| *name);
+    let mut all: Vec<String> = std::iter::once(country.name())
+        .chain(more)
+        .filter(|n| n.len() > 3 && !n.contains([',', '(']))
+        .map(str::to_lowercase)
+        .collect();
+    all.sort_by_key(String::len);
+    let mut out: Vec<String> = Vec::new();
+    for n in all {
+        if !out.iter().any(|o| n.contains(o.as_str())) {
+            out.push(n);
+        }
+    }
+    out
+}
+
 /// Several countries that a text names in one word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Group {

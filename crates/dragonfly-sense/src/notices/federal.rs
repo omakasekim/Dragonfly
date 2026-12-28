@@ -14,6 +14,8 @@ use crate::xml::{self, Element, Inside};
 const API: &str = "https://www.federalregister.gov/api/v1/documents";
 const TEXTS: &str = "https://www.federalregister.gov/documents/full_text/xml/";
 pub(super) const LICENCE: &str = "US Federal Register, Office of the Federal Register and Government Publishing Office: a work of the United States government, in the public domain";
+/// The source of the documents that say something about one notice.
+pub(super) const ABOUT: &str = "federal_register_about";
 /// Of the text of a notice. The longest rules have some megabytes.
 pub(super) const MAX_TEXT: u64 = 40 << 20;
 /// Of one answer to a search. Those behind it are counted and not shown.
@@ -62,7 +64,7 @@ pub(super) fn number(query: &str) -> Option<String> {
 
 pub(super) fn about_request(number: &str) -> Request {
     let url = format!("{API}/{number}.json?{}", fields(&["disposition_notes", "corrections"]));
-    Request::new("federal_register_about", url, LICENCE).max_bytes(4 << 20)
+    Request::new(ABOUT, url, LICENCE).max_bytes(4 << 20)
 }
 
 /// Everything since the day of the notice that names it: by its page, and by its number if it is an order or a proclamation.
@@ -71,6 +73,38 @@ pub(super) fn later_request(about: &About) -> Request {
     let since =
         about.published.known().map_or(String::new(), |d| format!("&conditions%5Bpublication_date%5D%5Bgte%5D={d}"));
     search("federal_register_later", &words.join(" | "), &since, MOST)
+}
+
+/// `Executive Order 14195`, `Proclamation 10896` or `89 FR 76581`, as the journal writes it.
+pub(super) fn citation(query: &str) -> Option<String> {
+    static ORDER: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)^(?:(?P<eo>executive order|e\.? ?o\.?)|proclamation|proc\.?) (?:no\.? ?)?(?P<n>\d{4,5})$")
+            .expect("a pattern")
+    });
+    static PAGE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(\d{1,3}) (?:fr|fed\.? ?reg\.?) (\d{1,6})$").expect("a pattern"));
+    let q = clean(query);
+    if let Some(c) = ORDER.captures(&q) {
+        let kind = if c.name("eo").is_some() { "Executive Order" } else { "Proclamation" };
+        return Some(format!("{kind} {}", &c["n"]));
+    }
+    PAGE.captures(&q).map(|c| format!("{} FR {}", &c[1], &c[2]))
+}
+
+/// The documents of the President that name an order, the oldest first: that is the order itself.
+pub(super) fn order_request(name: &str) -> Option<Request> {
+    let order = name.starts_with("Executive Order") || name.starts_with("Proclamation");
+    order.then(|| search("federal_register_search", &format!("\"{name}\""), "&conditions%5Btype%5D%5B%5D=PRESDOCU", 20))
+}
+
+/// Everything that prints a code of four or six digits, the newest first. The days are not in the question, so that one
+/// answer is good for all of them.
+pub(super) fn code_request(code: &str) -> Request {
+    let words = match code.split_at(code.len().min(4)) {
+        (heading, "") => format!("\"heading {heading}\" | {heading}.*"),
+        (heading, rest) => format!("\"{heading}.{rest}\" | {heading}.{rest}* | \"{code}\""),
+    };
+    search_request(&words, None, None, MOST)
 }
 
 /// The newest notices with these words, from a day on.

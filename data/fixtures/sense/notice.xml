@@ -1,0 +1,72 @@
+<NOTICE>
+    <PREAMB>
+        <AGENCY TYPE="N">OFFICE OF NOBODY</AGENCY>
+        <SUBJECT>Notice of Action: Chips From Tokelau (Made Up for the Tests of Dragonfly)</SUBJECT>
+        <AGY>
+            <HD SOURCE="HED">AGENCY:</HD>
+            <P>Office of Nobody.</P>
+        </AGY>
+        <ACT>
+            <HD SOURCE="HED">ACTION:</HD>
+            <P>Notice of action.</P>
+        </ACT>
+        <SUM>
+            <HD SOURCE="HED">SUMMARY:</HD>
+            <P>There is no such notice. It is made up for the tests of Dragonfly, and for trying the program without the network. In it, the United States take an additional duty of 25 percent on two kinds of chips from Tokelau, an atoll that makes none.</P>
+        </SUM>
+        <DATES>
+            <HD SOURCE="HED">DATES:</HD>
+            <P>The additional duties are applicable with respect to products that are entered for consumption, or withdrawn from warehouse for consumption, on or after July 1, 2025.</P>
+        </DATES>
+        <FURINF>
+            <HD SOURCE="HED">FOR FURTHER INFORMATION CONTACT:</HD>
+            <P>Nobody at 202-555-0100.</P>
+        </FURINF>
+    </PREAMB>
+    <SUPLINF>
+        <HD SOURCE="HED">SUPPLEMENTARY INFORMATION:</HD>
+        <HD SOURCE="HD1">A. Background</HD>
+        <P>
+            A notice of a proposed action, also made up, asked for comments on a duty of 10 percent.
+            <SU>1</SU>
+            <FTREF/>
+             Nobody has sent any.
+        </P>
+        <FTNT>
+            <P>
+                <SU>1</SU>
+                 Nothing in this notice has ever been published in the 
+                <E T="03">Federal Register.</E>
+            </P>
+        </FTNT>
+        <HD SOURCE="HD1">B. Action</HD>
+        <P>Products of Tokelau that are classified in the subheadings of the Harmonized Tariff Schedule of the United States (HTSUS) listed in the Annex to this notice shall be subject to an additional ad valorem rate of duty of 25 percent. The additional duty is in addition to all other duties, fees, exactions and charges applicable to such products.</P>
+        <P>The additional duty applies to products that are entered for consumption, or withdrawn from warehouse for consumption, on or after 12:01 a.m. eastern daylight time on July 1, 2025.</P>
+        <P>The additional duty does not apply to products of Niue.</P>
+        <HD SOURCE="HD1">Annex</HD>
+        <GPOTABLE CDEF="s25,r200" COLS="2" OPTS="L2,tp0,i1">
+            <TTITLE>Products of Tokelau Subject to the Additional Duty</TTITLE>
+            <BOXHD>
+                <CHED H="1">
+                    HTSUS
+                    <LI>subheading</LI>
+                </CHED>
+                <CHED H="1">Product description</CHED>
+            </BOXHD>
+            <ROW>
+                <ENT I="01">8542.31.00</ENT>
+                <ENT>Electronic integrated circuits: processors and controllers.</ENT>
+            </ROW>
+            <ROW>
+                <ENT I="01">8542.32.00</ENT>
+                <ENT>Electronic integrated circuits: memories.</ENT>
+            </ROW>
+        </GPOTABLE>
+        <SIG>
+            <NAME>Nobody,</NAME>
+            <TITLE>Office of Nobody.</TITLE>
+        </SIG>
+    </SUPLINF>
+    <FRDOC>[FR Doc. 2025-99001 Filed 6-23-25; 8:45 am]</FRDOC>
+    <BILCOD>BILLING CODE 0000-00-P</BILCOD>
+</NOTICE>

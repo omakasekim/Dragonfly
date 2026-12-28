@@ -8,4 +8,5 @@ pub mod made_up;
 pub mod notices;
 pub mod registry;
 pub mod tension;
+pub mod verify;
 pub mod xml;

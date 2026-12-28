@@ -127,6 +127,15 @@ static SUSPENDS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(r"\b{verb}\b[^;:]{{0,140}}?\b{what}\b|\b{what}\b[^;:]{{0,200}}?\b{verb}\b")).expect("a pattern")
 });
 
+/// "In 2010, Brazil took steps to facilitate trade by suspending a tariff": that is a story and no act of the notice. An act
+/// has one of the words that such a story does without.
+static STORY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^\W*in (?:early |late |mid-)?(?:january |february |march |april |may |june |july |august |september |october |november |december )?(?:19|20)\d\d,? ")
+        .expect("a pattern")
+});
+static ACT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:hereby|shall|will|is|are|be|i|we|this|has|have)\b").expect("a pattern"));
+
 /// Whether a sentence suspends or ends a measure, and which of the two.
 pub(super) fn takes_back(s: &Sentence) -> Option<How> {
     if s.says != Says::TakesBack {
@@ -222,17 +231,57 @@ enum Words {
     Others,
 }
 
-/// Finds the quotation marks that a block opens at its beginning and the same or a later one closes.
+/// Who speaks in a quote behind these words.
+fn introduced(before: &str) -> Words {
+    static INSERTS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:insert|amend|modif|revis|replac|add(?:s|ed|ing)?\b|new (?:sub)?heading|(?:to|shall|should|will) (?:now )?read\b|read(?:s|ing)? as follows)")
+            .expect("a pattern")
+    });
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:comment(?:s|ers?)?|submissions?|letters?|testimony|witness(?:es)?|statement|(?:he|she|they|we|president|minister|ministry|government) (?:said|says|wrote|stated?)|said|wrote|according to|quot(?:e|ed|ing|ation))\b")
+            .expect("a pattern")
+    });
+    let last = sentences(before).pop().map_or(before, |at| &before[at]);
+    if INSERTS.is_match(before) && !SAID.is_match(last) { Words::Inserted } else { Words::Others }
+}
+
+/// Where the quotation begins that a place of a text stands in, if it begins in this text.
+fn quotation(text: &str, at: usize) -> Option<usize> {
+    let mut double: Vec<usize> = Vec::new();
+    let (mut single, mut straight) = (None, None);
+    let mut before = ' ';
+    let mut all = text[..at].char_indices().peekable();
+    while let Some((i, c)) = all.next() {
+        let next = all.peek().map_or(' ', |n| n.1);
+        match c {
+            '“' | '«' | '„' => double.push(i),
+            '”' | '»' => drop(double.pop()),
+            // The sign is also that of `People’s`.
+            '‘' if !before.is_alphanumeric() => single = single.or(Some(i)),
+            '’' if !next.is_alphanumeric() => single = None,
+            // Behind a figure it stands for inches.
+            '"' if !before.is_ascii_digit() => straight = if straight.is_some() { None } else { Some(i) },
+            _ => {}
+        }
+        before = c;
+    }
+    double.first().copied().into_iter().chain(single).chain(straight).min()
+}
+
+/// Who speaks at a place of a block that does not begin inside a quote.
+fn speaker(text: &str, at: usize) -> Words {
+    let Some(mark) = quotation(text, at) else { return Words::Own };
+    let sentence = sentences(text).into_iter().find(|s| s.contains(&mark)).map_or(0, |s| s.start);
+    introduced(&text[sentence..mark])
+}
+
+/// Whose words the blocks begin with. A quote goes on until its closing mark, also over several blocks.
 fn words(blocks: &[Block]) -> Vec<Words> {
     // The sign in `People’s` is also that of the end of a quote, so it counts only where no letter follows, and not in
     // `United States’ measures`.
     static CLOSES: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"[”»]|’(?:[;.,:)*]|\s*$)|[^s\s]’\s").expect("a pattern"));
     static OPENS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[“«„]|(?:^|[\s(])‘").expect("a pattern"));
-    static INSERTS: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)\b(?:insert|amend|modif|revis|replac|add(?:s|ed|ing)?\b|read(?:s|ing)?\b|new (?:sub)?heading)")
-            .expect("a pattern")
-    });
     let (mut open, mut now, mut last, mut before) = (false, Words::Own, Words::Own, "");
     blocks
         .iter()
@@ -242,13 +291,18 @@ fn words(blocks: &[Block]) -> Vec<Words> {
             let here = if open || begins {
                 // Where one quote follows another without a word between them, it goes on.
                 if !open && last == Words::Own {
-                    now = if INSERTS.is_match(before) { Words::Inserted } else { Words::Others };
+                    now = introduced(before);
                 }
                 // Several paragraphs of one quote each begin with a sign, and only the last one ends with it.
                 let (opens, closes) = (OPENS.find_iter(t).count(), CLOSES.find_iter(t).count());
                 open = closes < opens.max(1);
                 now
             } else {
+                // One that begins in the middle and introduces a list goes on in the list.
+                if ends_with_colon(t) && t.contains('“') && quotation(t, t.len()).is_some() {
+                    now = speaker(t, t.len());
+                    open = true;
+                }
                 Words::Own
             };
             (before, last) = (t, here);
@@ -491,9 +545,17 @@ impl Reading {
                         } else if let Some(aside) = asides[i].as_ref().filter(|_| s.says.act().is_some()) {
                             s.says = Says::Reports;
                             s.word = format!("the heading {aside:?}");
-                        } else if words[i] == Words::Others && s.says.act().is_some() {
-                            s.says = Says::Reports;
-                            s.word = "the quotation marks around it".into();
+                        } else if s.says.act().is_some() {
+                            // The words that lay something down can stand in a quote that begins in this very paragraph. Those
+                            // that a sentence above has given to an item stand there.
+                            let by = match words[i] {
+                                Words::Own if s.text == own => speaker(&b.text, at.start + s.laying.start),
+                                by => by,
+                            };
+                            if by == Words::Others {
+                                s.says = Says::Reports;
+                                s.word = "the quotation marks around it".into();
+                            }
                         }
                         let id = out.statements.len();
                         if introduces {
@@ -522,7 +584,7 @@ impl Reading {
             matches!(s.s.says, Says::LaysDown(_) | Says::Nothing)
                 && RAISES.find(low).is_some_and(|m| !m.as_str().contains(" in "))
         });
-        out.suspends = whole(&|s, _| takes_back(&s.s).is_some());
+        out.suspends = whole(&|s, low| takes_back(&s.s).is_some() && (!STORY.is_match(low) || ACT.is_match(low)));
         out
     }
 
@@ -671,6 +733,22 @@ impl Reading {
         all.into_iter().map(|n| &self.entries[n]).collect()
     }
 
+    /// Whether goods under a chapter, a heading or a code of six digits are named anywhere.
+    pub fn names(&self, code: &str) -> bool {
+        self.mentions.iter().any(|(_, f)| {
+            let (from, to) = (f.code.digits(), f.to.as_ref().map(codes::Code::digits));
+            !f.is_everything()
+                && match to {
+                    None => from.starts_with(code) || code.starts_with(from),
+                    // Digits compare like the goods that they stand for, as long as both are cut to the same length.
+                    Some(to) => {
+                        let n = from.len().min(to.len()).min(code.len());
+                        from[..n] <= code[..n] && code[..n] <= to[..n]
+                    }
+                }
+        })
+    }
+
     /// Every block that names goods under these six digits in whatever way.
     pub fn mentions_of(&self, hs: Hs6) -> Vec<usize> {
         let mut out: Vec<usize> = self
@@ -685,10 +763,14 @@ impl Reading {
 }
 
 impl Entry {
-    /// How much of the goods under six digits it lists. `None` if it only takes them out.
+    /// How much of the goods under six digits it lists. `None` if it does not, or takes all of them out again.
     pub fn cover(&self, hs: Hs6) -> Option<Cover> {
-        let whole = self.found.iter().filter_map(|f| f.cover(hs)).max()?;
-        Some(if self.takes_out(hs).is_some() { Cover::Part } else { whole })
+        let listed = self.found.iter().filter_map(|f| f.cover(hs)).max()?;
+        match self.takes_out(hs) {
+            Some(Cover::Whole) => None,
+            Some(Cover::Part) => Some(Cover::Part),
+            None => Some(listed),
+        }
     }
 
     /// Whether it takes these goods out, all of them or some.
