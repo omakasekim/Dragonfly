@@ -293,8 +293,10 @@ impl PolicyShock {
     /// Of a quote, in bytes.
     pub const MAX_QUOTE: usize = 4000;
 
+    /// The edition that its codes are from: the one that it names, or that of the tariff of its source on its day.
     pub fn revision(&self) -> HsRevision {
-        self.hs_revision.unwrap_or_else(|| HsRevision::in_force(crate::day(self.timestamp_utc)))
+        self.hs_revision
+            .unwrap_or_else(|| HsRevision::in_tariff_of(self.source_country, crate::day(self.timestamp_utc)))
     }
 
     pub fn touched(&self) -> TradeDirection {

@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Date, Failure, as_text};
+use crate::{Date, Failure, Party, as_text};
 
 /// The six digits that all countries share, such as `854231`.
 ///
@@ -82,6 +82,16 @@ pub enum HsRevision {
     Hs2028,
 }
 
+/// From when the tariff of the United States followed an edition, where that was not the 1st of January. By law a change waits for
+/// thirty days after it was printed (19 U.S.C. 3006). The days stand in the Federal Register: 68 FR 18319, 72 FR 33246, 77 FR
+/// 76300 and 87 FR 4704.
+const UNITED_STATES: [(HsRevision, Date); 4] = [
+    (HsRevision::Hs2002, Date::constant(2002, 1, 10)),
+    (HsRevision::Hs2007, Date::constant(2007, 2, 3)),
+    (HsRevision::Hs2012, Date::constant(2012, 2, 3)),
+    (HsRevision::Hs2022, Date::constant(2022, 1, 27)),
+];
+
 impl HsRevision {
     pub const ALL: [HsRevision; 8] = [
         HsRevision::Hs1992,
@@ -111,6 +121,14 @@ impl HsRevision {
     /// The edition in force on a day. Some countries bring a new one in later than others.
     pub fn in_force(day: Date) -> HsRevision {
         HsRevision::ALL.into_iter().rev().find(|r| r.year() <= day.year()).unwrap_or(HsRevision::Hs1992)
+    }
+
+    /// The edition that the tariff of a country, or of the European Union, followed on a day. Known are the days of the United
+    /// States; for all others it is the 1st of January, which is right for the Union.
+    pub fn in_tariff_of(who: Party, day: Date) -> HsRevision {
+        let edition = HsRevision::in_force(day);
+        let late = who.to_string() == "USA" && UNITED_STATES.iter().any(|(e, from)| *e == edition && day < *from);
+        if late { HsRevision::ALL[edition as usize - 1] } else { edition }
     }
 }
 
@@ -146,6 +164,27 @@ mod tests {
         for r in HsRevision::ALL {
             assert_eq!(HsRevision::from_comtrade(r.comtrade()), Some(r));
             assert_eq!(serde_json::to_string(&r).unwrap(), format!("\"{r}\""));
+        }
+    }
+
+    #[test]
+    fn the_united_states_were_late() {
+        let of = |who: &str, d: &str| HsRevision::in_tariff_of(who.parse().unwrap(), d.parse().unwrap()).year();
+        for (day, us, others) in [
+            ("2002-01-09", 1996, 2002),
+            ("2002-01-10", 2002, 2002),
+            ("2007-02-02", 2002, 2007),
+            ("2007-02-03", 2007, 2007),
+            ("2012-02-02", 2007, 2012),
+            ("2012-02-03", 2012, 2012),
+            ("2016-12-31", 2012, 2012),
+            ("2017-01-01", 2017, 2017),
+            ("2021-12-31", 2017, 2017),
+            ("2022-01-26", 2017, 2022),
+            ("2022-01-27", 2022, 2022),
+            ("1980-01-01", 1992, 1992),
+        ] {
+            assert_eq!((of("USA", day), of("EU", day), of("CHN", day)), (us, others, others), "{day}");
         }
     }
 }
