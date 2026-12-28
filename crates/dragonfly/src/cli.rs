@@ -209,7 +209,7 @@ enum Command {
         #[arg(long, short)]
         yes: bool,
     },
-    /// Write the brief of a run anew from its files and print it, or list the runs
+    /// Write the brief of a run anew from its files and print it, or list the runs and the searches of agents
     Report {
         /// Its name, such as shk_2026_001, or its folder [default: list them]
         run: Option<String>,
@@ -431,13 +431,23 @@ fn run(here: &Here, command: Command) -> Result<u8, Failure> {
             agent::investigate(here, &question, &limits, agent.as_deref(), &wish)
         }
         Command::Example { folder, yes } => example::run(here, &folder, yes),
-        Command::Report { run: Some(run) } => chain::report(here, &run),
+        Command::Report { run: Some(name) } => match agent::result(&here.runs, &name)? {
+            Some(text) => {
+                print(&text);
+                Ok(YES)
+            }
+            None => chain::report(here, &name),
+        },
         Command::Report { run: None } => {
-            let all = Run::all(&here.runs);
+            let (runs, searches) = (Run::all(&here.runs), agent::searches(&here.runs));
             if json {
-                print_json(&all.iter().map(|(name, m)| json!({"name": name, "run": m})).collect::<Vec<_>>());
+                let runs: Vec<Value> = runs.iter().map(|(name, m)| json!({"name": name, "run": m})).collect();
+                let searches: Vec<Value> =
+                    searches.iter().map(|(name, o)| json!({"name": name, "search": o})).collect();
+                print_json(&json!({"runs": runs, "searches": searches}));
             } else {
-                show(&views::runs(&all));
+                show(&views::runs(&runs));
+                show(&views::searches(&searches));
             }
             Ok(YES)
         }

@@ -790,6 +790,21 @@ mod tests {
     }
 
     #[test]
+    fn the_document_names_the_same_limits() {
+        let doc = include_str!("../../../docs/agents.md").split_whitespace().collect::<Vec<_>>().join(" ");
+        let l = Limits::default();
+        for said in [
+            format!("after {} calls", l.calls),
+            format!("after {} refused proposals", l.refused),
+            format!("after {} useless answers in a row", l.useless),
+            format!("after {} questions", l.questions),
+            format!("A question has at most {},000 bytes", MOST_PROMPT / 1000),
+        ] {
+            assert!(doc.contains(&said), "{said}");
+        }
+    }
+
+    #[test]
     fn a_measure_has_to_answer_the_question() {
         let d = tempfile::tempdir().unwrap();
         let mut other = serde_json::to_value(shock()).unwrap();

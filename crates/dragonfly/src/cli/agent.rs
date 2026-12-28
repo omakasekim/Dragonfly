@@ -13,7 +13,7 @@ use crate::engine::Engine;
 use crate::flow::Wish;
 use crate::look::{self, End, Limits, Question};
 use crate::mcp::Job;
-use crate::talk::{Answers, Program, Talk, outline};
+use crate::talk::{Answers, Outline, Program, Talk, outline};
 use crate::{agents, text};
 
 /// The text about a search that has proven nothing.
@@ -32,16 +32,29 @@ pub fn program<'a>(here: &Here, name: Option<&str>, stop: &'a AtomicBool) -> Res
     Ok(Program { agent, folders: vec![here.data.clone(), here.runs.clone()], stop })
 }
 
+/// All searches in the folder of the runs with their names, the last one first.
+pub fn searches(runs: &Path) -> Vec<(String, Outline)> {
+    let there = std::fs::read_dir(runs).into_iter().flatten().flatten();
+    let names = there.filter_map(|e| e.file_name().into_string().ok()).filter(|n| n.starts_with(SEARCH));
+    let mut out: Vec<_> = names.filter_map(|n| Some((n.clone(), outline(&runs.join(n))?))).collect();
+    out.sort_by(|a, b| (b.1.begun, &b.0).cmp(&(a.1.begun, &a.0)));
+    out
+}
+
+/// The text of a search. `None` if this is no search, or if it has not ended with a text.
+pub fn result(runs: &Path, name: &str) -> Result<Option<String>, Failure> {
+    let file = runs.join(name).join(RESULT);
+    if !name.starts_with(SEARCH) || !file.is_file() {
+        return Ok(None);
+    }
+    Ok(Some(String::from_utf8_lossy(&text::read(&file, 16 << 20)?).into_owned()))
+}
+
 /// The folder of a search for the same that was broken off, or a new one.
 fn folder(runs: &Path, about: &serde_json::Value, agent: &str, question: &Question) -> PathBuf {
-    let there = std::fs::read_dir(runs).into_iter().flatten().flatten();
-    let searches = there.filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(SEARCH))).map(|e| e.path());
-    let mut same: Vec<PathBuf> = searches
-        .filter(|p| outline(p).is_some_and(|o| o.ended.is_none() && o.about == *about && o.agent == agent))
-        .collect();
-    same.sort();
-    if let Some(last) = same.pop() {
-        return last;
+    let same = |o: &Outline| o.ended.is_none() && o.about == *about && o.agent == agent;
+    if let Some((last, _)) = searches(runs).into_iter().find(|(_, o)| same(o)) {
+        return runs.join(last);
     }
     let when = now().strftime("%Y%m%dT%H%M%SZ");
     let name = format!("{SEARCH}{when}_{}_{}", question.country_a, question.country_b);

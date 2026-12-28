@@ -149,6 +149,23 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// An error for an agent, which may run on the computer of somebody else: where the data are is nobody's business there.
+    pub fn error_for_an_agent(&self, why: &str) -> String {
+        let root = self.store.root();
+        let mut places = vec![(root.canonicalize().unwrap_or_else(|_| root.into()), "the folder of the data")];
+        places.push((root.into(), "the folder of the data"));
+        places.extend(std::env::home_dir().map(|h| (h, "~")));
+        let mut out = why.to_string();
+        for (path, name) in &places {
+            if let Some(p) = path.to_str().filter(|p| p.len() > 1) {
+                out = out.replace(p, name);
+            }
+        }
+        line(&out, 2000)
+    }
+}
+
 /// The definitions as MCP wants them.
 pub fn definitions() -> Vec<Value> {
     let one = |t: &Tool| {
@@ -177,7 +194,8 @@ impl Handler for Engine {
 
     fn call(&mut self, tool: &str, arguments: Map<String, Value>, job: &Job) -> Result<Value, String> {
         // An error can repeat an argument, and that can be long.
-        let mut v = Engine::call(self, tool, Value::Object(arguments), job).map_err(|e| line(&e, 2000))?.value();
+        let result = Engine::call(self, tool, Value::Object(arguments), job);
+        let mut v = result.map_err(|e| self.error_for_an_agent(&e))?.value();
         for_a_model(&mut v);
         Ok(v)
     }
@@ -279,6 +297,19 @@ pub mod tests {
         let mut v = json!({"title": "Zölle\u{e0069}\u{e0067} auf\u{7} Stahl"});
         for_a_model(&mut v);
         assert_eq!(v["title"], "Zölle auf\u{fffd} Stahl");
+    }
+
+    #[test]
+    fn errors_for_an_agent_name_no_folder_of_this_computer() {
+        let d = tempfile::tempdir().unwrap();
+        let e = made_up_engine(d.path());
+        let (root, real) = (e.store.root().display(), e.store.root().canonicalize().unwrap());
+        let home = std::env::home_dir().unwrap();
+        let why = format!("{root}/state.sqlite and {}/x and {}/y are broken", real.display(), home.display());
+        assert_eq!(
+            e.error_for_an_agent(&why),
+            "the folder of the data/state.sqlite and the folder of the data/x and ~/y are broken"
+        );
     }
 
     #[test]

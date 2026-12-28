@@ -9,6 +9,7 @@ use crate::doc::{Block, Span, Table, t};
 use crate::format::{maybe, number};
 use crate::goods::Goods;
 use crate::runs::{Manifest, Run};
+use crate::talk::Outline;
 use crate::text::line;
 use crate::{replay, story, words};
 
@@ -35,6 +36,24 @@ pub fn runs(all: &[(String, Manifest)]) -> Vec<Block> {
     };
     let head = head(&["Run", "Begun (UTC)", "State", "Steps", "Version", ""]);
     vec![Block::Table(Table { head, rows: all.iter().map(row).collect(), left: 6 })]
+}
+
+/// The searches of agents. Nothing if there are none: not everybody works with one.
+pub fn searches(all: &[(String, Outline)]) -> Vec<Block> {
+    if all.is_empty() {
+        return vec![];
+    }
+    let row = |(name, o): &(String, Outline)| {
+        let state = match &o.ended {
+            None => "broken off".into(),
+            Some((true, shock)) => format!("led to {}", line(shock, 80)),
+            Some((false, _)) => "nothing proven".into(),
+        };
+        let begun = o.begun.strftime("%Y-%m-%d %H:%M").to_string();
+        vec![name.clone(), begun, state, o.asked.to_string(), o.agent.clone()]
+    };
+    let head = head(&["Search", "Begun (UTC)", "State", "Questions", "Agent"]);
+    vec![Block::Table(Table { head, rows: all.iter().map(row).collect(), left: 3 })]
 }
 
 pub fn shocks(all: &[PolicyShock]) -> Vec<Block> {

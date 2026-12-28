@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use dragonfly_core::{ContentHash, Failure};
+use dragonfly_core::{ContentHash, Failure, Timestamp};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -276,7 +276,7 @@ impl<'a> Talk<'a> {
         let said = e.call(tool, arguments.clone(), job);
         let (text, error) = match &said {
             Ok(a) => (String::from_utf8_lossy(&a.json).into_owned(), false),
-            Err(why) => (line(why, 4000), true),
+            Err(why) => (e.error_for_an_agent(why), true),
         };
         let result = self.journal.texts().put(&text)?;
         self.journal.write(&Event::Called { tool: tool.into(), arguments: arguments.clone(), result, error })?;
@@ -376,24 +376,28 @@ pub fn fit(v: &Value, most: usize) -> String {
     format!("{} ... (cut)", &s[..end])
 }
 
-/// What a talk in a folder was about, with which agent, and how it ended. `None` if there is none.
+/// What a talk was about, with which agent, and how it ended.
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Outline {
+    pub begun: Timestamp,
     pub about: Value,
     pub agent: String,
     pub protection: String,
     pub asked: usize,
+    /// Whether it has led to what it was for, and to what.
     pub ended: Option<(bool, String)>,
 }
 
+/// The outline of the talk in a folder. `None` if there is none.
 pub fn outline(folder: &Path) -> Option<Outline> {
     let all = journal::read::<Event>(folder).ok()?;
-    let Some((_, Event::Began { about, agent, protection, .. })) = all.first().cloned() else { return None };
+    let Some((begun, Event::Began { about, agent, protection, .. })) = all.first().cloned() else { return None };
     let asked = all.iter().filter(|(_, e)| matches!(e, Event::Asked { .. })).count();
     let ended = all.iter().rev().find_map(|(_, e)| match e {
         Event::Ended { good, what } => Some((*good, what.clone())),
         _ => None,
     });
-    Some(Outline { about, agent, protection, asked, ended })
+    Some(Outline { begun, about, agent, protection, asked, ended })
 }
 
 #[cfg(test)]
