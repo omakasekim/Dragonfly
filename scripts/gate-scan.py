@@ -32,7 +32,9 @@ SELF = "scripts/gate-scan.py"
 
 ALLOWED = {"REPLACE_UUID", "REPLACE_SERVER_IP", "REPLACE_PUBLIC_KEY", "REPLACE_SHORT_ID", "REPLACE_COMTRADE_API_KEY"}
 STUBS = [
-    (re.compile(r"\b(TODO|FIXME|XXX|TBD)\b"), "unfinished"),
+    (re.compile(r"\b(TODO|FIXME|TBD)\b"), "unfinished"),
+    # In a string it is a Roman numeral, or a country that does not exist.
+    (re.compile(r"(//|#|/\*|<!--|\*)[^\"']*\bXXX\b"), "unfinished"),
     (re.compile(r"\b(todo|unimplemented)!"), "unfinished"),
     (re.compile(r"\.\.\.\s*(existing|rest of|remaining|other|same as|unchanged)\b.*(\.\.\.|\*/|$)", re.I), "cut short"),
     (re.compile(r"(//|#|/\*|<!--)\s*(\.\.\.|…)\s*(\*/|-->)?\s*$"), "cut short"),
