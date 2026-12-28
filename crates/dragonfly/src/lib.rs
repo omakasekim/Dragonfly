@@ -23,6 +23,7 @@ pub mod runs;
 pub mod schema;
 pub mod story;
 pub mod sync;
+pub mod talk;
 pub mod terminal;
 pub mod text;
 pub mod tools;
