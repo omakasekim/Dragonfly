@@ -277,7 +277,7 @@ mod tests {
             assert!(r.iso3.len() == 3 && r.iso2.len() == 2 && r.eurostat.len() == 2, "{}", r.iso3);
         }
         assert_eq!(Country::all().filter(|c| c.in_figaro()).count(), 49);
-        assert_eq!(Country::all().filter(|c| c.in_icio()).count(), 80);
+        assert_eq!(Country::all().filter(|c| c.in_icio()).count(), 83);
     }
 
     #[test]
