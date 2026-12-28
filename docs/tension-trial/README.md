@@ -35,3 +35,24 @@ smallest number of articles.
 
 One thing speaks against the window of 2018: the table of channels was written after looking at the addresses of articles of
 two of its days, the 22nd and the 26th of March 2018. The other three windows had no part in anything.
+
+## What came out
+
+### 2025, with the first table of channels
+
+Computed once, on the 28th of December 2026, with the detector as described above. The tables:
+[events](2025-first-events.csv), [alarms](2025-first-alarms.csv), [rates](2025-first-rates.csv).
+
+| channel | expected alarms | came | expected quiet | stayed quiet |
+| --- | --- | --- | --- | --- |
+| kinetic | 3 | 3 | 1 | 1 |
+| diplomatic | 1 | 1 | 0 | 0 |
+| economic_trade | 10 | 0 | 3 | 3 |
+
+**The channel for trade was blind.** On the days on which the United States announced duties on goods from almost all
+countries, it saw 1 to 4 articles between the United States and China, and none or one for the others. That it also stayed
+quiet when it should have is worth nothing then.
+
+83 alarms in 55 days and 50 pairs, one of them on the list (the pairs of the others on the list, such as India and Pakistan,
+are not among the 50). In each channel between 0.25 % (economic_trade) and 1.38 % (kinetic) of
+all judged days of a pair had an alarm. Without the smallest number of ten articles it would have been 2.6 % to 3.1 %.

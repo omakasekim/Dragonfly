@@ -1,0 +1,17 @@
+channel,rule,pairs_and_days,alarms,percent
+kinetic,number only,2750,106,3.85
+kinetic,share only,2750,101,3.67
+kinetic,both,2750,72,2.62
+kinetic,both and ten articles,2750,38,1.38
+military_posture,number only,2750,111,4.04
+military_posture,share only,2750,99,3.60
+military_posture,both,2750,80,2.91
+military_posture,both and ten articles,2750,17,0.62
+diplomatic,number only,2750,103,3.75
+diplomatic,share only,2750,104,3.78
+diplomatic,both,2750,84,3.05
+diplomatic,both and ten articles,2750,21,0.76
+economic_trade,number only,2750,92,3.35
+economic_trade,share only,2750,87,3.16
+economic_trade,both,2750,74,2.69
+economic_trade,both and ten articles,2750,7,0.25

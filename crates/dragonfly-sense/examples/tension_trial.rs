@@ -5,6 +5,7 @@
 //!                                                  FOLDER/YYYYMMDD/ already are taken from there
 //! tension_trial judge STORE NAME FIRST LAST EVENTS OUT
 //!                                                  judges the days from the 21st on and writes three tables into OUT
+//! tension_trial count STORE DAY A B                how many different articles there are, in all and between two
 //! tension_trial keep STORE OUT                     what is needed to count anew in another way, as Parquet files
 //! ```
 
@@ -297,6 +298,21 @@ fn judge(store: &Store, name: &str, first: Date, last: Date, list: &Path, out: &
     Ok(())
 }
 
+fn count(store: &Store, day: Date, a: Party, b: Party) -> Any<()> {
+    let all = gdelt::days(store, STREAM, day, day)?.first().map_or(0, |d| d.articles);
+    let mut by: BTreeMap<&str, HashSet<u64>> = BTreeMap::new();
+    gdelt::each_between_two(store, STREAM, day, day, |e| {
+        let two = (Party::from_cameo(e.one), Party::from_cameo(e.two));
+        if two == (Some(a), Some(b)) || two == (Some(b), Some(a)) {
+            by.entry(dragonfly_sense::cameo::channel(e.code).map_or("none", Channel::as_str))
+                .or_default()
+                .insert(e.article);
+        }
+    })?;
+    println!("{day} articles {all} {a}-{b} {:?}", by.iter().map(|(c, s)| (*c, s.len())).collect::<Vec<_>>());
+    Ok(())
+}
+
 fn keep(store: &Store, out: &Path) -> Any<()> {
     std::fs::create_dir_all(out)?;
     let c = store.tables()?;
@@ -334,7 +350,8 @@ fn main() -> Any<()> {
         ["judge", store, name, first, last, events, out] => {
             judge(&open(store)?, name, first.parse()?, last.parse()?, Path::new(events), Path::new(out))
         }
+        ["count", store, day, a, b] => count(&open(store)?, day.parse()?, a.parse()?, b.parse()?),
         ["keep", store, out] => keep(&open(store)?, Path::new(out)),
-        _ => Err("fetch STORE FIRST LAST [FOLDER] | judge STORE NAME FIRST LAST EVENTS OUT | keep STORE OUT".into()),
+        _ => Err("fetch STORE FIRST LAST [FOLDER] | judge STORE NAME FIRST LAST EVENTS OUT | count STORE DAY A B | keep STORE OUT".into()),
     }
 }
