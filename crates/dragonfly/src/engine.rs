@@ -185,7 +185,7 @@ impl Handler for Engine {
 
 /// Numbers with six digits: no source here is good for more, and seventeen of them cost a model time and room. Whole
 /// numbers stay as they were reported. Texts without anything that a person would not see.
-fn for_a_model(v: &mut Value) {
+pub fn for_a_model(v: &mut Value) {
     match v {
         Value::Array(a) => a.iter_mut().for_each(for_a_model),
         Value::Object(o) => o.values_mut().for_each(for_a_model),

@@ -15,11 +15,13 @@ use serde_json::{Value, json};
 use crate::doc::{Block, Table, t};
 use crate::doctor::{self, State};
 use crate::engine::{Engine, Origin, definitions};
+use crate::look::{Limits, MOST_WORDS, Question};
 use crate::runs::Run;
 use crate::sync::{self, SOURCES, Wish};
 use crate::text::line;
-use crate::{demo, flow, home, mcp, replay, story, tools};
+use crate::{agents, demo, flow, home, mcp, replay, story, tools};
 
+mod agent;
 mod chain;
 mod example;
 mod get;
@@ -169,6 +171,31 @@ enum Command {
     Run {
         /// The id of an accepted shock, a file with a new one as JSON, or - for standard input
         shock: String,
+        /// Ask an agent of agents.toml where else to look, and what the numbers mean [without NAME: the first one]
+        #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
+        agent: Option<String>,
+        #[command(flatten)]
+        search: Search,
+        #[command(flatten)]
+        table: Whose,
+    },
+    /// Let an agent look for the official measure behind the news about two countries, and follow it to the brief
+    Investigate {
+        /// Three letters of ISO 3166, or EU
+        country_a: dragonfly_core::Party,
+        country_b: dragonfly_core::Party,
+        /// The day around which it happened [default: the last whole one of which the news are here]
+        #[arg(long)]
+        day: Option<Date>,
+        /// What else the agent should know, in your words
+        #[arg(long, value_name = "TEXT", value_parser = words)]
+        about: Option<String>,
+        /// Which agent of agents.toml [default: the first one]
+        #[arg(long, value_name = "NAME")]
+        agent: Option<String>,
+        /// How often it is asked at most until a measure is found
+        #[arg(long, default_value_t = Limits::default().questions, value_name = "N")]
+        questions: u32,
         #[command(flatten)]
         search: Search,
         #[command(flatten)]
@@ -263,6 +290,15 @@ enum Way {
     Supply,
 }
 
+/// What a user tells an agent.
+fn words(s: &str) -> Result<String, String> {
+    let s = line(s, usize::MAX);
+    match s.chars().count() {
+        1..=MOST_WORDS => Ok(s),
+        _ => Err(format!("it has to have 1 to {MOST_WORDS} characters")),
+    }
+}
+
 fn sources_help() -> String {
     let widest = SOURCES.iter().map(|s| s.name.len()).max().unwrap_or(0);
     let one = |s: &sync::Source| {
@@ -311,7 +347,8 @@ fn run(here: &Here, command: Command) -> Result<u8, Failure> {
     let json = here.json;
     match command {
         Command::Doctor => {
-            let found = doctor::look(&here.store().map_err(|e| e.0), Run::all(&here.runs).len());
+            let agents = agents::all(&here.data);
+            let found = doctor::look(&here.store().map_err(|e| e.0), &agents, Run::all(&here.runs).len());
             if json {
                 print_json(&found);
             } else {
@@ -380,9 +417,18 @@ fn run(here: &Here, command: Command) -> Result<u8, Failure> {
             let q = json!({"hs_code": good, "country_a": from, "country_b": to, "period": period});
             chain::mirror(here, q)
         }
-        Command::Run { shock, search, table } => {
+        Command::Run { shock, agent, search, table } => {
             let wish = flow::Wish { table: table.table(), period: search.period, watch: search.watch };
-            chain::run(here, &shock, &wish)
+            chain::run(here, &shock, &wish, agent.as_deref())
+        }
+        Command::Investigate { country_a, country_b, day, about, agent, questions, search, table } => {
+            let wish = flow::Wish { table: table.table(), period: search.period, watch: search.watch };
+            let limits = Limits { questions, ..Limits::default() };
+            if country_a == country_b {
+                return Err("these are not two countries".into());
+            }
+            let question = Question { country_a, country_b, day, words: about };
+            agent::investigate(here, &question, &limits, agent.as_deref(), &wish)
         }
         Command::Example { folder, yes } => example::run(here, &folder, yes),
         Command::Report { run: Some(run) } => chain::report(here, &run),

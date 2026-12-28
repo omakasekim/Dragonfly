@@ -449,7 +449,8 @@ pub mod tests {
             for step in 0..steps {
                 said.push(match step {
                     0 => t.ask("first").unwrap().unwrap(),
-                    1 => with_job(|job| t.call(e, "query_bilateral_tension", &q, job)).unwrap().unwrap()["day"].to_string(),
+                    1 => with_job(|job| t.call(e, "query_bilateral_tension", &q, job)).unwrap().unwrap()["day"]
+                        .to_string(),
                     2 => with_job(|job| t.call(e, "query_bilateral_tension", &json!({}), job)).unwrap().unwrap_err(),
                     3 => t.send_back(&["no".into()]).map(|()| "back".to_string()).unwrap(),
                     _ => t.ask("second").unwrap().unwrap(),

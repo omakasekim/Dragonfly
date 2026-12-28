@@ -3,6 +3,9 @@
 //!
 //! Every step is written down with its arguments before the next one begins. A run that was broken off goes on where it
 //! was, and a step that cannot be done says why in the place of its result.
+//!
+//! If the user wants it, an agent is asked at two places: where else to look for ways around, and what the numbers mean. All
+//! that it can do is add something, see [`crate::advise`].
 
 use std::path::Path;
 
@@ -13,10 +16,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::advise::{self, Adviser};
 use crate::brief;
 use crate::engine::{Engine, Origin};
+use crate::goods::Goods;
 use crate::mcp::Job;
 use crate::runs::{Run, pretty, sources};
+use crate::talk::Answers;
 use crate::text::{count, line};
 use crate::tools::{SHOCKS, Table};
 
@@ -61,6 +67,7 @@ pub fn run(
     runs: &Path,
     proposal: &Value,
     wish: &Wish,
+    agent: Option<&dyn Answers>,
     told: &dyn Fn(&str),
     job: &Job,
 ) -> Result<Ended, Failure> {
@@ -70,9 +77,12 @@ pub fn run(
         .ok_or("the shock has no shock_id")?
         .parse()
         .map_err(|e| Failure(format!("shock_id: {e}")))?;
-    let asked = json!({"shock": proposal, "how": wish});
+    let mut asked = json!({"shock": proposal, "how": wish});
+    if let Some(a) = agent {
+        asked["agent"] = json!(a.name());
+    }
     let run = match Run::broken_off(runs, &e.store, &id, &asked)? {
-        Some(run) if run.step(SHOCK).is_some() => run,
+        Some(run) if still_kept(&run, e, &id)? => run,
         _ => {
             told("checking the evidence");
             let answer = e.step("emit_policy_shock", proposal.clone(), job)?;
@@ -85,16 +95,30 @@ pub fn run(
             run
         }
     };
-    let mut chain = Chain { engine: e, run, told, job };
+    let adviser = agent.map(|a| Adviser::of(&run, a, told)).transpose()?;
+    let mut chain = Chain { engine: e, run, adviser, told, job };
     chain.all(&id, wish)?;
-    let Chain { mut run, engine, .. } = chain;
+    let Chain { mut run, engine, adviser, .. } = chain;
     told("writing the brief");
     let results = run.manifest.steps.iter().map(|s| read(&run.result(s)?)).collect::<Result<Vec<Value>, _>>()?;
     run.manifest.inputs = sources(&results);
-    brief::write(&mut run, &engine.store)?;
+    let found = brief::write(&mut run, &engine.store)?;
+    if let Some(a) = adviser {
+        let part = a.write(&found.facts, found.demand.known(), &found.own_text(&run))?;
+        run.write(advise::FILE, &pretty(&part))?;
+        brief::write(&mut run, &engine.store)?;
+    }
     let inputs = run.manifest.inputs.clone();
     run.end(inputs)?;
     Ok(Ended::Done(Box::new(run)))
+}
+
+/// Whether the store still has the shock that a broken-off run was computed for: by now somebody can have put another one there
+/// under the same id.
+fn still_kept(run: &Run, e: &Engine, id: &ShockId) -> Result<bool, Failure> {
+    let Some(gate) = run.read::<Value>(SHOCK)? else { return Ok(false) };
+    let kept: Option<PolicyShock> = e.store.get(SHOCKS, id.as_str())?;
+    Ok(kept.is_some_and(|s| serde_json::to_value(s).is_ok_and(|s| s == gate["shock"])))
 }
 
 fn read<T: DeserializeOwned>(json: &[u8]) -> Result<T, Failure> {
@@ -104,6 +128,7 @@ fn read<T: DeserializeOwned>(json: &[u8]) -> Result<T, Failure> {
 struct Chain<'e, 'j> {
     engine: &'e mut Engine,
     run: Run,
+    adviser: Option<Adviser<'e>>,
     told: &'e dyn Fn(&str),
     job: &'e Job<'j>,
 }
@@ -122,8 +147,10 @@ impl Chain<'_, '_> {
             self.step(name, "query_bilateral_tension", q, "reading the news of these days")?;
         }
         // What an earlier run has seen going around must not get into this one: it finds out itself.
+        // An agent gets a longer list to choose from.
+        let watch = if self.adviser.is_some() { wish.watch.max(advise::LIST) } else { wish.watch };
         let model = |mode: &str| {
-            let mut q = json!({"shock_id": id, "mode": mode, "dampened": false, "watch": wish.watch});
+            let mut q = json!({"shock_id": id, "mode": mode, "dampened": false, "watch": watch});
             with_table(&mut q, &wish.table);
             q
         };
@@ -132,8 +159,15 @@ impl Chain<'_, '_> {
         let demand: Maybe<ContagionReport> = parsed(demand)?;
         let traced = match &demand {
             Maybe::Known(r) => {
-                let doing = searching(self.engine, &shock, &r.watchlist, wish.period);
-                self.step(TRACE, "trace_flows", search(id, &r.watchlist, wish.period), &doing)?
+                let items = match &mut self.adviser {
+                    Some(a) => {
+                        let codes: Vec<_> = r.watchlist.iter().map(|w| (w.hs_code, w.hs_revision)).collect();
+                        a.choose(&shock, r, wish.watch, &Goods::of(&self.engine.store, &codes)?)?
+                    }
+                    None => r.watchlist.clone(),
+                };
+                let doing = searching(self.engine, &shock, &items, wish.period);
+                self.step(TRACE, "trace_flows", search(id, &items, wish.period), &doing)?
             }
             Maybe::Unknown(_) => {
                 let why = "without the goods that the model names nothing could be searched for";
@@ -241,11 +275,14 @@ pub mod tests {
     use crate::story;
 
     /// A run in the made-up world that was broken off when the evidence had been checked.
-    pub fn checked(e: &Engine, runs: &Path, wish: &Wish) -> Value {
+    pub fn checked(e: &Engine, runs: &Path, wish: &Wish, agent: Option<&str>) -> Value {
         let shock = story::tests::shock();
         e.store.put(SHOCKS, shock.shock_id.as_str(), &shock).unwrap();
         let proposal = serde_json::to_value(&shock).unwrap();
-        let asked = json!({"shock": proposal, "how": wish});
+        let mut asked = json!({"shock": proposal, "how": wish});
+        if let Some(a) = agent {
+            asked["agent"] = json!(a);
+        }
         let mut run = Run::begin(runs, &e.store, &shock.shock_id, true, asked).unwrap();
         let answer = pretty(&json!({"shock": shock, "published": "2025-06-24", "notes": []}));
         run.add(SHOCK, "emit_policy_shock", proposal.clone(), e.store.moment().unwrap(), &answer).unwrap();
@@ -253,7 +290,7 @@ pub mod tests {
     }
 
     fn done(e: &mut Engine, runs: &Path, proposal: &Value, wish: &Wish) -> Run {
-        match with_job(|job| run(e, runs, proposal, wish, &|_| {}, job)).unwrap() {
+        match with_job(|job| run(e, runs, proposal, wish, None, &|_| {}, job)).unwrap() {
             Ended::Done(r) => *r,
             Ended::Refused(why) => panic!("{why}"),
         }
@@ -314,7 +351,7 @@ pub mod tests {
         let runs = d.path().join("runs");
         let mut e = made_up_engine(d.path());
         let wish = Wish::default();
-        let proposal = checked(&e, &runs, &wish);
+        let proposal = checked(&e, &runs, &wish, None);
         let r = done(&mut e, &runs, &proposal, &wish);
         let expected = expected();
         let story = &expected["story"];

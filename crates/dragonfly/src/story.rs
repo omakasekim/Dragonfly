@@ -23,7 +23,7 @@ pub use contagion::{dampened, demand, feedback, feedback_facts, markets, noun, p
 pub use ways::{alert, corridor, discrepancy, sources_of, trace_facts, traced};
 
 /// How many rows of a long table stand in a brief. The files of the run have all of them.
-const ROWS: usize = 10;
+pub const ROWS: usize = 10;
 
 fn text(s: impl Into<String>) -> Span {
     Span::Text(s.into())

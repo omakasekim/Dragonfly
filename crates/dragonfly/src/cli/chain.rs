@@ -9,7 +9,7 @@ use dragonfly_trace::trace::{Corridor, Discrepancy, Traced};
 use serde_json::{Value, json};
 
 use super::out::{self, Ticker, print, print_json, say, show, with_ticker};
-use super::{Here, NO, YES, views};
+use super::{Here, NO, YES, agent, views};
 use crate::brief::{self, Findings};
 use crate::doc::{Block, t};
 use crate::engine::{Answer, Engine};
@@ -18,6 +18,7 @@ use crate::flow::{self, Ended, Wish};
 use crate::goods::Goods;
 use crate::mcp::Job;
 use crate::runs::Run;
+use crate::talk::Answers;
 use crate::tools::{self, SHOCKS, Table};
 use crate::{demo, story, words};
 
@@ -163,8 +164,10 @@ pub fn mirror(here: &Here, q: Value) -> Result<u8, Failure> {
     })
 }
 
-pub fn run(here: &Here, what: &str, wish: &Wish) -> Result<u8, Failure> {
-    let mut e = here.engine("user")?;
+pub fn run(here: &Here, what: &str, wish: &Wish, agent: Option<&str>) -> Result<u8, Failure> {
+    let never = AtomicBool::new(false);
+    let program = agent.map(|name| agent::program(here, Some(name).filter(|n| !n.is_empty()), &never)).transpose()?;
+    let mut e = agent::engine(here, program.as_ref())?;
     // An id can be no path: it has neither a point nor a slash. If there is a file of that name, the shock wins.
     let known = what.parse::<ShockId>().ok().map(|id| tools::shock(&e.store, &id));
     let proposed = match known {
@@ -172,10 +175,17 @@ pub fn run(here: &Here, what: &str, wish: &Wish) -> Result<u8, Failure> {
         Some(Err(why)) if !Path::new(what).is_file() => return Err(Failure(why)),
         _ => from(Path::new(what))?,
     };
-    all_of_it(here, &mut e, &proposed, wish)
+    all_of_it(here, &mut e, &proposed, wish, program.as_ref().map(|p| p as &dyn Answers))
 }
 
-fn all_of_it(here: &Here, e: &mut Engine, proposed: &Value, wish: &Wish) -> Result<u8, Failure> {
+/// Follows a proposed shock to the end and shows what came of it.
+pub fn all_of_it(
+    here: &Here,
+    e: &mut Engine,
+    proposed: &Value,
+    wish: &Wish,
+    agent: Option<&dyn Answers>,
+) -> Result<u8, Failure> {
     let (ticker, never) = (Ticker::new(), AtomicBool::new(false));
     let tell = |what: &str| ticker.tell(what);
     let job = Job::new(&never, &tell);
@@ -183,7 +193,7 @@ fn all_of_it(here: &Here, e: &mut Engine, proposed: &Value, wish: &Wish) -> Resu
         ticker.clear();
         say(step);
     };
-    let ended = flow::run(e, &here.runs, proposed, wish, &told, &job)?;
+    let ended = flow::run(e, &here.runs, proposed, wish, agent, &told, &job)?;
     ticker.clear();
     let run = match ended {
         Ended::Refused(why) => {

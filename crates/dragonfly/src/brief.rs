@@ -12,6 +12,7 @@ use dragonfly_trace::trace::{NO_PROOF, Traced};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use crate::advise::{self, Part};
 use crate::doc::{self, Block, Span, Text, t};
 use crate::facts::Facts;
 use crate::goods::Goods;
@@ -40,6 +41,8 @@ pub struct Findings {
     pub left_supply: Maybe<Feedback>,
     pub goods: Goods,
     pub facts: Facts,
+    /// What an agent has added, if one was asked.
+    pub part: Option<Part>,
 }
 
 /// The result of a step with the name of its file. A step that has not been done is unknown.
@@ -57,6 +60,12 @@ fn step<T: DeserializeOwned>(run: &Run, name: &str) -> Result<(Maybe<T>, String,
         }
     };
     Ok((result, s.file.clone(), v))
+}
+
+/// A file that was written beside the steps. `None` if the run has none.
+fn beside<T: DeserializeOwned>(run: &Run, name: &str) -> Result<Option<T>, Failure> {
+    let read = |bytes: Vec<u8>| serde_json::from_slice(&bytes).map_err(|e| Failure(format!("{name}: {e}")));
+    run.file(name)?.map(read).transpose()
 }
 
 impl Findings {
@@ -98,13 +107,25 @@ impl Findings {
             Ok::<_, Failure>(f)
         };
         let (left, left_supply) = (left(flow::FEEDBACK, flow::DEMAND)?, left(flow::FEEDBACK_SUPPLY, flow::SUPPLY)?);
-        let goods = match run.file(GOODS)? {
-            Some(bytes) => serde_json::from_slice(&bytes).map_err(|e| Failure(format!("{GOODS}: {e}")))?,
-            None => Goods::default(),
-        };
+        let goods = beside(run, GOODS)?.unwrap_or_default();
+        let part = beside(run, advise::FILE)?;
         let checks = serde_json::from_value(gate["checks"].clone()).unwrap_or_default();
         let gate = texts(&gate["notes"]);
-        Ok(Findings { shock, published, checks, gate, news, demand, supply, traced, left, left_supply, goods, facts })
+        Ok(Findings {
+            shock,
+            published,
+            checks,
+            gate,
+            news,
+            demand,
+            supply,
+            traced,
+            left,
+            left_supply,
+            goods,
+            facts,
+            part,
+        })
     }
 
     fn fact(&self, id: &str) -> Span {
@@ -182,6 +203,21 @@ impl Findings {
 
     /// The whole text. `run` says when and with what it was computed.
     pub fn blocks(&self, run: &Run) -> Vec<Block> {
+        let mut out = self.beginning(run);
+        if let Some(p) = &self.part {
+            out.extend(p.blocks(&self.facts, &self.own_text(run)));
+        }
+        out.extend(self.details(run));
+        out
+    }
+
+    /// Everything that the program itself says, as Markdown and without the part of an agent.
+    pub fn own_text(&self, run: &Run) -> String {
+        let all: Vec<Block> = self.beginning(run).into_iter().chain(self.details(run)).collect();
+        doc::markdown(&words::headline(&self.shock), &all)
+    }
+
+    fn beginning(&self, run: &Run) -> Vec<Block> {
         let mut out = Vec::new();
         if run.manifest.made_up {
             out.push(Block::Note(t(
@@ -202,7 +238,11 @@ impl Findings {
         out.push(Block::Heading("In short".into()));
         out.push(Block::List(self.in_short()));
         out.push(Block::Note(t(format!("{NO_PROOF} Nothing here is investment advice."))));
-        out.extend(story::what_happened(&self.shock, self.published, &self.goods));
+        out
+    }
+
+    fn details(&self, run: &Run) -> Vec<Block> {
+        let mut out = story::what_happened(&self.shock, self.published, &self.goods);
         out.extend(story::borne_out(&self.checks));
         out.extend(story::news(&self.news));
         let missing = |title: &str, why: Option<&str>| {

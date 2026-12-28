@@ -1,10 +1,11 @@
 //! `dragonfly doctor`: what is here, what is missing, what it is needed for, and how to get it. It asks no server.
 
-use dragonfly_core::{Store, now};
+use dragonfly_core::{Failure, Store, now};
 use dragonfly_model::{icio, market};
 use dragonfly_sense::gdelt::{self, Stream};
 use serde::{Deserialize, Serialize};
 
+use crate::agents::{Agent, FILE};
 use crate::sync::SOURCES;
 use crate::text::{count, size};
 
@@ -29,7 +30,7 @@ pub struct Finding {
 const ROOM: u64 = 3 << 30;
 
 /// Looks at everything. `opened` is the store, or why it does not open.
-pub fn look(opened: &Result<Store, String>, runs: usize) -> Vec<Finding> {
+pub fn look(opened: &Result<Store, String>, agents: &Result<Vec<Agent>, Failure>, runs: usize) -> Vec<Finding> {
     let mut out = Vec::new();
     let mut add = |state, what: &str, detail: String| out.push(Finding { state, what: what.into(), detail });
     let store = match opened {
@@ -101,6 +102,30 @@ pub fn look(opened: &Result<Store, String>, runs: usize) -> Vec<Finding> {
             Err(e) => add(State::Wrong, what, e.0),
         }
     }
+    match agents {
+        Ok(all) if all.is_empty() => {
+            let detail =
+                format!("none is named, and only dragonfly investigate needs one: see docs/agents.md for {FILE}");
+            add(State::Optional, "agents", detail);
+        }
+        Ok(all) => {
+            for a in all {
+                let what = format!("agent {}", a.name);
+                match (a.program(), a.protection()) {
+                    (None, _) => add(State::Wrong, &what, format!("its program {:?} is not there", a.command[0])),
+                    (Some(p), Ok(by)) => {
+                        add(State::Ok, &what, format!("{}, kept from writing into the store by {by}", p.display()));
+                    }
+                    (Some(p), Err(why)) => {
+                        let detail =
+                            format!("{}, and nothing keeps it from writing into the store: {why}", p.display());
+                        add(State::Optional, &what, detail);
+                    }
+                }
+            }
+        }
+        Err(e) => add(State::Wrong, "agents", e.0.clone()),
+    }
     add(State::Ok, "runs", if runs == 0 { "none yet: try dragonfly demo".into() } else { count(runs, "run") });
     out
 }
@@ -112,14 +137,24 @@ mod tests {
     #[test]
     fn an_empty_store_is_fine_and_a_strange_one_is_not() {
         let d = tempfile::tempdir().unwrap();
-        let all = look(&Store::open(d.path()).map_err(|e| e.0), 0);
+        let look = |agents: &Result<Vec<Agent>, Failure>| look(&Store::open(d.path()).map_err(|e| e.0), agents, 0);
+        let all = look(&Ok(vec![]));
         assert!(all.iter().all(|f| f.state != State::Wrong), "{all:?}");
         let missing: Vec<_> =
             all.iter().filter(|f| f.detail.starts_with("not here")).map(|f| f.what.as_str()).collect();
         assert_eq!(missing.len(), SOURCES.len());
         assert!(all.iter().any(|f| f.detail.contains("run dragonfly sync figaro")));
+        let agent = |command: &str| {
+            let file = format!("[[agent]]\ncommand = [\"{command}\"]");
+            std::fs::write(d.path().join(FILE), file).unwrap();
+            let found = look(&crate::agents::all(d.path())).into_iter().find(|f| f.what.starts_with("agent")).unwrap();
+            (found.state, found.detail)
+        };
+        assert!(matches!(agent("sh"), (State::Ok | State::Optional, detail) if detail.contains("/sh, ")));
+        assert_eq!(agent("no-such-program").0, State::Wrong);
+        assert_eq!(agent("").0, State::Wrong);
         std::fs::write(d.path().join("state.sqlite"), "something else entirely, and long enough to be read").unwrap();
-        let all = look(&Store::open(d.path()).map_err(|e| e.0), 0);
+        let all = look(&Ok(vec![]));
         assert_eq!((all.len(), all[0].state), (1, State::Wrong));
     }
 }
