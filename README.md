@@ -127,6 +127,15 @@ dragonfly run shk_32024r2754_chn_1        # from the evidence to the brief
 The first run asks UN Comtrade some ninety questions, one after the other, which takes fifteen to thirty minutes. Then it says:
 
 ```
+The European Union puts a duty on goods from China
+==================================================
+
+Note: The notice names a rate for each producer, from 7.8 to 35.3 percent, and this shock
+      names none.
+
+Note: Of the goods under 870380 the notice names only some, so what is computed for the whole
+      code is an upper bound.
+
 - Which part of the trade the measure stops is not known here. Output of 10 billion EUR a year hangs
   on all of it.
 - Most exposed: motor vehicles in China, 4.44 billion EUR a year.
