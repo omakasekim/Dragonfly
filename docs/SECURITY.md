@@ -8,7 +8,8 @@ in their way, and where it ends.
 **Get a shock accepted that nothing proves.** An address alone is no evidence. A shock needs the words of an official notice or
 the entry of an official list, with the hash of the document. The program looks them up in the document that it has fetched
 itself from the publisher: the words have to stand there, the goods and the country too. The document has to come from an
-address of that publisher, so a page of somebody else with the right words does not count.
+address of that publisher, so a page of somebody else with the right words does not count. [Evidence](evidence.md) says what is
+looked for, and what is refused although it may be true.
 
 **Bring in a number.** Numbers come out of the tools and never go into them, with two exceptions. The strength of a measure has
 to stand in the evidence, and the share that went around has to have been measured for this shock.

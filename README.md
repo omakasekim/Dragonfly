@@ -71,6 +71,10 @@ their tables beside them.
 - **News.** In 2018 and 2022, 15 of 19 well-known events made the spike that was expected. In 2025 it was 9 of 14, although the rule
   had been improved with these. Of 25 spikes in December 2026 only 11 certainly had to do with the two countries.
   [More](docs/tension-trial/README.md)
+- **Evidence.** All of 96 claims about 40 real notices, most of them false in one way, were judged as expected: 20 accepted, 76
+  refused. But the program and the claims have the same author. 12 of the refused ones may well be true: in most of them the goods are
+  printed as pictures, which the program cannot read. And six mistakes that would have let something wrong through were found
+  later, by other means. [More](docs/gate-trial/README.md)
 - **Loss by a duty.** In three real cases since 2018, 34 of 36 results lie inside of the range. But the range is wide: for the
   American duties on China it went from 13 to 68 % of the trade in 2021 with 28 % as the likely number, and 31 to 35 % were lost.
   The likely number was off by about 9 points in the mean, and for single goods only about half are inside. The plain formula
@@ -174,12 +178,14 @@ or opens an address that the agent names. [docs/agents.md](docs/agents.md) and [
 
 | | |
 |---|---|
+| [News](docs/news.md) | When two countries count as opponents more than usual, and [which events count](docs/channels.md) |
+| [Evidence](docs/evidence.md) | What an official document has to say before a measure counts, and what is refused although it may be true |
 | [Method](docs/method.md) | Every formula, where it comes from, and what it takes for granted |
 | [Sources](docs/sources.md) | Every source, its terms and what is taken from it |
 | [Agents](docs/agents.md) | Naming an agent, what it is asked, what keeps it in check |
 | [MCP](docs/mcp.md) | The seven tools |
 | [Trade data](docs/trade.md) | How corridors, gaps and ways around are found |
-| [Trials](docs/tension-trial/README.md) | News, [duties](docs/trade-trial/README.md), [ways around](docs/roundabout.md), [chance](docs/calibration.md) |
+| [Trials](docs/tension-trial/README.md) | News, [evidence](docs/gate-trial/README.md), [duties](docs/trade-trial/README.md), [ways around](docs/roundabout.md), [chance](docs/calibration.md) |
 | [Security](docs/SECURITY.md) | What is protected, how, and what is not |
 | [Architecture](docs/ARCHITECTURE.md) | The parts, the store, a run |
 | [Changelog](CHANGELOG.md) | What is new |
