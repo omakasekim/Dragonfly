@@ -13,9 +13,16 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+# Linked to the official static library of the same release, never compiled: see scripts/duckdb.sh.
+duckdb = { version = "=1.20001.0", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std", "serde"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
-sha2 = "0.11"
-
-[dev-dependencies]
 serde_json = "1"
+sha2 = "0.11"
+tempfile = "3"
+ureq = { version = "3.6", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] }
+
+[build-dependencies]
+cc = "1"

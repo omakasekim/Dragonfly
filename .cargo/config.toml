@@ -1,0 +1,5 @@
+# DuckDB is not compiled: scripts/duckdb.sh fetches the official static library of the pinned release, checked against its
+# SHA-256, into .duckdb. Whoever has the library elsewhere sets these two variables.
+[env]
+DUCKDB_LIB_DIR = { value = ".duckdb", relative = true }
+DUCKDB_STATIC = "1"

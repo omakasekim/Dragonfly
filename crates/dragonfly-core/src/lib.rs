@@ -15,6 +15,7 @@ mod goods;
 mod number;
 mod provenance;
 mod shock;
+mod store;
 mod time;
 
 pub use alert::{AlertKind, EvasionAlert};
@@ -28,7 +29,10 @@ pub use provenance::{ContentHash, Provenance};
 pub use shock::{
     Channel, Evidence, Flow, Instrument, Magnitude, PolicyShock, Registry, ShockId, TradeDirection, safe_name,
 };
+pub use store::{Audit, Store, Stored, now};
 pub use time::{Month, Period, day};
+// So that every stage speaks to the same version of them.
+pub use {duckdb, jiff, rusqlite};
 
 /// Why something could not be done, in words for the person who asked.
 #[derive(Clone, Debug, PartialEq, Eq)]

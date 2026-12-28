@@ -1,4 +1,5 @@
 target/
+.duckdb/
 .scratch/
 .DS_Store
 dist/
