@@ -5,7 +5,7 @@ use dragonfly_core::{
 };
 use serde_json::{Value, json};
 
-use super::federal;
+use super::{europe, federal};
 
 /// A notice. Its text is written line by line: `# Heading`, `| a | b |` for the rows of a table with the titles of the columns
 /// first, `~ footnote`, `{picture}`, and everything else is a paragraph.
@@ -16,6 +16,28 @@ pub(crate) struct Draft {
     pub later: Vec<Value>,
     /// Whether the President proclaims it.
     pub proclaimed: bool,
+}
+
+/// What the European catalogue answers when it is asked for a made-up act, and the act itself: address and content.
+pub(crate) fn act(celex: &str) -> Vec<(String, String)> {
+    let text = r#"<html xmlns="http://www.w3.org/1999/xhtml"><body><p class="oj-doc-ti">Made up</p>
+        <p class="oj-normal">HAS ADOPTED THIS DECISION:</p><p class="oj-ti-art">Article 1</p>
+        <p class="oj-normal">Nothing is laid down.</p></body></html>"#;
+    let item = format!("https://publications.europa.eu/resource/cellar/{celex}/DOC_1");
+    let [celex_is, title, day, item_is] = [celex, "Made up", "2025-06-24", &item].map(|v| json!({ "value": v }));
+    let row = json!({ "celex": celex_is, "title": title, "published": day, "item": item_is });
+    let json = rows(&[row]);
+    let about = europe::about(&json).expect("the form of the catalogue");
+    vec![(europe::about_request(celex).url, json), (item, text.into()), (europe::later_request(&about).url, rows(&[]))]
+}
+
+/// What it answers if there is no such act.
+pub(crate) fn no_act(celex: &str) -> Vec<(String, String)> {
+    vec![(europe::about_request(celex).url, rows(&[]))]
+}
+
+fn rows(all: &[Value]) -> String {
+    json!({ "results": { "bindings": all } }).to_string()
 }
 
 /// Comes out on the 24th of June 2025, a week before what it lays down begins.

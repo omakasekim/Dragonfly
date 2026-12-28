@@ -522,10 +522,10 @@ With exactly one JSON object, and nothing before or after it. It is one of these
 
 - What you know from elsewhere may tell you where to look, and nothing else. It proves nothing.
 - A spike in the news proves nothing either. Read what the events are about, and then look for the notice.
-- In the journals federal_register and eur_lex you can ask for the number of a notice (2024-21217, 32024R2754), for a
-  code of goods with 4 or 6 digits, or for words of the title. Always give the country at which the measure would be aimed,
-  and for a code or words since and until if the question has a day: notices come out some days or weeks before a measure
-  begins. Words are never a match: take the number of the best notice under related, and ask for it.
+- In the journals federal_register and eur_lex you can ask for the number of a notice (2024-21217, 32024R2754 or 2024/2754),
+  for a code of goods with 4 or 6 digits, or for words of the title. Always give the country at which the measure would be
+  aimed, and for a code or words since and until if the question has a day: notices come out some days or weeks before a
+  measure begins. Words are never a match: take the number of the best notice under related, and ask for it.
 - A notice on all goods of a country names no codes. When you have asked for its number, ask for a code of the goods in
   question as well, with the same country: then the notice gives an offer for that code.
 - In the lists of sanctions you ask for the name of a firm, a person or a ship. A listing says nothing about goods. Propose one

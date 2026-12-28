@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::*;
 use crate::made_up;
-use crate::notices::draft::{Draft, but, notice, party};
+use crate::notices::draft::{Draft, act, but, no_act, notice, party};
 use crate::notices::{by_code, by_words};
 
 const FETCHED: Timestamp = Timestamp::constant(1_751_335_200, 0);
@@ -179,6 +179,25 @@ fn an_order_by_its_name() {
         let a = net.ask(&journal(q));
         assert_eq!(notices_in(&a)[0].number, "2025-99001", "{q}");
     }
+}
+
+/// `2025/1999` does not say whether it is a regulation, a decision or a directive.
+#[test]
+fn an_act_by_its_everyday_number() {
+    let mut net = Net::new(&[]);
+    let none = ["32025R1999", "32025R1998", "32025D1998", "32025L1998"].map(no_act).concat();
+    for (url, content) in [none, act("32025D1999")].concat() {
+        net.serve(&url, &content);
+    }
+    let ask = |q: &str| net.ask(&RegistryQuery::new(q, Registry::EurLex));
+    for q in ["2025/1999", "EU 2025/1999", "32025D1999"] {
+        let a = ask(q);
+        assert_eq!((a.asked_for, a.entity_or_hs_code.as_str()), (AskedFor::Notice, q));
+        assert_eq!(notices_in(&a)[0].number, "32025D1999", "{q}");
+    }
+    let a = ask("2025/1998");
+    assert_eq!(a.asked_for, AskedFor::Notice);
+    assert!(a.r#match.why().unwrap().contains("knows no act with this number"), "{:?}", a.r#match);
 }
 
 /// One measure is one shock, with every sentence that it stands on, and no code is in it that the notice takes out.

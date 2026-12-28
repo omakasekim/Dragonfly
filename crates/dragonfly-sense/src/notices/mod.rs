@@ -230,6 +230,16 @@ pub fn number(registry: Registry, query: &str) -> Option<String> {
     }
 }
 
+/// The numbers that a question can mean: the one that it names, or one for each kind of act if it only has the everyday number of
+/// a European one, such as `2024/2754`.
+pub fn numbers(registry: Registry, query: &str) -> Vec<String> {
+    match number(registry, query) {
+        Some(n) => vec![n],
+        None if registry == Registry::EurLex => europe::everyday(query),
+        None => vec![],
+    }
+}
+
 /// The numbers of later documents come from the journals too, and what is no number must not get into an address.
 fn about_request(registry: Registry, of: &str) -> Result<Request, Failure> {
     if number(registry, of).as_deref() != Some(of) {

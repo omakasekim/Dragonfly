@@ -447,12 +447,20 @@ impl Journal<'_> {
     }
 
     fn ask(&self, q: &str) -> Result<RegistryAnswer, Failure> {
-        let number = match notices::number(self.registry(), q) {
-            Some(n) => Some(n),
-            None => notices::by_citation(self.store, self.fetch, self.registry(), q)?,
-        };
-        if let Some(number) = number {
-            return self.one(&number);
+        let mut numbers = notices::numbers(self.registry(), q);
+        if numbers.is_empty() {
+            numbers.extend(notices::by_citation(self.store, self.fetch, self.registry(), q)?);
+        }
+        if let Some((first, others)) = numbers.split_first() {
+            let there = |a: &Result<RegistryAnswer, Failure>| {
+                a.as_ref().is_ok_and(|a| matches!(a.r#match, Maybe::Known(Some(_))))
+            };
+            let said = self.one(first);
+            if there(&said) {
+                return said;
+            }
+            // If there is none of them, it stays with what was said of the first.
+            return others.iter().map(|n| self.one(n)).find(there).unwrap_or(said);
         }
         match goods(q) {
             Some((code, more)) => self.goods(&code, more),

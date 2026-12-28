@@ -42,7 +42,6 @@ pub(super) fn number(query: &str) -> Option<String> {
     if CELEX.is_match(&upper) {
         return Some(upper);
     }
-    let make = |kind: char, year: &str, n: &str| Some(format!("3{year}{kind}{:0>4}", n));
     let kind = |w: &str| match w.chars().next() {
         Some('d' | 'D') if w.to_ascii_lowercase().starts_with("dir") => 'L',
         Some('d' | 'D') => 'D',
@@ -53,13 +52,35 @@ pub(super) fn number(query: &str) -> Option<String> {
             return Some(c[1].to_ascii_uppercase());
         }
         let c = ELI.captures(&q)?;
-        return make(kind(&c[1]), &c[2], &c[3]);
+        return Some(celex(kind(&c[1]), &c[2], &c[3]));
     }
     let c = NAME.captures(&q)?;
     let kind = c.name("kind").map_or('R', |k| kind(k.as_str()));
     // Until 2014 the number came first, and then the year.
     let (year, n) = if c.name("no").is_some() { (&c["b"], &c["a"]) } else { (&c["a"], &c["b"]) };
-    (year.len() == 4).then(|| make(kind, year, n)).flatten()
+    (year.len() == 4).then(|| celex(kind, year, n))
+}
+
+fn celex(kind: char, year: &str, n: &str) -> String {
+    format!("3{year}{kind}{n:0>4}")
+}
+
+/// What the everyday number of an act can mean, such as `2024/2754` or `EU 833/2014`. It does not say of which kind the act is, so
+/// there is one number for a regulation, one for a decision and one for a directive.
+pub(super) fn everyday(query: &str) -> Vec<String> {
+    let before = |w: &&str| matches!(w.trim_end_matches('.').to_lowercase().as_str(), "eu" | "no" | "nr" | "reg");
+    let words: Vec<&str> = query.split_whitespace().skip_while(before).collect();
+    let Some((a, b)) = (if let [number] = words[..] { number.split_once('/') } else { None }) else { return vec![] };
+    if ![a, b].iter().all(|n| (1..=4).contains(&n.len()) && n.bytes().all(|c| c.is_ascii_digit())) {
+        return vec![];
+    }
+    // Since 2015 the year comes first. Before that it came last.
+    let (year, n) = match (a.parse(), b.parse()) {
+        (Ok(2015..=2099), _) => (a, b),
+        (_, Ok(1950..=2014)) => (b, a),
+        _ => return vec![],
+    };
+    ['R', 'D', 'L'].map(|kind| celex(kind, year, n)).into()
 }
 
 fn ask(source: &str, query: &str) -> Request {
@@ -540,6 +561,36 @@ mod tests {
             ("854231", None),
         ] {
             assert_eq!(number(query).as_deref(), n, "{query}");
+        }
+    }
+
+    #[test]
+    fn the_everyday_number_of_an_act() {
+        let all = |n: &str, year: &str| ["R", "D", "L"].map(|kind| format!("3{year}{kind}{n}")).to_vec();
+        for (query, n) in [
+            ("2024/2754", all("2754", "2024")),
+            ("2018/886", all("0886", "2018")),
+            (" eu 833/2014 ", all("0833", "2014")),
+            ("EU No. 833/2014", all("0833", "2014")),
+            // A year before 2015 comes last, so the first one of these is a number.
+            ("1999/2014", all("1999", "2014")),
+        ] {
+            assert_eq!(everyday(query), n, "{query}");
+            assert!(n.iter().all(|n| number(n).as_ref() == Some(n)), "{query}");
+        }
+        for no in [
+            "2024/2754/EU",
+            "12/34",
+            "24/7",
+            "2024/",
+            "/2754",
+            "2024/27541",
+            "eu",
+            "",
+            "2024/2754 cars",
+            "Reg 2024/2754 Ltd",
+        ] {
+            assert!(everyday(no).is_empty(), "{no}");
         }
     }
 

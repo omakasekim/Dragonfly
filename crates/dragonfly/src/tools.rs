@@ -112,8 +112,8 @@ pub const TOOLS: [Tool; 7] = [
                 &["entity_or_hs_code", "registry"],
                 json!({
                     "entity_or_hs_code": schema::text(
-                        "For a journal: the number of a notice such as 2024-21217 or 32024R2754, a code of goods such as \
-                         854231, or words. For a list: a name as it is written officially, or a number",
+                        "For a journal: the number of a notice such as 2024-21217, 32024R2754 or 2024/2754, a code of goods \
+                         such as 854231, or words. For a list: a name as it is written officially, or a number",
                         ASKED,
                     ),
                     "registry": schema::registry(),
