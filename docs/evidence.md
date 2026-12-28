@@ -89,6 +89,8 @@ closed. Whoever builds on the library can close it altogether (`Rules { blanket:
 - **Not that the measure still applies.** Checked is what a document says on its date. Later documents are shown if the journal
   knows them. Courts, and announcements outside of the journal, are not looked at.
 - **Not that all goods under a code are touched.** Journals name goods with 8 or 10 digits, and the model counts with 6.
+- **Not that no exception in words covers the goods.** "Processors are exempt" names no code. If that stands in the same section as the
+  measure, a note tells it; elsewhere it can be overlooked.
 - **Not that the measure has the effect that is computed.** That is a matter for the [method](method.md).
 
 ## What is refused although it may be true
