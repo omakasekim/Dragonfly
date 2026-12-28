@@ -473,6 +473,10 @@ dependencies = [
  "dragonfly-model",
  "dragonfly-sense",
  "dragonfly-trace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]
