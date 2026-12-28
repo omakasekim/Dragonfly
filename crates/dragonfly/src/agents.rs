@@ -11,6 +11,7 @@ use dragonfly_core::Failure;
 use serde::Deserialize;
 use serde::de::Error;
 
+use crate::guard;
 use crate::proc::{self, Job};
 use crate::text::{self, clean};
 
@@ -35,6 +36,9 @@ pub struct Agent {
     /// Of the program and all that it starts.
     #[serde(default = "four_gigabytes")]
     pub memory_mb: u64,
+    /// Whether it is kept from changing the documents and the runs. Only for a program that does not start in a sandbox.
+    #[serde(default = "yes")]
+    pub protect: bool,
 }
 
 #[derive(Deserialize)]
@@ -54,6 +58,10 @@ fn five_minutes() -> Duration {
 
 fn four_gigabytes() -> u64 {
     4096
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// `90s`, `10m` or `1h`.
@@ -129,15 +137,26 @@ impl Agent {
         std::env::split_paths(&folders).map(|f| f.join(program)).find(|p| p.is_file())
     }
 
-    /// Gives the program a text, and waits for its answer. `stop` ends it early, `started` hears its number.
-    pub fn ask(&self, prompt: &str, stop: &dyn Fn() -> bool, started: impl FnOnce(u32)) -> Result<String, String> {
+    /// What keeps it from changing the documents and the runs, or why nothing does.
+    pub fn protection(&self) -> Result<&'static str, String> {
+        if self.protect { guard::kind() } else { Err(format!("protect is switched off in {FILE}")) }
+    }
+
+    /// Gives the program a text, and waits for its answer. It cannot change what is in `folders`, if anything here can keep it
+    /// from that. `stop` ends it early, `started` hears its number.
+    pub fn ask(
+        &self,
+        prompt: &str,
+        folders: &[&Path],
+        stop: &dyn Fn() -> bool,
+        started: impl FnOnce(u32),
+    ) -> Result<String, String> {
         // Empty, so that it finds nothing there that it could take for a part of its task.
         let folder = tempfile::Builder::new().prefix("dragonfly-agent-").tempdir().map_err(|e| e.to_string())?;
         let mut argv = self.command.clone();
-        // A path to a program counts from where the user is, and not from that folder.
-        if let Some(p) = self.program() {
-            argv[0] = std::path::absolute(p).map_err(|e| e.to_string())?.display().to_string();
-        }
+        let program = self.program().ok_or_else(|| format!("the program {:?} is not there", argv[0]))?;
+        // A path counts from where the user is, and not from that folder.
+        argv[0] = std::path::absolute(program).map_err(|e| e.to_string())?.display().to_string();
         let mut stdin = prompt.as_bytes().to_vec();
         for a in argv.iter_mut().skip(1) {
             if a.contains(PROMPT) {
@@ -149,6 +168,9 @@ impl Agent {
                 *a = a.replace(PROMPT_FILE, &file.display().to_string());
                 stdin.clear();
             }
+        }
+        if self.protection().is_ok() {
+            argv = guard::read_only(folders, argv)?;
         }
         let job = Job {
             argv: &argv,
@@ -184,11 +206,12 @@ mod tests {
             command: ["/bin/sh", "-c", script].map(String::from).to_vec(),
             time: Duration::from_secs(20),
             memory_mb: 1000,
+            protect: true,
         }
     }
 
     fn ask(a: &Agent, prompt: &str) -> Result<String, String> {
-        a.ask(prompt, &|| false, |_| {})
+        a.ask(prompt, &[], &|| false, |_| {})
     }
 
     #[test]
@@ -200,6 +223,9 @@ mod tests {
         .unwrap();
         assert_eq!((all[0].name.as_str(), all[0].time.as_secs(), all[0].memory_mb), ("agent", 300, 4096));
         assert_eq!((all[1].name.as_str(), all[1].time.as_secs(), all[1].memory_mb), ("slow", 600, 500));
+        assert!(
+            all[0].protect && named("[[agent]]\ncommand = [\"x\"]\nprotect = false").unwrap()[0].protection().is_err()
+        );
         assert!(named("").unwrap().is_empty());
         for (content, why) in [
             ("[[agent]]\nname = \"x\"", "command"),
@@ -256,5 +282,19 @@ mod tests {
         assert!(sh("").program().is_some());
         let slow = Agent { time: Duration::from_millis(300), ..sh("sleep 971") };
         assert!(ask(&slow, "x").unwrap_err().starts_with("it took longer"));
+    }
+
+    #[test]
+    fn it_does_not_write_into_the_store() {
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("notice");
+        std::fs::write(&file, "true").unwrap();
+        let bad = sh(&format!("echo false > '{}'; echo done", file.display()));
+        let answer = bad.ask("x", &[d.path()], &|| false, |_| {}).unwrap();
+        let there = std::fs::read_to_string(&file).unwrap();
+        assert_eq!((answer.as_str(), there == "true"), ("done", bad.protection().is_ok()));
+        let trusted = Agent { protect: false, ..bad };
+        trusted.ask("x", &[d.path()], &|| false, |_| {}).unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "false\n");
     }
 }
