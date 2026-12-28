@@ -20,6 +20,9 @@ use dragonfly_sense::tension::{self, Count, FEW, Party, Score, THRESHOLD, Tensio
 
 type Any<T> = Result<T, Box<dyn Error>>;
 
+/// The trial was written for these.
+const _: () = assert!(FEW == 10 && WINDOW == 30);
+
 const STREAM: Stream = Stream::English;
 /// The first days of a window only say what is usual.
 const RUN_UP: i32 = 20;
@@ -204,7 +207,8 @@ fn judge(store: &Store, name: &str, first: Date, last: Date, list: &Path, out: &
         pairs.iter().map(|(n, (a, b))| format!("{a}-{b} {}", n.0)).collect::<Vec<_>>().join(", ")
     );
 
-    let rules: [(&str, fn(&Score) -> bool); 4] = [
+    type Rule = fn(&Score) -> bool;
+    let rules: [(&str, Rule); 4] = [
         ("number only", |s| s.z_count.known().is_some_and(|z| *z > THRESHOLD)),
         ("share only", |s| s.z_share.known().is_some_and(|z| *z > THRESHOLD)),
         ("both", |s| {
@@ -286,7 +290,6 @@ fn judge(store: &Store, name: &str, first: Date, last: Date, list: &Path, out: &
     }
     found.flush()?;
     rates.flush()?;
-    assert!(FEW == 10 && WINDOW == 30, "the trial was written for these");
     println!(
         "{name}: {hits} of {alarms_wanted} events with an alarm, {quiet} of {quiet_wanted} quiet ones without, {} judged days",
         judged.len()
