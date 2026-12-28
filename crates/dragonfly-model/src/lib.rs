@@ -6,6 +6,7 @@ pub mod figaro;
 mod lines;
 pub mod protee;
 mod sector;
+pub mod spread;
 pub mod table;
 #[cfg(test)]
 mod testing;
