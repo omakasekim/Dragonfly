@@ -2,6 +2,7 @@
 
 use dragonfly_core::{Country, Fetch, Hs6, Period, PolicyShock, ShockId, Store};
 use dragonfly_sense::gate;
+use dragonfly_sense::gdelt::Stream;
 use dragonfly_sense::tension::{self, TensionQuery};
 use dragonfly_sense::verify::{self, RegistryQuery};
 use dragonfly_trace::trace::Trace;
@@ -91,7 +92,7 @@ pub const TOOLS: [Tool; 7] = [
         asks: false,
         run: |c, arguments| {
             let q: TensionQuery = parse(arguments)?;
-            tension::query_bilateral_tension(c.store, &q).map(|t| Answer::of(&t)).map_err(|e| e.0)
+            tension::query_bilateral_tension(c.store, &q).map(|t| Answer::of(&t)).map_err(|e| with_remedy(e.0, &q))
         },
     },
     Tool {
@@ -387,6 +388,21 @@ pub const INNER: [Tool; 1] = [Tool {
 }];
 
 /// A tool by its name, those of a run included.
+/// If only the events are missing, how to get them. The days before the judged one, which say what is usual, come along.
+fn with_remedy(why: String, q: &TensionQuery) -> String {
+    const REMEDY: &str = "run dragonfly sync";
+    let source = match q.stream {
+        Stream::English => "gdelt",
+        Stream::Translated => "gdelt_translated",
+    };
+    let until = q.day.map_or(String::new(), |day| format!(" --until {day}"));
+    match why.strip_suffix(REMEDY) {
+        Some(why) => format!("{why}{REMEDY} {source}{until}"),
+        None if why.ends_with("its events are not here") => format!("{why}: {REMEDY} {source}{until}"),
+        None => why,
+    }
+}
+
 pub fn find(name: &str) -> Option<&'static Tool> {
     static ALL: ([Tool; 7], [Tool; 1]) = (TOOLS, INNER);
     ALL.0.iter().chain(&ALL.1).find(|t| t.name == name)

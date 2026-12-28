@@ -286,6 +286,12 @@ pub mod tests {
         let last = log.last().unwrap();
         assert_eq!((last.actor.as_str(), last.action.as_str()), ("test", "call query_bilateral_tension"));
         assert_eq!(last.detail["arguments"]["country_b"], "TKL");
+        // A day of which nothing is here: how to get it, and not only that it is missing.
+        for (stream, source) in [("english", "gdelt"), ("translated", "gdelt_translated")] {
+            let q = json!({"country_a": "USA", "country_b": "TKL", "day": "2021-03-04", "stream": stream});
+            let why = with_job(|job| e.call("query_bilateral_tension", q, job)).unwrap_err();
+            assert!(why.ends_with(&format!("run dragonfly sync {source} --until 2021-03-04")), "{why}");
+        }
     }
 
     #[test]

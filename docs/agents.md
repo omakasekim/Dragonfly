@@ -43,11 +43,12 @@ what it prints counts. Every question is a new process in an empty folder of its
 ## Look for the measure behind the news
 
 ```sh
-dragonfly investigate USA CHN --day 2025-04-10
+dragonfly investigate USA CHN
 dragonfly investigate EU CHN --day 2024-10-30 --about "the duty on electric cars"
 ```
 
-1. The program reads the news of that day, which it has from `dragonfly sync gdelt`.
+1. The program reads the news of that day, or of the last one that is stored. `dragonfly sync` fetches those of the last weeks,
+   and `dragonfly sync gdelt --until 2024-10-31` those of an earlier time.
 2. The agent says what to look up in the journals and lists: a code, a number, some words, a name. The program does it. It makes
    shocks out of the notices that it finds, and the agent can choose one of them, or put one together itself.
 3. The proposal goes to the same check as everybody's. If a word, a code, a rate or a day is not in the official document, it is
