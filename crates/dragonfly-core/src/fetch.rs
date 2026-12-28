@@ -203,6 +203,11 @@ pub enum FetchError {
         url: String,
         retry_after: Option<Duration>,
     },
+    /// Another Dragonfly is asking this server or fetching this document, for longer than we wait. `what` says which of them.
+    Taken {
+        url: String,
+        what: &'static str,
+    },
     TooLarge {
         url: String,
         limit: u64,
@@ -225,6 +230,7 @@ impl FetchError {
             | FetchError::NotFound { url }
             | FetchError::Status { url, .. }
             | FetchError::Busy { url, .. }
+            | FetchError::Taken { url, .. }
             | FetchError::TooLarge { url, .. }
             | FetchError::Offline { url }
             | FetchError::Broken { url, .. } => url,
@@ -242,6 +248,9 @@ impl fmt::Display for FetchError {
                 write!(f, "{url}: the server asks to wait {} seconds", d.as_secs())
             }
             FetchError::Busy { url, retry_after: None } => write!(f, "{url}: the server is busy, try again later"),
+            FetchError::Taken { url, what } => {
+                write!(f, "{url}: another Dragonfly is {what}, and that takes long: try again when it is done")
+            }
             FetchError::TooLarge { url, limit } => write!(f, "{url}: it is larger than {limit} bytes"),
             FetchError::Offline { url } => write!(f, "{url}: it is not stored here, and the network was not asked"),
             FetchError::Broken { url, why } => write!(f, "{url}: {why}"),

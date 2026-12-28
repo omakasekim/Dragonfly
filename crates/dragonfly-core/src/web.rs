@@ -3,13 +3,17 @@
 //! The program calls itself `dragonfly/VERSION` and tells nothing about the user or the computer. It waits as long as a
 //! server asks for, goes on where a download stopped, asks for what it has already only whether it has changed, and takes a
 //! refusal for an answer. Addresses can come from hostile pages, so only public hosts are asked, and only over https.
+//!
+//! Several Dragonflies can share a store. Locked files keep two of them from asking the same host at once, and from fetching
+//! the same document: the second one waits, and then takes what the first one has got.
 
 use std::cell::Cell;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use jiff::fmt::rfc2822;
 use serde::{Deserialize, Serialize};
@@ -28,12 +32,27 @@ pub const USER_AGENT: &str = concat!("dragonfly/", env!("CARGO_PKG_VERSION"));
 const REDIRECTS: usize = 5;
 /// Without a new byte in between.
 const TRIES: u32 = 4;
+/// How often it looks whether another Dragonfly is done.
+const LOOK: Duration = Duration::from_millis(50);
 
 /// What is going on, for whoever waits for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Progress<'p> {
-    Received { url: &'p str, bytes: u64, of: Option<u64> },
-    Waiting { url: &'p str, time: Duration, why: &'p str },
+    Received {
+        url: &'p str,
+        bytes: u64,
+        of: Option<u64>,
+    },
+    Waiting {
+        url: &'p str,
+        time: Duration,
+        why: &'p str,
+    },
+    /// Another Dragonfly is asking this server or fetching this document, as `what` says. Nobody knows for how long.
+    Queued {
+        url: &'p str,
+        what: &'static str,
+    },
 }
 
 type Watch<'s> = Box<dyn Fn(Progress) + 's>;
@@ -91,7 +110,8 @@ impl<'s> Web<'s> {
         self
     }
 
-    /// How long to wait in all for one document because a server asks for it. Five minutes, unless it is set.
+    /// How long to wait in all for one document, because a server asks for it or another Dragonfly is not done. Five minutes,
+    /// unless it is set.
     pub fn patience(mut self, time: Duration) -> Web<'s> {
         self.patience = time;
         self
@@ -129,6 +149,46 @@ impl<'s> Web<'s> {
         }
     }
 
+    /// Locks a file. If another Dragonfly has it, this one waits as long as it has patience.
+    fn lock(&self, file: &File, name: &str, what: &'static str, waited: &Cell<Duration>) -> Result<(), FetchError> {
+        let (begun, before) = (Instant::now(), waited.get());
+        let mut told = false;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(()),
+                Err(TryLockError::WouldBlock) => {}
+                Err(TryLockError::Error(e)) => {
+                    return Err(FetchError::Broken { url: name.into(), why: format!("the store: {e}") });
+                }
+            }
+            if waited.get() >= self.patience {
+                return Err(FetchError::Taken { url: name.into(), what });
+            }
+            if !told && begun.elapsed() >= self.step {
+                self.tell(Progress::Queued { url: name, what });
+                told = true;
+            }
+            std::thread::sleep(LOOK.min(self.step));
+            waited.set(before + begun.elapsed());
+        }
+    }
+
+    /// Keeps everybody else from fetching this document until it is in the store: two would write into the same file. It is
+    /// taken before the turn at the host and never the other way round, so that no two wait for each other.
+    fn alone(&self, name: &str, waited: &Cell<Duration>) -> Result<Alone, FetchError> {
+        let broken = |e: std::io::Error| FetchError::Broken { url: name.into(), why: format!("the store: {e}") };
+        let path = Part::of(self.store, name).lock;
+        loop {
+            let file = OpenOptions::new().write(true).create(true).truncate(false).open(&path).map_err(broken)?;
+            self.lock(&file, name, "fetching this document", waited)?;
+            // Whoever had it has removed it in the end, and by now somebody else may have locked a new one.
+            let ours = file.metadata().map_err(broken)?;
+            if fs::metadata(&path).is_ok_and(|now| (now.dev(), now.ino()) == (ours.dev(), ours.ino())) {
+                return Ok(Alone { _file: file, path });
+            }
+        }
+    }
+
     /// Waits until this host may be asked, and keeps everybody else from asking it.
     fn turn(&self, name: &str, host: &str, pause: Duration, waited: &Cell<Duration>) -> Result<Turn, Stop> {
         let broken =
@@ -137,24 +197,39 @@ impl<'s> Web<'s> {
         fs::create_dir_all(&folder).map_err(broken)?;
         let plain = |c: char| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' };
         let path = folder.join(host.chars().map(plain).collect::<String>());
-        let file = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(broken)?;
-        // Another thread or process is asking it now.
-        file.lock().map_err(broken)?;
-        let mut text = String::new();
-        // Whatever stands there, it is not worth failing for.
-        let _ = (&file).take(64).read_to_string(&mut text);
-        let wait = text.trim().parse::<u64>().map_or(0, |until| until.saturating_sub(millis()));
-        // The clock was set back, if it is more than a day.
-        let wait = Duration::from_millis(if wait > 24 * 3600 * 1000 { 0 } else { wait });
-        if waited.get() + wait > self.patience {
-            return Err(Stop::Final(FetchError::Busy { url: name.into(), retry_after: Some(wait) }));
+        let mut file =
+            OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path).map_err(broken)?;
+        loop {
+            self.lock(&file, name, "asking this server", waited).map_err(Stop::Final)?;
+            let mut text = String::new();
+            // Whatever stands there, it is not worth failing for.
+            let _ = file.seek(SeekFrom::Start(0)).and_then(|_| (&file).take(64).read_to_string(&mut text));
+            let wait = text.trim().parse::<u64>().map_or(0, |until| until.saturating_sub(millis()));
+            // The clock was set back, if it is more than a day.
+            let wait = Duration::from_millis(if wait > 24 * 3600 * 1000 { 0 } else { wait });
+            if wait.is_zero() {
+                return Ok(Turn { file, next: pause });
+            }
+            if waited.get() + wait > self.patience {
+                return Err(Stop::Final(FetchError::Busy { url: name.into(), retry_after: Some(wait) }));
+            }
+            if wait > pause.max(self.step) {
+                self.tell(Progress::Waiting { url: name, time: wait, why: "the server asked for it" });
+            }
+            // The others wait for the same time, and not for this one.
+            file.unlock().map_err(broken)?;
+            std::thread::sleep(wait);
+            waited.set(waited.get() + wait);
         }
-        if wait > pause.max(self.step) {
-            self.tell(Progress::Waiting { url: name, time: wait, why: "the server asked for it" });
-        }
-        std::thread::sleep(wait);
-        waited.set(waited.get() + wait);
-        Ok(Turn { file, next: pause })
+    }
+
+    /// What is stored of it and can be used. What was damaged on the disk comes anew; without the network, whoever reads it
+    /// hears of the damage.
+    fn here(&self, r: &Request, name: &str) -> Result<Option<Stored>, FetchError> {
+        let last = self.store.latest(name).map_err(|e| FetchError::Broken { url: name.into(), why: e.0 })?;
+        Ok(last.filter(|s| {
+            r.sha256.is_none_or(|h| h == s.document.provenance.sha256) && (self.offline || s.document.check().is_ok())
+        }))
     }
 
     /// Sends one question and follows redirections. The answer comes with the turn, which lasts until it is read.
@@ -375,23 +450,24 @@ impl<'s> Web<'s> {
 impl Fetch for Web<'_> {
     fn fetch(&self, r: &Request) -> Result<Document, FetchError> {
         let name = r.name();
-        let stored = self
-            .store
-            .latest(&name)
-            .map_err(|e| FetchError::Broken { url: name.clone(), why: e.0 })?
-            .filter(|s| r.sha256.is_none_or(|h| h == s.document.provenance.sha256));
-        if let Some(s) = &stored
-            && (self.offline || r.is_fresh(s.checked_at, now()))
-        {
-            if s.document.provenance.bytes > r.max_bytes {
-                return Err(FetchError::TooLarge { url: name, limit: r.max_bytes });
-            }
-            return Ok(s.document.clone());
+        let give = |s: &Stored| match s.document.provenance.bytes > r.max_bytes {
+            true => Err(FetchError::TooLarge { url: name.clone(), limit: r.max_bytes }),
+            false => Ok(s.document.clone()),
+        };
+        let before = self.here(r, &name)?;
+        if let Some(s) = before.as_ref().filter(|s| self.offline || r.is_fresh(s.checked_at, now())) {
+            return give(s);
         }
         if self.offline {
             return Err(FetchError::Offline { url: name });
         }
         let waited = Cell::new(Duration::ZERO);
+        let _alone = self.alone(&name, &waited)?;
+        let stored = self.here(r, &name)?;
+        // What another Dragonfly has got since we began to ask is an answer to our question too.
+        if let Some(s) = stored.as_ref().filter(|s| before.as_ref() != Some(s)) {
+            return give(s);
+        }
         let (mut tries, mut most) = (0, 0);
         // A server that sends a byte each time would keep us for ever.
         for _ in 0..50 {
@@ -418,6 +494,19 @@ impl Fetch for Web<'_> {
             }
         }
         Err(FetchError::Broken { url: name, why: "it came in too many small pieces".into() })
+    }
+}
+
+/// The right to fetch a document.
+struct Alone {
+    _file: File,
+    path: PathBuf,
+}
+
+impl Drop for Alone {
+    fn drop(&mut self) {
+        // It is still locked. Whoever waits for it sees that it is gone, and takes a new one.
+        let _ = fs::remove_file(&self.path);
     }
 }
 
@@ -448,6 +537,8 @@ struct Part {
     file: PathBuf,
     /// What tells the server which version of the document it was.
     mark: PathBuf,
+    /// Locked by whoever is fetching it.
+    lock: PathBuf,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -458,8 +549,8 @@ struct Mark {
 impl Part {
     fn of(store: &Store, name: &str) -> Part {
         let hash = ContentHash::of(name.as_bytes());
-        // Two processes that want the same take turns at the host, but the second must not find a half of the first.
-        Part { file: store.partial().join(format!("{hash}.part")), mark: store.partial().join(format!("{hash}.json")) }
+        let path = |end: &str| store.partial().join(format!("{hash}.{end}"));
+        Part { file: path("part"), mark: path("json"), lock: path("lock") }
     }
 
     fn mark(&self, validator: Option<String>) -> std::io::Result<()> {
@@ -704,6 +795,161 @@ mod tests {
 
     fn want(server: &Server) -> Request {
         Request::new("test", format!("{}/doc", server.at), "CC0").pause(Duration::ZERO).fresh_for(Duration::ZERO)
+    }
+
+    /// A server that has one document. It sends it slowly, and a part of it to whoever has the rest already.
+    fn slow(body: Vec<u8>, tag: Option<&'static str>) -> Server {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let seen = asked.clone();
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut head = String::new();
+                let mut lines = BufReader::new(s.try_clone().unwrap());
+                while lines.read_line(&mut head).unwrap() > 2 {}
+                let head = head.to_ascii_lowercase();
+                let from = head.split_once("range: bytes=").and_then(|(_, r)| r.split('-').next()?.parse().ok());
+                seen.lock().unwrap().push(head);
+                let (from, n) = (from.filter(|_| tag.is_some()), body.len());
+                let first = from.unwrap_or(0);
+                let mut answer = match from {
+                    None => "HTTP/1.1 200 OK\r\n".to_string(),
+                    Some(a) => format!("HTTP/1.1 206 Partial Content\r\ncontent-range: bytes {a}-{}/{n}\r\n", n - 1),
+                };
+                answer.extend(tag.map(|t| format!("etag: \"{t}\"\r\n")));
+                answer.push_str(&format!("connection: close\r\ncontent-length: {}\r\n\r\n", n - first));
+                let _ = s.write_all(answer.as_bytes());
+                for piece in body[first..].chunks(20_000) {
+                    std::thread::sleep(Duration::from_millis(10));
+                    if s.write_all(piece).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        Server { at, asked }
+    }
+
+    fn large() -> Vec<u8> {
+        (0..600_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect()
+    }
+
+    /// Several that want the same at the same time, each like a process of its own.
+    #[test]
+    fn the_same_document_for_many_at_once() {
+        let server = slow(large(), Some("v1"));
+        let (d, s) = store();
+        let queued = Mutex::new(0);
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    let own = Store::open(d.path()).unwrap();
+                    let web = Web::make(&own, true).watch(|p| {
+                        if matches!(p, Progress::Queued { what: "fetching this document", .. }) {
+                            *queued.lock().unwrap() += 1;
+                        }
+                    });
+                    start.wait();
+                    let got = web.fetch(&want(&server)).unwrap();
+                    assert!(got.bytes(1 << 20).unwrap() == large(), "the same and whole");
+                });
+            }
+        });
+        assert_eq!(server.asked().len(), 1, "one asks for all of them");
+        assert!(*queued.lock().unwrap() >= 3, "the others are told what they wait for");
+        s.latest(&want(&server).name()).unwrap().unwrap().document.check().unwrap();
+        assert_eq!(fs::read_dir(s.partial()).unwrap().count(), 0, "no lock stays behind");
+        // Whoever asks later asks the server.
+        Web::make(&s, true).fetch(&want(&server)).unwrap();
+        assert_eq!(server.asked().len(), 2);
+    }
+
+    #[test]
+    fn one_that_dies_in_the_middle_leaves_the_rest_to_the_next() {
+        for tag in [Some("v1"), None] {
+            let server = slow(large(), tag);
+            let (d, s) = store();
+            // One that was killed long ago has left its file behind. Nobody has locked it.
+            fs::write(Part::of(&s, &want(&server).name()).lock, "").unwrap();
+            let begun = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                let first = scope.spawn(|| {
+                    let own = Store::open(d.path()).unwrap();
+                    let met = Cell::new(false);
+                    let web = Web::make(&own, true).watch(|p| {
+                        let Progress::Received { bytes, .. } = p else { return };
+                        if !met.replace(true) {
+                            begun.wait();
+                        }
+                        if bytes > 200_000 {
+                            std::panic::resume_unwind(Box::new("killed"));
+                        }
+                    });
+                    web.fetch(&want(&server))
+                });
+                begun.wait();
+                let got = Web::make(&s, true).fetch(&want(&server)).unwrap();
+                assert!(first.join().is_err(), "it was killed");
+                assert!(got.bytes(1 << 20).unwrap() == large(), "the same and whole");
+            });
+            let asked = server.asked();
+            assert_eq!(asked.len(), 2);
+            assert_eq!(asked[1].contains("range: bytes="), tag.is_some(), "{}", asked[1]);
+            assert_eq!(fs::read_dir(s.partial()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn nobody_waits_for_another_one_for_ever() {
+        let server = Server::new(vec![ok("", "before"), ok("", "now")]);
+        let (_d, s) = store();
+        let part = Part::of(&s, &want(&server).name());
+        Web::make(&s, true).fetch(&want(&server)).unwrap();
+        let hosts: Vec<PathBuf> = fs::read_dir(s.root().join("hosts")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(hosts.len(), 1);
+        for (path, wanted) in [(part.lock, "fetching this document"), (hosts[0].clone(), "asking this server")] {
+            let other = File::create(&path).unwrap();
+            other.lock().unwrap();
+            let told = Cell::new(0);
+            let web = Web::make(&s, true).patience(Duration::from_millis(100)).watch(|p| {
+                assert!(matches!(p, Progress::Queued { what, .. } if what == wanted), "{p:?}");
+                told.set(told.get() + 1);
+            });
+            let begun = Instant::now();
+            let e = web.fetch(&want(&server)).unwrap_err();
+            assert!(matches!(e, FetchError::Taken { what, .. } if what == wanted), "{e}");
+            assert!(e.to_string().contains(&format!("another Dragonfly is {wanted}")), "{e}");
+            assert!((100..5000).contains(&begun.elapsed().as_millis()), "{:?}", begun.elapsed());
+            assert_eq!(told.get(), 1, "once is enough");
+        }
+        assert_eq!(server.asked().len(), 1, "nobody has asked in the meantime");
+        assert_eq!(Web::make(&s, true).fetch(&want(&server)).unwrap().bytes(10).unwrap(), b"now");
+    }
+
+    /// The server would say that nothing has changed, and nothing has, but for our own file.
+    #[test]
+    fn what_was_damaged_on_the_disk_comes_anew() {
+        let answer = || ok("etag: \"v1\"\r\n", "25 percent");
+        let server = Server::new(vec![answer(), answer(), answer()]);
+        let (_d, s) = store();
+        let hour = want(&server).fresh_for(Duration::from_secs(3600));
+        let web = Web::make(&s, true);
+        let path = web.fetch(&hour).unwrap().path;
+        for (n, damaged) in ["25 per", "52 percent"].into_iter().enumerate() {
+            fs::remove_file(&path).unwrap();
+            fs::write(&path, damaged).unwrap();
+            let read = Web::make(&s, true).offline().fetch(&hour).and_then(|d| d.bytes(100));
+            assert!(read.is_err(), "without the network it is not used");
+            assert_eq!(web.fetch(&hour).unwrap().bytes(100).unwrap(), b"25 percent");
+            let asked = server.asked();
+            assert_eq!(asked.len(), n + 2);
+            assert!(!asked[n + 1].contains("if-none-match"), "{}", asked[n + 1]);
+        }
+        assert_eq!(web.fetch(&hour).unwrap().path, path);
+        assert_eq!(server.asked().len(), 3, "and then it is fresh again");
     }
 
     #[test]

@@ -15,9 +15,13 @@ use crate::text::{and, line, size};
 /// Says what would come, asks, and fetches it.
 pub fn fetch(store: &Store, wish: &Wish, yes: bool, json: bool) -> Result<u8, Failure> {
     let ticker = Ticker::new();
-    let web = Web::new(store).watch(|p| {
-        if let dragonfly_core::Progress::Waiting { url, time, why } = p {
+    let web = Web::new(store).watch(|p| match p {
+        dragonfly_core::Progress::Received { .. } => {}
+        dragonfly_core::Progress::Waiting { url, time, why } => {
             ticker.tell(&format!("waiting {} s for {url}: {why}", time.as_secs().max(1)));
+        }
+        dragonfly_core::Progress::Queued { url, what } => {
+            ticker.tell(&format!("waiting for {url}: another Dragonfly is {what}"));
         }
     });
     ticker.tell("asking what there is and how large it is");
@@ -50,6 +54,9 @@ pub fn fetch(store: &Store, wish: &Wish, yes: bool, json: bool) -> Result<u8, Fa
             }
             dragonfly_core::Progress::Waiting { url, time, why } => {
                 ticker.tell(&format!("{name}: waiting {} s for {}: {why}", time.as_secs().max(1), from(url)));
+            }
+            dragonfly_core::Progress::Queued { url, what } => {
+                ticker.tell(&format!("{name}: waiting for {}: another Dragonfly is {what}", from(url)));
             }
         });
         let came = o.take(store, &web, &|what| ticker.tell(&format!("{name}: {what}")));

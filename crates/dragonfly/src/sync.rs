@@ -135,10 +135,12 @@ fn offer(store: &Store, fetch: &dyn Fetch, size_of: &SizeOf, wish: &Wish, s: &So
     files(store, what, requests, bytes)
 }
 
-/// When the answer to a question was last looked at, and whether it is still as good as a new one.
+/// When the answer to a question was last looked at, and whether it is still as good as a new one. One that was damaged on
+/// the disk is not.
 fn there(store: &Store, r: &Request) -> Result<(Option<Timestamp>, bool), Failure> {
-    let at = store.latest(&r.name())?.map(|s| s.checked_at);
-    Ok((at, at.is_some_and(|at| r.is_fresh(at, now()))))
+    let last = store.latest(&r.name())?;
+    let good = last.as_ref().is_some_and(|s| r.is_fresh(s.checked_at, now()) && s.document.check().is_ok());
+    Ok((last.map(|s| s.checked_at), good))
 }
 
 fn host(r: &Request) -> String {
@@ -166,7 +168,7 @@ fn files(store: &Store, what: String, requests: Vec<Request>, bytes: u64) -> Res
 fn raw_materials(store: &Store) -> Result<Offer, Failure> {
     let page = prices::page_request();
     let (stored, good) = there(store, &page)?;
-    let here = good && store.documents_of(prices::SOURCE)?.iter().any(prices::is_workbook);
+    let here = good && store.documents_of(prices::SOURCE)?.iter().any(|d| prices::is_workbook(d) && d.check().is_ok());
     let planned = Planned {
         source: prices::SOURCE.into(),
         what: "some 70 prices of raw materials, month by month since 1960".into(),
@@ -361,7 +363,20 @@ mod tests {
         assert!(again[0].is_here() && !again[1].is_here());
         take("protee");
         // The made-up world was fetched on a day of its own, and this file never changes.
-        assert!(all(&store, &world, &size_of, &["protee"])[0].is_here());
+        let here = || all(&store, &world, &size_of, &["protee"])[0].is_here();
+        assert!(here());
+        // But it can be damaged on the disk. `dragonfly doctor` sends whoever finds that here.
+        let file = store.latest(&protee::request().name()).unwrap().unwrap().document;
+        let whole = file.bytes(1 << 20).unwrap();
+        let mut other = whole.clone();
+        other[whole.len() / 2] ^= 1;
+        for damaged in [&other[..], &whole[..whole.len() / 2]] {
+            std::fs::remove_file(&file.path).unwrap();
+            std::fs::write(&file.path, damaged).unwrap();
+            assert!(!here(), "it is offered again");
+        }
+        take("protee");
+        assert!(here() && file.check().is_ok());
     }
 
     #[test]

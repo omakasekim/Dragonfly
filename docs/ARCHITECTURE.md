@@ -45,7 +45,7 @@ A folder with four parts:
 
 | Part | What is in it |
 | --- | --- |
-| `documents/` | Every document that was ever fetched, under the SHA-256 of its content. Nothing is changed or replaced |
+| `documents/` | Every document that was ever fetched, under the SHA-256 of its content. None is ever changed. If the disk has damaged one, it counts as not there and is fetched again |
 | `state.sqlite` | Which address gave which document when and under which licence, the measures that `dragonfly find` has shown, the accepted shocks, and the audit log |
 | `dragonfly.duckdb` | Tables made from the documents. They can be thrown away and made again |
 | `solved/` | Solved input-output tables, for the same reason |
@@ -56,10 +56,14 @@ Every line of the audit log has the hash of the line before it. `dragonfly docto
 
 `dragonfly-core::fetch` is the only part that talks to the network. It asks a host one question at a time, waits as long as the
 server says, goes on where a download was broken off, stops at a size limit, and compares the checksum where the publisher gives
-one. It calls itself `dragonfly/VERSION` with the address of this repository, and says nothing about you. Everything that would
-be large comes with `dragonfly sync` only, which first says from whom, how much and under which licence. Looking something up in
-a journal or a list, and the tools of stage 3, put small questions to the publishers when they are used; `--offline` forbids
-even that.
+one. It calls itself `dragonfly/VERSION`, and says nothing about you. Everything that would be large comes with `dragonfly sync`
+only, which first says from whom, how much and under which licence. Looking something up in a journal or a list, and the tools of
+stage 3, put small questions to the publishers when they are used; `--offline` forbids even that.
+
+Several Dragonflies can share a store, such as a command of yours beside the MCP server of an agent. Locked files see to it that
+only one of them asks a host at a time, and that a document is fetched only once: the second one waits, says so, and takes what
+the first one has got. If that takes more than five minutes, it gives up and says why. If the first one is killed, the second one
+goes on where it stopped.
 
 ## Runs
 

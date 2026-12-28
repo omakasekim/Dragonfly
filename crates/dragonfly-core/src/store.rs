@@ -283,13 +283,16 @@ impl Store {
         etag: Option<&str>,
         total: Option<u64>,
     ) -> Result<Document, Failure> {
-        let there = self.document_path(&provenance.sha256);
-        // Nothing is written into the store behind this one.
-        let to = if there.exists() { there } else { document_in(&self.root, &provenance.sha256) };
-        let folder = to.parent().expect("it has one");
-        if to.exists() {
+        let hash = &provenance.sha256;
+        let whole = |p: &Path| File::open(p).and_then(ContentHash::of_reader).is_ok_and(|(h, _)| h == *hash);
+        let there = self.document_path(hash);
+        let to = if whole(&there) {
             fs::remove_file(file).map_err(at(file))?;
+            there
         } else {
+            // It is new, or takes the place of one that was damaged. Nothing is written into the store behind this one.
+            let to = document_in(&self.root, hash);
+            let folder = to.parent().expect("it has one");
             fs::create_dir_all(folder).map_err(at(folder))?;
             let f = File::open(file).map_err(at(file))?;
             if self.lasting {
@@ -302,7 +305,8 @@ impl Store {
             if self.lasting {
                 File::open(folder).and_then(|d| d.sync_all()).map_err(at(folder))?;
             }
-        }
+            to
+        };
         self.state
             .execute(
                 "insert into document (source, url, fetched_at, last_modified, sha256, bytes, licence, etag, total, checked_at)
@@ -375,10 +379,11 @@ impl Store {
         rows.map(|r| r.map_err(say)?).collect()
     }
 
-    /// The last answer to an address, if its file is still there.
+    /// The last answer to an address, if its file is still there and as large as it was.
     pub fn latest(&self, url: &str) -> Result<Option<Stored>, Failure> {
         let found = self.documents("where url = ?1 order by id desc limit 1", url)?.pop();
-        Ok(found.filter(|s| s.document.path.is_file()))
+        let there = |d: &Document| fs::metadata(&d.path).is_ok_and(|m| m.is_file() && m.len() == d.provenance.bytes);
+        Ok(found.filter(|s| there(&s.document)))
     }
 
     /// The document with this content, if Dragonfly has fetched it: with the address under which it did so first.
@@ -523,7 +528,7 @@ fn link(before: &str, n: i64, at: &str, actor: &str, action: &str, detail: &str)
 }
 
 /// A stored document and what the fetcher has to know about it.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Stored {
     pub document: Document,
     pub etag: Option<String>,
@@ -608,6 +613,13 @@ mod tests {
         fs::remove_file(&a.path).unwrap();
         fs::write(&a.path, b"52 percent").unwrap();
         assert!(s.document(&a.provenance.sha256).unwrap().unwrap().bytes(100).is_err());
+        // The same content comes again. It is not thrown away for the damaged file that lies in its place.
+        s.keep_bytes(b"25 percent", "test", "https://example.org/b", "CC0").unwrap();
+        assert_eq!(s.latest("https://example.org/a").unwrap().unwrap().document.bytes(100).unwrap(), b"25 percent");
+        // Half of a document is none.
+        fs::remove_file(&a.path).unwrap();
+        fs::write(&a.path, b"25 pe").unwrap();
+        assert!(s.latest("https://example.org/a").unwrap().is_none());
         fs::remove_file(&a.path).unwrap();
         assert!(s.document(&a.provenance.sha256).unwrap().is_none());
     }

@@ -95,6 +95,9 @@ impl Engine {
                     dragonfly_core::Progress::Waiting { url, time, why } => {
                         job.tell(&format!("waiting {} s for {}: {why}", time.as_secs().max(1), host(url)));
                     }
+                    dragonfly_core::Progress::Queued { url, what } => {
+                        job.tell(&format!("waiting for {}: another Dragonfly is {what}", host(url)));
+                    }
                 });
                 step(&web)
             }
