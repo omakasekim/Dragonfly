@@ -10,7 +10,7 @@ use dragonfly_model::protee::{self, Elasticities};
 use dragonfly_model::rates::{self, Rates};
 use dragonfly_model::{baci, figaro, sources};
 use dragonfly_sense::gdelt::{self, Listing, Stream};
-use dragonfly_sense::registry;
+use dragonfly_sense::registry::{self, Edition};
 
 use crate::format::number;
 use crate::text::{and, count, size};
@@ -190,12 +190,19 @@ fn events(store: &Store, fetch: &dyn Fetch, stream: Stream, wish: &Wish) -> Resu
 
 fn list(store: &Store, size_of: &SizeOf, registry: Registry, request: &Request) -> Result<Offer, Failure> {
     let (stored, here) = there(store, request)?;
+    let bytes = match (here, size_of(request), registry) {
+        (true, ..) => Maybe::Known(0),
+        // The American server does not say it.
+        (_, Maybe::Unknown(_), Registry::OfacSdn) => Maybe::Known(29_700_000),
+        (_, Maybe::Unknown(_), Registry::OfacConsolidated) => Maybe::Known(1_100_000),
+        (_, said, _) => said,
+    };
     let planned = Planned {
         source: registry::source(registry).into(),
         what: "the edition of today".into(),
         host: host(request),
         licence: request.licence.clone(),
-        bytes: if here { Maybe::Known(0) } else { size_of(request) },
+        bytes,
         questions: u64::from(!here),
         stored,
     };
@@ -220,12 +227,7 @@ impl Offer {
     /// Fetches it, and says in a sentence what came. `told` hears how far it is.
     pub fn take(&self, store: &Store, fetch: &dyn Fetch, told: &dyn Fn(String)) -> Result<String, Failure> {
         match &self.work {
-            Work::List(r, _) => {
-                let e = registry::sync(fetch, *r)?;
-                let day =
-                    e.published.known().map_or("without a date".into(), |d| format!("of {}", crate::words::day(*d)));
-                Ok(format!("the edition {day} with {} entries", number(e.entries as f64, 12)))
-            }
+            Work::List(r, _) => Ok(edition(&registry::sync(fetch, *r)?)),
             Work::Files { all, missing } => {
                 let mut bytes = 0;
                 for r in missing {
@@ -266,6 +268,28 @@ impl Offer {
     }
 }
 
+fn edition(e: &Edition) -> String {
+    let day = e.published.known().map_or("without a date".into(), |d| format!("of {}", crate::words::day(*d)));
+    format!("the edition {day} with {} entries", number(e.entries as f64, 12))
+}
+
+/// What is stored of a source, and since when: read, and not only counted. `None` if there is nothing to compute with, even if
+/// a page on the way to it is there.
+pub fn stored(store: &Store, source: &str) -> Result<Option<(String, Timestamp)>, Failure> {
+    if let Some(r) = Registry::ALL.into_iter().find(|r| registry::source(*r) == source) {
+        return Ok(registry::newest(store, r)?.map(|(_, e)| (edition(&e), e.fetched_at)));
+    }
+    let mut files = store.documents_of(source)?;
+    match source {
+        // The answer to the question which years there are has the same source.
+        figaro::SOURCE => files.retain(|d| !d.provenance.url.contains("/dataflow/")),
+        prices::SOURCE => files.retain(prices::is_workbook),
+        _ => {}
+    }
+    let Some(last) = files.iter().map(|d| d.provenance.fetched_at).max() else { return Ok(None) };
+    Ok(Some((look(source, &files)?, last)))
+}
+
 /// Whether what came is what it should be, and what there is in it. A file that cannot be read shall be noticed now, and not
 /// on the day on which it is needed.
 fn look(source: &str, files: &[Document]) -> Result<String, Failure> {
@@ -276,7 +300,11 @@ fn look(source: &str, files: &[Document]) -> Result<String, Failure> {
     };
     let first = files.first().ok_or("nothing came")?;
     match source {
-        figaro::SOURCE => years(figaro::years(first)?),
+        // One file for some years, and the next one for later ones.
+        figaro::SOURCE => {
+            let each: Result<Vec<String>, Failure> = files.iter().map(|d| years(figaro::years(d)?)).collect();
+            Ok(and(&each?))
+        }
         baci::SOURCE => years(baci::years(first)?),
         protee::SOURCE => Elasticities::read(first).map(|_| "it can be read".into()),
         rates::SOURCE => Rates::read(first).map(|_| "it can be read".into()),

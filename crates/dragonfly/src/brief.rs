@@ -206,16 +206,18 @@ impl Findings {
     /// The whole text. `run` says when and with what it was computed.
     pub fn blocks(&self, run: &Run) -> Vec<Block> {
         let mut out = self.beginning(run);
+        out.extend(self.details());
+        // What was found comes first, and what somebody makes of it after that.
         if let Some(p) = &self.part {
             out.extend(p.blocks(&self.facts, &self.own_text(run)));
         }
-        out.extend(self.details(run));
+        out.extend(self.end(run));
         out
     }
 
     /// Everything that the program itself says, as Markdown and without the part of an agent.
     pub fn own_text(&self, run: &Run) -> String {
-        let all: Vec<Block> = self.beginning(run).into_iter().chain(self.details(run)).collect();
+        let all: Vec<Block> = self.beginning(run).into_iter().chain(self.details()).chain(self.end(run)).collect();
         doc::markdown(&words::headline(&self.shock), &all)
     }
 
@@ -243,7 +245,7 @@ impl Findings {
         out
     }
 
-    fn details(&self, run: &Run) -> Vec<Block> {
+    fn details(&self) -> Vec<Block> {
         let mut out = story::what_happened(&self.shock, self.published, &self.goods);
         out.extend(story::borne_out(&self.checks));
         out.extend(story::news(&self.news));
@@ -272,7 +274,11 @@ impl Findings {
             (a, b) => story::feedback(a.known(), b.known(), &self.facts),
         });
         out.extend(self.demand.known().map(story::markets).unwrap_or_default());
-        out.extend(self.unknowns());
+        out
+    }
+
+    fn end(&self, run: &Run) -> Vec<Block> {
+        let mut out = self.unknowns();
         out.extend(story::sources(&run.manifest.inputs));
         out.extend(checked(run));
         out

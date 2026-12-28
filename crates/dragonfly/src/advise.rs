@@ -13,11 +13,11 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::doc::{Block, Span, Text, t};
-use crate::facts::Facts;
+use crate::doc::{Block, Span, Table, Text, t};
+use crate::facts::{Fact, Facts};
 use crate::format::{maybe, money, number, percent};
 use crate::goods::Goods;
-use crate::prose::{self, Known};
+use crate::prose::{self, Known, NUMBERS_AT_ONCE, WORDS};
 use crate::runs::Run;
 use crate::talk::{Answers, Talk, fenced, object};
 use crate::text::{and, count, line};
@@ -374,18 +374,23 @@ fn question(facts: &Facts, deep: &[(String, &Impact)], brief: &str) -> String {
     };
     let head = format!(
         "You write for Dragonfly, a program that follows what a trade measure does. It has computed everything and written the \
-         brief below. You add what the numbers mean, for somebody who knows the economy and has two minutes.\n\n\
+         brief below. You add what the numbers mean, for somebody who reads the news, has never seen an input-output table, and \
+         has two minutes.\n\n\
          # How to answer\n\n\
          With exactly one JSON object, and nothing before or after it:\n\
          {{\"paragraphs\": [\"...\"], \"further\": [{{\"industry\": \"demand.XXX_YYY\", \"text\": \"...\"}}]}}\n\n\
          1 to {PARAGRAPHS} paragraphs of 2 to 4 sentences: what is surprising, how the parts hang together, what one should \
          not read into the numbers. Do not repeat the brief. {further}\n\n\
+         Write as you would tell it to a friend: who buys less from whom, who notices it next, and why. One thought in a \
+         sentence, everyday words, and only the numbers that carry the thought. Not like this: the forward link exposure \
+         embeds less domestic value added relative to gross output.\n\n\
          # What a program checks in every text\n\n\
          - Numbers stand only as {{{{name}}}}, with a name from the list below. The program puts the number there, with its unit \
          and its range. Write: The suppliers lose {{{{demand.total}}}} of output.\n\
-         - Every text has at least one of them. No digit, no number in words (three, half, twice, doubled), no percent, \
+         - A sentence has at most {WORDS} words and {NUMBERS_AT_ONCE} numbers.\n\
+         - Every text has at least one number. No digit, no number in words (three, half, twice, doubled), no percent, \
          no sign such as % or $, no month and no year, also not in words. Do not write a unit after a number, nor over, \
-         under, nearly or up to before one.\n\
+         under, than, nearly or up to before one.\n\
          - Countries and industries stand as in the brief. No other names: no firms, no persons, no other countries, no sources.\n\
          - Plain English sentences without any markup, quotes from elsewhere, addresses or abbreviations with points.\n\
          - Nobody is accused: an unusual flow is no proof that anybody broke a law. No advice on investments.\n\
@@ -410,10 +415,17 @@ impl Part {
     pub fn blocks(&self, facts: &Facts, brief: &str) -> Vec<Block> {
         let known = Known::new(facts, [brief]);
         let agent = line(&self.agent, 40);
-        let mut left_out = 0;
+        let (mut left_out, mut shown) = (0, Vec::<String>::new());
         let mut check = |raw: &str| -> Option<Text> {
             let read = prose::read(raw, &known).ok();
             left_out += usize::from(read.is_none());
+            if read.is_some() {
+                for id in prose::numbers_in(raw) {
+                    if !shown.iter().any(|s| s == id) {
+                        shown.push(id.into());
+                    }
+                }
+            }
             read
         };
         let paragraphs: Vec<Text> = self.paragraphs.iter().filter_map(|p| check(p)).collect();
@@ -459,6 +471,16 @@ impl Part {
         if left_out > 0 {
             let n = count(left_out, "text");
             out.push(Block::Paragraph(t(format!("Left out: {n} of {agent} that did not pass the check."))));
+        }
+        let named: Vec<&Fact> = shown.iter().filter_map(|id| facts.get(id)).collect();
+        if !named.is_empty() {
+            // Whoever has written the sentences could have taken a number for something else.
+            out.push(Block::Smaller("What Dragonfly calls the numbers in it".into()));
+            out.push(Block::Table(Table {
+                head: ["What it is", "Number"].map(String::from).to_vec(),
+                rows: named.iter().map(|f| vec![words::capital(&f.what), f.text.clone()]).collect(),
+                left: 1,
+            }));
         }
         out
     }
@@ -531,7 +553,14 @@ mod tests {
         assert_eq!((part.also.len(), part.also[0].added, part.asked), (1, true, 4));
         assert_eq!(part.missing, Vec::<String>::new());
         let md = text(&r, brief::BRIEF);
-        assert!(md.contains("## What an agent makes of it"), "{md}");
+        let (found, says) = md.split_once("## What an agent makes of it").expect("the agent has its part");
+        assert!(found.contains("## What is left of the loss"), "after everything that was found");
+        assert!(
+            says.contains(
+                "| Lost output of all industries of the suppliers together | 118 million EUR (82.1 to 280) |"
+            ),
+            "{says}"
+        );
         let said = md.lines().find(|l| l.starts_with("The duty costs the suppliers")).unwrap();
         assert!(said.contains("million EUR") && said.contains('%'), "the program has put in the numbers: {said}");
         assert!(md.contains("At the wish of script, the trade in 854232"), "{md}");

@@ -16,7 +16,10 @@ use crate::facts::{Facts, valid_id};
 use crate::text::line;
 
 /// Of one paragraph, in characters.
-pub const MAX: usize = 1200;
+pub const MAX: usize = 1000;
+/// Of one sentence, in words, and how many numbers it can have. More than that nobody takes in at once.
+pub const WORDS: usize = 35;
+pub const NUMBERS_AT_ONCE: usize = 2;
 /// Reasons that are told at once.
 const REASONS: usize = 12;
 
@@ -98,6 +101,8 @@ enum Token<'t> {
     Fact,
     /// Anything between two words that is more than a space or a hyphen: they do not belong together.
     Break,
+    /// Of a sentence.
+    End,
 }
 
 /// One paragraph with its numbers put in, or everything that is wrong with it.
@@ -142,10 +147,24 @@ pub fn read(text: &str, known: &Known) -> Result<Text, Vec<String>> {
         rest = after;
     }
     check(&tokens, known, &mut wrong);
+    easy(&tokens, &mut wrong);
     if facts == 0 {
         wrong.add("it stands on no number of the run: every paragraph has to have at least one, as {{name}}".into());
     }
     if wrong.0.is_empty() { Ok(out) } else { Err(wrong.0) }
+}
+
+/// The names of the numbers in such a text, each once.
+pub fn numbers_in(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = vec![];
+    for part in text.split("{{").skip(1) {
+        if let Some((id, _)) = part.split_once("}}")
+            && !out.contains(&id.trim())
+        {
+            out.push(id.trim());
+        }
+    }
+    out
 }
 
 #[derive(Default)]
@@ -214,11 +233,11 @@ fn words<'t>(s: &'t str, begins: &mut bool, out: &mut Vec<Token<'t>>) {
             continue;
         }
         let c = rest.chars().next().expect("there is one more");
-        match c {
-            '.' | '!' | '?' | ':' => *begins = true,
-            _ => {}
-        }
-        if !(c == ' ' || hyphen(c) || matches!(c, '\'' | '’')) && !matches!(out.last(), Some(Token::Break)) {
+        let end = matches!(c, '.' | '!' | '?');
+        *begins |= end || c == ':';
+        if end {
+            out.push(Token::End);
+        } else if !(c == ' ' || hyphen(c) || matches!(c, '\'' | '’')) && !matches!(out.last(), Some(Token::Break)) {
             out.push(Token::Break);
         }
         from += c.len_utf8();
@@ -252,7 +271,7 @@ fn check(tokens: &[Token], known: &Known, wrong: &mut Reasons) {
                 }
                 continue;
             }
-            Token::Break => continue,
+            Token::Break | Token::End => continue,
         };
         let low = w.to_lowercase();
         let number = match low.as_str() {
@@ -285,6 +304,29 @@ fn check(tokens: &[Token], known: &Known, wrong: &mut Reasons) {
         } else if unknown_name(w, begins, &tokens[i..], known) {
             wrong.add(format!(
                 "“{w}” does not occur in this run: write names as the run writes them, and bring in none from elsewhere"
+            ));
+        }
+    }
+}
+
+/// A sentence that is right and that nobody can follow helps nobody.
+fn easy(tokens: &[Token], wrong: &mut Reasons) {
+    for one in tokens.split(|t| matches!(t, Token::End)) {
+        let words: Vec<&str> =
+            one.iter().filter_map(|t| if let Token::Word(w, _) = t { Some(*w) } else { None }).collect();
+        let numbers = one.iter().filter(|t| matches!(t, Token::Fact)).count();
+        let begin = || words.iter().take(5).copied().collect::<Vec<_>>().join(" ");
+        if words.len() > WORDS {
+            wrong.add(format!(
+                "the sentence “{} …” has {} words, and at most {WORDS} are allowed: say it in two",
+                begin(),
+                words.len()
+            ));
+        }
+        if numbers > NUMBERS_AT_ONCE {
+            wrong.add(format!(
+                "the sentence “{} …” has {numbers} numbers, and at most {NUMBERS_AT_ONCE} are allowed",
+                begin()
             ));
         }
     }
@@ -494,6 +536,21 @@ mod tests {
         ] {
             assert!(!problems(s).is_empty(), "{s}");
         }
+    }
+
+    #[test]
+    fn nobody_has_to_read_a_sentence_twice() {
+        let long = format!("It loses {}{{{{demand.total}}}}.", "and loses ".repeat(17));
+        assert!(problems(&long)[0].contains("“It loses and loses and …” has 36 words"), "{:?}", problems(&long));
+        assert!(problems(&long.replacen("and ", "", 1)).is_empty(), "35 are allowed");
+        let numbers = "It loses {{demand.total}} and {{trace.absorption}} and {{demand.total}} again.";
+        assert!(problems(numbers)[0].contains("has 3 numbers"));
+        assert!(
+            problems("It loses {{demand.total}}. And {{trace.absorption}}? {{demand.total}} and {{demand.total}}!")
+                .is_empty()
+        );
+        assert_eq!(numbers_in(numbers), ["demand.total", "trace.absorption"]);
+        assert_eq!(numbers_in("a }} b {{ c"), Vec::<&str>::new());
     }
 
     #[test]

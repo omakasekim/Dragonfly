@@ -90,11 +90,11 @@ fn offered(all: &[sync::Offered]) -> Vec<Block> {
     })];
     if known > 0 {
         let and = if there().any(|o| !o.is_here() && o.planned.bytes.known().is_none()) {
-            ", and what is not said"
+            ", and what the server does not say"
         } else {
             ""
         };
-        out.push(Block::Paragraph(t(format!("Together {}{and}.", size(known)))));
+        out.push(Block::Paragraph(t(format!("Together about {}{and}.", size(known)))));
     }
     out.push(Block::List(there().map(|o| t(format!("{}: {}", o.planned.source, o.planned.licence))).collect()));
     out

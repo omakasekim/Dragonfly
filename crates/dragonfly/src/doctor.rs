@@ -6,7 +6,7 @@ use dragonfly_sense::gdelt::{self, Stream};
 use serde::{Deserialize, Serialize};
 
 use crate::agents::{Agent, FILE};
-use crate::sync::SOURCES;
+use crate::sync::{self, SOURCES};
 use crate::text::{count, size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,7 +54,10 @@ pub fn look(opened: &Result<Store, String>, agents: &Result<Vec<Agent>, Failure>
         }
     }
     match store.audit_log(i64::MAX, 0).and_then(|_| store.moment()) {
-        Ok(m) => add(State::Ok, "log", format!("whole, {} documents and {} records so far", m.documents, m.records)),
+        Ok(m) => add(State::Ok, "log", {
+            let many = |n: i64, what| count(usize::try_from(n).unwrap_or(0), what);
+            format!("whole, with {} and {} so far", many(m.documents, "document"), many(m.records, "record"))
+        }),
         Err(e) => add(State::Wrong, "log", e.0),
     }
     match store.tables() {
@@ -78,20 +81,18 @@ pub fn look(opened: &Result<Store, String>, agents: &Result<Vec<Agent>, Failure>
             }
             continue;
         }
-        match store.documents_of(s.name) {
-            Ok(d) if d.is_empty() => add(state, &what, format!("not here: {}. To get it, {get}", s.about)),
-            Ok(d) => {
-                let bytes = d.iter().map(|d| d.provenance.bytes).sum();
-                let last = d.iter().map(|d| d.provenance.fetched_at).max().unwrap_or_else(now);
-                let days = (now().as_second() - last.as_second()) / 86_400;
+        match sync::stored(store, s.name) {
+            Ok(None) => add(state, &what, format!("not here: {}. To get it, {get}", s.about)),
+            Ok(Some((has, fetched))) => {
+                let days = (now().as_second() - fetched.as_second()) / 86_400;
                 let age = match days {
                     ..=0 => "today".to_string(),
                     1 => "yesterday".into(),
                     n => format!("{n} days ago"),
                 };
-                add(State::Ok, &what, format!("{}, {}, fetched {age}", count(d.len(), "document"), size(bytes)));
+                add(State::Ok, &what, format!("{has}, fetched {age}"));
             }
-            Err(e) => add(State::Wrong, &what, e.0),
+            Err(e) => add(State::Wrong, &what, format!("{}. To get it again, {get}", e.0.trim_end_matches('.'))),
         }
     }
     // Files of one's own are nothing that anybody misses.
@@ -132,7 +133,43 @@ pub fn look(opened: &Result<Store, String>, agents: &Result<Vec<Agent>, Failure>
 
 #[cfg(test)]
 mod tests {
+    use dragonfly_core::world::World;
+    use dragonfly_core::{Fetch, Registry};
+    use dragonfly_model::figaro;
+    use dragonfly_sense::made_up;
+
     use super::*;
+
+    #[test]
+    fn a_source_is_there_when_it_can_be_read() {
+        let d = tempfile::tempdir().unwrap();
+        let store = Store::open_scratch(d.path()).unwrap();
+        let world = World::new(&store).and(made_up::world(d.path()).unwrap());
+        let found = |what: &str| {
+            let all = look(&Store::open(d.path()).map_err(|e| e.0), &Ok(vec![]), 0);
+            all.into_iter().find(|f| f.what == format!("source {what}")).unwrap()
+        };
+        // The answer to the question which tables there are is no table.
+        let _ = world.fetch(&figaro::release_request(figaro::NEWEST).unwrap());
+        assert!(found("figaro").detail.starts_with("not here"), "{:?}", found("figaro"));
+        let table = figaro::requests(figaro::NEWEST, figaro::Way::Whole).unwrap().remove(0);
+        world.fetch(&table).unwrap();
+        assert!(found("figaro").detail.starts_with("the year"), "{:?}", found("figaro"));
+        assert!(
+            found("ofac_sdn").detail.starts_with("not here") && found("eu_sanctions").detail.starts_with("not here")
+        );
+        let list = |r| world.fetch(&dragonfly_sense::registry::request(&world, r).unwrap()).unwrap();
+        list(Registry::EuSanctions);
+        assert!(found("eu_sanctions").detail.starts_with("the edition of "), "{:?}", found("eu_sanctions"));
+        // Something has eaten the end of this file.
+        let path = list(Registry::OfacSdn).path;
+        let half = std::fs::read(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        std::fs::write(&path, &half[..half.len() / 2]).unwrap();
+        let broken = found("ofac_sdn");
+        assert_eq!(broken.state, State::Wrong, "{broken:?}");
+        assert!(broken.detail.contains("run dragonfly sync ofac_sdn"), "{broken:?}");
+    }
 
     #[test]
     fn an_empty_store_is_fine_and_a_strange_one_is_not() {

@@ -76,28 +76,30 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
     add("total", format!("{noun} of all industries {mode} together"), "/total/output_delta", &money);
     add(
         "total_once",
-        "the same, with the lost deliveries taken out of the table so that nothing counts twice".into(),
+        format!(
+            "{noun} of all industries {mode} together, with the lost deliveries taken out so that nothing counts twice"
+        ),
         "/total/without_double_counting",
         &money,
     );
     add(
         "value_added",
-        "value added in it: wages, profits and taxes on production".into(),
+        format!("wages, profits and taxes on production in the {noun} of all industries {mode}"),
         "/total/value_added_delta",
         &money,
     );
     for (i, e) in r.economies.iter().take(ROWS).enumerate() {
-        let (id, name) = (e.economy.to_string(), e.economy.name());
+        let (id, name) = (e.economy.to_string(), words::economy(&e.economy));
         add(&format!("{id}.output"), format!("{noun} of {name}"), &format!("/economies/{i}/output_delta"), &money);
         add(
             &format!("{id}.value_added"),
-            format!("value added in it, {name}"),
+            format!("wages, profits and taxes on production in the {noun} of {name}"),
             &format!("/economies/{i}/value_added_delta"),
             &money,
         );
         add(
             &format!("{id}.value_added_share"),
-            format!("the same as a share of all value added of {name}"),
+            format!("the value added in the {noun} of {name}, as a share of all value added there"),
             &format!("/economies/{i}/value_added_pct"),
             &way.show_percent(),
         );
@@ -106,10 +108,10 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
         let id = format!("{}_{}", x.economy, x.sector.code().replace('-', "_"));
         let who = words::who(&x.economy, &x.sector);
         add(&format!("{id}.output"), format!("{noun}, {who}"), &format!("/ranking/{i}/total_output_delta"), &money);
-        for (part, what) in [("direct", "first step"), ("indirect", "all further steps")] {
+        for (part, what) in [("direct", "the first step"), ("indirect", "all further steps")] {
             add(
                 &format!("{id}.{part}"),
-                format!("{noun} in the {what} as a share of its whole output, {who}"),
+                format!("{noun} in {what} as a share of its whole output, {who}"),
                 &format!("/ranking/{i}/{part}_impact_pct"),
                 &way.show_percent(),
             );
@@ -144,7 +146,7 @@ pub fn report_facts(facts: &mut Facts, step: &str, r: &ContagionReport, at: (&st
     }
     add(
         "hidden",
-        "share of it that falls on groups of countries that the table does not take apart".into(),
+        format!("share of the {noun} that falls on groups of countries that the table does not take apart"),
         "/hidden/share_pct",
         &Show::Percent,
     );
@@ -159,8 +161,10 @@ pub fn feedback_facts(facts: &mut Facts, step: &str, f: &Feedback, at: (&str, &s
     };
     let whom = if f.report.mode == Mode::Demand { "of the suppliers" } else { "of those who use the goods" };
     add("total", format!("{noun} of all industries {whom} together"), "/after/output_delta");
-    add("total_once", "the same, so that nothing counts twice".into(), "/after/without_double_counting");
-    add("value_added", "value added in it".into(), "/after/value_added_delta");
+    let once = format!("{noun} of all industries {whom} together, so that nothing counts twice");
+    add("total_once", once, "/after/without_double_counting");
+    let added = format!("wages, profits and taxes on production in the {noun} of all industries {whom}");
+    add("value_added", added, "/after/value_added_delta");
     for (i, x) in f.report.ranking.iter().take(ROWS).enumerate() {
         let id = format!("{}_{}.output", x.economy, x.sector.code().replace('-', "_"));
         let what = format!("{noun}, {}", words::who(&x.economy, &x.sector));
