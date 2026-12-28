@@ -3,6 +3,7 @@
 pub mod baci;
 pub mod dense;
 pub mod figaro;
+pub mod icio;
 mod lines;
 pub mod protee;
 mod sector;
