@@ -16,7 +16,7 @@ const LAG: usize = 2;
 const SIZE: f64 = 0.1;
 /// Less than this in a month, in dollars, is no gap. The statistics do not count everything: members of the EU may leave out
 /// goods up to 1,000 euros that were declared orally (Regulation (EU) 2020/1197, Annex V).
-const LEAST: f64 = 1000.0;
+pub(crate) const LEAST: f64 = 1000.0;
 /// Of the twelve months of the baseline so many have to show trade on one of the two sides.
 const KNOWN_BEFORE: usize = 6;
 

@@ -16,7 +16,7 @@ use crate::comext::{self, is_member};
 use crate::comtrade::{self, Question, When};
 use crate::freight::Freight;
 use crate::gather::{Sources, Wanted, table_from};
-use crate::mirror::Mirror;
+use crate::mirror::{LEAST, Mirror};
 use crate::rates;
 use crate::say;
 use crate::search::{self, Case, Search};
@@ -29,6 +29,9 @@ pub const NO_PROOF: &str = "Something unusual in trade statistics is no proof th
 
 /// More months than this are asked for by mistake: a year of one good and two countries takes four minutes.
 const MONTHS: usize = 120;
+
+/// If two numbers for the same year are further apart than this share of the larger one, they are not shown without a word.
+const APART: f64 = 0.1;
 
 /// Stage 3 with its sources.
 pub struct Trace<'a> {
@@ -241,7 +244,8 @@ impl<'a> Trace<'a> {
             table.add_comtrade(answers, self.sources.comtrade.releases()?);
         }
         let series: Vec<TradeSeries> = sides.map(|(a, side, b)| table.series(a, side, b, period)).collect();
-        let totals = years.iter().flat_map(|y| series.iter().filter_map(|s| total(&table, s, *y))).collect();
+        let totals: Vec<YearTotal> =
+            years.iter().flat_map(|y| series.iter().filter_map(|s| total(&table, s, *y))).collect();
         let mut sources = table.sources();
         let year_before =
             YearBefore::of(self.store, good, revision, reporter, partner, period)?.map(|(found, source)| {
@@ -254,7 +258,7 @@ impl<'a> Trace<'a> {
             reporter,
             partner,
             period,
-            notes: vec![],
+            notes: series.iter().filter_map(|s| apart(s, &totals)).collect(),
             series,
             years: totals,
             year_before,
@@ -337,6 +341,36 @@ fn total(table: &Table, s: &TradeSeries, year: i16) -> Option<YearTotal> {
         usd: table.year(s.reporter, s.side, s.partner, year),
         months_usd: sum,
     })
+}
+
+/// What is to be said if the yearly data and the months of the same report are not about the same amount.
+fn apart(s: &TradeSeries, years: &[YearTotal]) -> Option<String> {
+    let mine = years.iter().filter(|y| (y.reporter, y.side, y.partner) == (s.reporter, s.side, s.partner));
+    let known = mine.filter_map(|y| Some((y.year, *y.usd.known()?, *y.months_usd.known()?)));
+    let far = |a: f64, b: f64| (a - b).abs() > (APART * a.max(b)).max(LEAST);
+    let mut all: Vec<_> = known.filter(|(_, yearly, months)| far(*yearly, *months)).collect();
+    all.sort_by(|a, b| (b.1 - b.2).abs().total_cmp(&(a.1 - a.2).abs()));
+    let (year, yearly, months) = *all.first()?;
+    let why = if s.publisher == comtrade::PUBLISHER {
+        "Countries correct the yearly data for longer than the months."
+    } else {
+        "UN Comtrade gets the national figures. They can follow other rules than those of Eurostat, above all for goods that only \
+         pass through on their way to another member."
+    };
+    let more = match all.len() {
+        1 => String::new(),
+        n => format!(" The same goes for {}.", say::count(n - 1, "other year", "other years")),
+    };
+    Some(format!(
+        "What {} says it {} {} in {year} is {} in the yearly data of {}, and {} in the months from {}. {why}{more}",
+        s.reporter,
+        if s.side == Side::Exporter { "sold to" } else { "bought from" },
+        s.partner,
+        say::usd(yearly),
+        comtrade::PUBLISHER,
+        say::usd(months),
+        s.publisher,
+    ))
 }
 
 pub(crate) fn discrepancy(
@@ -577,4 +611,48 @@ pub fn plan(
         });
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use dragonfly_core::Valuation;
+
+    use super::*;
+
+    #[test]
+    fn two_numbers_for_the_same_year_are_explained() {
+        let (reporter, partner): (Country, Country) = ("DEU".parse().unwrap(), "TUR".parse().unwrap());
+        let s = TradeSeries {
+            reporter,
+            side: Side::Importer,
+            partner,
+            hs_code: "870324".parse().unwrap(),
+            valuation: Valuation::Cif,
+            publisher: comext::PUBLISHER.into(),
+            months: vec![],
+        };
+        let year = |year, usd, months| YearTotal {
+            year,
+            reporter,
+            side: Side::Importer,
+            partner,
+            usd: Maybe::Known(usd),
+            months_usd: Maybe::Known(months),
+        };
+        // This is what the two publishers really said about 2024.
+        let real = year(2024, 1_483_460.5, 6_639_561.6);
+        let said = apart(&s, std::slice::from_ref(&real)).unwrap();
+        assert_eq!(
+            said,
+            "What DEU says it bought from TUR in 2024 is 1.5 million USD in the yearly data of UN Comtrade, and 6.6 million \
+             USD in the months from Eurostat Comext. UN Comtrade gets the national figures. They can follow other rules than \
+             those of Eurostat, above all for goods that only pass through on their way to another member."
+        );
+        let two = apart(&s, &[year(2023, 2e6, 1e6), real.clone(), year(2022, 1e6, 0.0)]).unwrap();
+        assert!(two.contains(" in 2024 is ") && two.ends_with(" The same goes for 2 other years."), "{two}");
+        // Small differences, trifles, and years that nobody knows need no word.
+        assert_eq!(apart(&s, &[year(2024, 1e6, 0.95e6), year(2023, 900.0, 0.0)]), None);
+        assert_eq!(apart(&s, &[YearTotal { usd: Maybe::unknown("not there yet"), ..real.clone() }]), None);
+        assert_eq!(apart(&TradeSeries { side: Side::Exporter, ..s }, &[real]), None, "it is another report");
+    }
 }

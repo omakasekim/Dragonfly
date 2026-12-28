@@ -482,7 +482,7 @@ fn both_sides_of_a_corridor() {
     );
     assert!(k.series.iter().all(|s| s.is_sound() && s.months.len() == 24));
     assert_eq!(k.series[1].months[0].usd, Maybe::Known(0.0), "it buys nothing there, and says so");
-    assert_eq!(k.years.len(), 8);
+    assert_eq!((k.years.len(), &k.notes), (8, &vec![]));
     for y in &k.years {
         match (&y.usd, &y.months_usd) {
             (Maybe::Known(year), Maybe::Known(months)) => assert!(close(*year, *months), "{y:?}"),
@@ -496,6 +496,27 @@ fn both_sides_of_a_corridor() {
     assert!(ask("854231", "TKL", "TKL", "2024").unwrap_err().contains("itself"));
     assert!(ask("854231", "TKL", "NIU", "1990..2024").unwrap_err().contains("at most"));
     assert!(ask("854299", "TKL", "NIU", "2024").unwrap_err().contains("no code of HS2022"));
+    // If the yearly data say something else than the months, it is said, once for each report and with the largest difference.
+    let corrected = |list: bool, r: &mut Value| {
+        if !list && r["period"] == "2025" && r["reporterCode"] == c("NIU").comtrade().unwrap() && r["flowCode"] == "M" {
+            r["primaryValue"] = json!(r["primaryValue"].as_f64().unwrap() * 4.0);
+            r["cifvalue"] = r["primaryValue"].clone();
+        }
+        true
+    };
+    let (_other, second) = self::store();
+    let k = trace::corridor(
+        &second,
+        &changed(&second, &corrected),
+        "854231".parse().unwrap(),
+        c("TKL"),
+        c("NIU"),
+        p("2024-01..2025-12"),
+    )
+    .unwrap();
+    let [note] = &k.notes[..] else { panic!("{:?}", k.notes) };
+    assert!(note.starts_with("What NIU says it bought from TKL in 2025 is "), "{note}");
+    assert!(note.ends_with("Countries correct the yearly data for longer than the months."), "{note}");
     // Nobody has published 2030.
     let k = ask("854231", "TKL", "NIU", "2030-01").unwrap();
     assert!(k.series.iter().all(|s| s.months[0].usd.why().is_some_and(|w| w.contains("has not published"))));

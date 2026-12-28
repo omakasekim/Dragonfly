@@ -48,12 +48,19 @@ This is the easiest way to be wrong with trade data, so it comes first.
   nomenclature, whose first six digits are the Harmonized System.
 - **Goods that would count several times.** UN Comtrade also splits the same trade by customs procedure, means of transport and
   second partner, and has rows for the world and for groups such as the EU. Only the totals are read. If the partners of a country
-  do not add up to its own total, the month is unknown.
+  do not add up to its own total, the month is unknown. This can only be seen where a country was asked about all its partners, and
+  not where all importers were asked about one origin.
 - **Goods without a partner.** Secret trade and "areas, not elsewhere specified" stand under no country. If they are more than 1 %
   of what the reporter shows, the result says how much.
 - **Weights** that UN Comtrade has estimated from the value are not used. They would only confirm the value.
 - **Dollars and euros.** Eurostat's euros become dollars by the monthly mean of the ECB. UN Comtrade does the same: for cars from
   Germany to Russia both agreed to six digits in 20 of 28 months. In the other eight Germany has corrected its data since.
+- **Two publishers of the same report.** What a member of the EU reports is taken from Eurostat. UN Comtrade gets the national
+  figures, and "the most frequent discrepancy is the different treatment applied to quasi-transit in national data" ([Eurostat's
+  manual](https://ec.europa.eu/eurostat/documents/3859598/23178546/KS-01-26-012-EN-N.pdf/a502437f-c3d2-b1c8-df8b-95ed12e992a0?version=1.0),
+  page 54): goods that only pass through a member on their way to another one. Imports can be far apart for such reasons. UN
+  Comtrade has 1.5 million dollars of the same cars (870324) as German imports from Türkiye in 2024, Eurostat 6.6 million. Türkiye
+  says that it sold 5.6 million to Germany. The corridor tool says so where a whole year differs by more than a tenth.
 
 Exports are free on board. Imports have freight and insurance in them, except for a few countries (Canada and Mexico among them).
 Exports of UN Comtrade include re-exports.
