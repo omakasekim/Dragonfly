@@ -105,6 +105,9 @@ pub enum Verdict {
     Alert,
     /// It got no more than its trade goes up and down all the time.
     Usual,
+    /// It got clearly more, but nothing has to have gone around: the direct trade did not fall, or this is next to nothing
+    /// beside what was lost.
+    Rose,
     /// It got nothing, before and after.
     NoTrade,
     /// Nobody can say: the reports are missing.
@@ -402,7 +405,16 @@ impl Judge<'_> {
                 let how = c.z().map_or_else(|| "with nothing in the baseline to compare it with".into(), deviations);
                 let went =
                     format!("What {country} got went from {} to {} a month: {how}.", usd(c.before), usd(c.after));
-                (if alert { Verdict::Alert } else { Verdict::Usual }, went)
+                if alert {
+                    (Verdict::Alert, went)
+                } else if !c.exceeds(THRESHOLD) {
+                    (Verdict::Usual, went)
+                } else if self.found.direct.rise() >= 0.0 {
+                    (Verdict::Rose, format!("{went} There is no alert, because the direct trade did not fall."))
+                } else {
+                    let why = "it came in too few months, or is next to nothing beside what the direct trade has lost";
+                    (Verdict::Rose, format!("{went} There is no alert, because {why}."))
+                }
             }
         };
         Looked { country, verdict, detail, series: vec![first, onward] }

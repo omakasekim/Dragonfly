@@ -340,6 +340,10 @@ fn without_a_fall_nothing_goes_around() {
     let t = watch(&store, &changed(&store, &more));
     let s = &t.searches[0];
     assert!(!s.direct.fell && s.direct.after_usd > s.direct.before_usd);
+    // Niue got much more. That is not usual, but nothing had to go around.
+    let looked = s.likely_intermediaries.iter().find(|l| l.country == c("NIU")).unwrap();
+    assert_eq!(looked.verdict, Verdict::Rose, "{looked:?}");
+    assert!(looked.detail.ends_with("There is no alert, because the direct trade did not fall."), "{}", looked.detail);
     assert_eq!(surges(s), []);
     assert!(s.rerouting_absorption_ratio.why().unwrap().contains("did not fall"), "{:?}", s.rerouting_absorption_ratio);
     assert_eq!((s.by_chance.known(), t.absorption_ratio.known()), (None, None));
