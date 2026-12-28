@@ -127,10 +127,10 @@ impl Found {
 }
 
 /// `7206.10`, `8541.42.00`, `6307.90.9842`, `8504.40.95.10`.
-const DOTTED: &str = r"\d{4}\.\d{2}(?:\.\d{2}(?:\d{2})?(?:\.\d{2})?)?";
+const DOTTED: &str = r"[0-9]{4}\.[0-9]{2}(?:\.[0-9]{2}(?:[0-9]{2})?(?:\.[0-9]{2})?)?";
 /// `8703 80 10`, with any kind of space.
-const SPACED: &str = r"\d{4}(?:[ \x{a0}\x{2009}\x{202f}]\d{2}){1,3}";
-const PLAIN: &str = r"\d{10}|\d{8}|\d{6}|\d{4}";
+const SPACED: &str = r"[0-9]{4}(?:[ \x{a0}\x{2009}\x{202f}][0-9]{2}){1,3}";
+const PLAIN: &str = r"[0-9]{10}|[0-9]{8}|[0-9]{6}|[0-9]{4}";
 
 static DOTTED_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(DOTTED).expect("a pattern"));
 
@@ -144,7 +144,7 @@ static CUE: LazyLock<Regex> = LazyLock::new(|| {
 
 static CODE_HERE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r#"^[\s\x{{a0}}]*["“”‘’'(]*[\s\x{{a0}}]*(?P<ex>(?i:ex)[\s\x{{a0}}]+)?(?P<code>{DOTTED}|{SPACED}|{PLAIN}|\d{{1,2}})"#
+        r#"^[\s\x{{a0}}]*["“”‘’'(]*[\s\x{{a0}}]*(?P<ex>(?i:ex)[\s\x{{a0}}]+)?(?P<code>{DOTTED}|{SPACED}|{PLAIN}|[0-9]{{1,2}})"#
     ))
     .expect("a pattern")
 });

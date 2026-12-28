@@ -4,14 +4,16 @@
 //! everything is shown that it bears out, each time as a shock that the gate accepts as it stands, and for the rest the reason.
 //! "No match" is said only where everything was looked at; where that could not be done the answer is unknown.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
+use std::time::Duration;
 
 use dragonfly_core::jiff::tz::Offset;
 use dragonfly_core::{
-    Channel, ContentHash, Country, Date, Evidence, Failure, Fetch, HsRevision, Instrument, Magnitude, Maybe, Party,
-    PolicyShock, Registry, Store, TradeDirection, now,
+    Channel, ContentHash, Country, Date, Document, Evidence, Failure, Fetch, FetchError, HsRevision, Instrument,
+    Magnitude, Maybe, Party, PolicyShock, Registry, Request, Store, TradeDirection, Web, now,
 };
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -24,6 +26,8 @@ use crate::notices::phrases::Act;
 use crate::notices::{self, About, How, Later, NoNotice, Shelf};
 use crate::registry::{self, Edition, Entry, EntryKind, FoundBy, NameKind, Near};
 
+/// A journal wants a pause after each question, so more of them would keep somebody waiting for longer than half a minute.
+const MOST_ASKED: usize = 24;
 /// For one question so many notices are read that were not here before. Each takes three questions to the journal.
 const MOST_READ: usize = 5;
 /// Of those that are here so many are looked at, the newest first.
@@ -31,6 +35,8 @@ const MOST_STORED: usize = 200;
 /// Later documents that change a notice and have to be read with it.
 const MOST_LATER: usize = 8;
 const MOST_SHOCKS: usize = 12;
+/// Notices that are shown with everything they lay down for a code.
+const MOST_NOTICES: usize = 6;
 const MOST_RELATED: usize = 12;
 /// Later documents that are shown with a notice.
 const MOST_CHANGES: usize = 5;
@@ -162,6 +168,8 @@ pub struct OfficialNotice {
     /// Later documents that change it: first those that suspend or end something, and then the newest.
     pub later: Vec<Later>,
     pub later_in_all: usize,
+    /// On which day the journal was asked for them.
+    pub later_asked_on: Date,
     /// How many others name it, and for what nobody has looked.
     pub named_by: usize,
     /// Pages that are printed as pictures, which no program can read.
@@ -229,7 +237,16 @@ pub fn verify_policy_registry(
         Registry::OfacSdn | Registry::OfacConsolidated | Registry::EuSanctions | Registry::UkSanctions => {
             on_a_list(store, fetch, query, q)
         }
-        Registry::FederalRegister | Registry::EurLex => Journal { store, fetch, query }.ask(q),
+        Registry::FederalRegister | Registry::EurLex => {
+            let few = Few { store, fetch, asked: Cell::new(0) };
+            let a = Journal { store, fetch: &few, query }.ask(q)?;
+            if few.asked.get() == 0 {
+                return Ok(a);
+            }
+            // What came for one notice can say something about another. So the answer is made once more, out of what is here now:
+            // the same question over the same documents has the same answer, with a network or without.
+            Journal { store, fetch: &Web::new(store).offline(), query }.ask(q)
+        }
         Registry::GlobalTradeAlert => Ok(closed(query)),
     }
 }
@@ -266,7 +283,7 @@ fn closed(query: &RegistryQuery) -> RegistryAnswer {
 fn goods(query: &str) -> Option<(String, bool)> {
     static CODE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)^(?:(?:hs|hts|htsus|cn|taric)(?:[ -]?\d{4})?(?: codes?| no\.?)?:? |(?:sub)?heading |chapter )?(?P<code>\d{2}|\d{4}(?:[. ]?\d{2}(?:[. ]?\d{2}(?:[. ]?\d{2})?)?)?)$",
+            r"(?i)^(?:(?:hs|hts|htsus|cn|taric)(?:[ -]?[0-9]{4})?(?: codes?| no\.?)?:? |(?:sub)?heading |chapter )?(?P<code>[0-9]{2}|[0-9]{4}(?:[. ]?[0-9]{2}(?:[. ]?[0-9]{2}(?:[. ]?[0-9]{2})?)?)?)$",
         )
         .expect("a pattern")
     });
@@ -380,6 +397,30 @@ fn short(text: &str, most: usize) -> String {
 
 const ON_ITS_DATE: &str = "Checked is what a notice says on its date, and not whether it still applies: courts and announcements \
                            outside of the journal are not looked at.";
+
+/// Asks a journal only so often for one question. After that what is here has to be good enough, however old it is.
+struct Few<'f> {
+    store: &'f Store,
+    fetch: &'f dyn Fetch,
+    asked: Cell<usize>,
+}
+
+impl Fetch for Few<'_> {
+    fn fetch(&self, r: &Request) -> Result<Document, FetchError> {
+        let here = self.store.latest(&r.name()).ok().flatten();
+        let good = here.is_some_and(|s| {
+            let age = now().duration_since(s.checked_at);
+            r.fresh_for == Duration::MAX || (!age.is_negative() && age.unsigned_abs() < r.fresh_for)
+        });
+        if !good {
+            if self.asked.get() >= MOST_ASKED {
+                return Web::new(self.store).offline().fetch(r);
+            }
+            self.asked.set(self.asked.get() + 1);
+        }
+        self.fetch.fetch(r)
+    }
+}
 
 struct Journal<'j> {
     store: &'j Store,
@@ -507,6 +548,7 @@ impl Journal<'_> {
             refused,
             later_in_all: later.len(),
             later: later.into_iter().take(MOST_CHANGES).cloned().collect(),
+            later_asked_on: dragonfly_core::day(n.asked.fetched_at),
             named_by: named.len(),
             pictures: n.text.pictures(),
         })))
@@ -579,9 +621,7 @@ impl Journal<'_> {
         }
     }
 
-    /// Every notice that lays something down for a code: those that the journal finds, and those that are here. What is read
-    /// first depends on what is here. What comes out depends only on what is here in the end, so that the same question over
-    /// the same documents has the same answer.
+    /// Every notice that lays something down for a code: those that the journal finds, and those that are here.
     fn goods(&self, code: &str, more: bool) -> Result<RegistryAnswer, Failure> {
         let mut a = answer(self.query, AskedFor::Goods, Maybe::Known(None));
         if more {
@@ -651,6 +691,16 @@ impl Journal<'_> {
         }
         let day = |n: &OfficialNotice| n.published.known().copied().or(n.signed);
         hits.sort_by_key(|n| (Reverse(day(n)), n.number.clone()));
+        for n in hits.drain(hits.len().min(MOST_NOTICES)..) {
+            a.related.push(Related {
+                day: day(&n),
+                why: Some("It lays something down for this code too: ask with its number.".into()),
+                number: n.number,
+                title: n.title,
+                kind: n.kind,
+                page: n.page,
+            });
+        }
         a.related.sort_by_key(|r| (Reverse(r.day), r.number.clone()));
         a.related_in_all = (a.related.len() + unread.len()) as u64 + found.left;
         let missed = found.left + unread.len() as u64;

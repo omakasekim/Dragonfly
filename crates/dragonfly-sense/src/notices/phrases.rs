@@ -165,7 +165,7 @@ pub struct Sentence {
 
 /// `<80>` stands for at most 80 signs without a colon or a semicolon.
 fn pattern(p: &str) -> Regex {
-    static GAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(\d+)>").expect("a pattern"));
+    static GAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<([0-9]+)>").expect("a pattern"));
     Regex::new(&GAP.replace_all(p, "[ -9<-~]{0,$1}?")).unwrap_or_else(|e| panic!("{p}: {e}"))
 }
 
@@ -209,7 +209,7 @@ static LAYS_DOWN: LazyLock<Vec<(Act, Regex)>> = LazyLock::new(|| {
                 r"\b(?:dut(?:y|ies)|tariffs?)\b<200>\b(?:is|are|shall be|will be)(?: hereby| also| further)? (?:imposed|applied|levied|collected|charged) (?:on|upon|to|in respect of|with respect to)\b",
                 r"\b(?:shall|will) apply\b<80>\bdut(?:y|ies)\b<60>\b(?:on|to)\b",
                 r"\b(?:dut(?:y|ies)|tariffs?)\b<120>\b(?:shall|will) apply (?:to|on|for|with respect to|in respect of)\b<40>\b(?:products?|articles?|goods|imports?)\b",
-                r"\bheadings? 99\d\d\.\d\d(?:\.\d\d)?\b<40>\b(?:applies|imposes)\b",
+                r"\bheadings? 99[0-9][0-9]\.[0-9][0-9](?:\.[0-9][0-9])?\b<40>\b(?:applies|imposes)\b",
                 r"\b(?:determin(?:e|es|ed)|decid(?:e|es|ed)|hereby|shall|will)\b<80>\bincreas(?:e|es|ed|ing)\b<120>\b(?:dut(?:y|ies)|tariffs?)\b",
                 r"\b(?:dut(?:y|ies)|tariffs?)\b<160>\b(?:is|are|shall be|will be)(?: hereby| further)? (?:increased|raised)\b",
             ],
@@ -258,7 +258,7 @@ static PROPOSES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\brequest(?:s|ed|ing)? (?:for )?(?:public )?(?:comments?|that|the|higher|an?)\b|\binvit(?:e|es|ed|ing) comments?\b",
         r"\bcommenters?\b|\bcomments? (?:\w+ )?(?:support|oppos|suggest|request|assert|not(?:e|ed)\b|stat|argu|alleg|urg|seek|sought|call)",
         r"\b(?:authoriz(?:e|es|ed)|authoris(?:e|es|ed)|empower(?:s|ed)?) to\b",
-        r"\b(?:up to|not to exceed|at least|no less than|not less than|no more than|not more than|a minimum of|a maximum of) \$?\d",
+        r"\b(?:up to|not to exceed|at least|no less than|not less than|no more than|not more than|a minimum of|a maximum of) \$?[0-9]",
         r"\bdirect(?:s|ed|ing)? (?:the|that)\b",
         r"\b(?:whether|unless and until|in the event)\b",
         r"\b(?:said|says|wrote|argued|asserted|alleged|claims?|claimed)\b|\bstated(?: that\b|:)",
@@ -277,7 +277,7 @@ static NOT: LazyLock<Regex> =
 /// Words that look like a doubt or a "not" and are none. They are taken out before the others are looked for.
 static HARMLESS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\bwhether or not\b|\b(?:not|declin(?:e|es|ed|ing)|refus(?:e|es|ed|ing)) to (?:exempt|exclude)\b|\bnot (?:limited to|only|elsewhere|otherwise|later than|exceeding)\b|\bno later than\b|\bnos?\.? ?\d|\bwithout (?:regard|prejudice|limitation)\b|\bif (?:they|it) (?:originates?|(?:are|is) exported|(?:are|is) originating)\b|\bif applicable\b|\b(?:unless|until) (?:such |the |these |this |those )?(?:actions?|dut(?:y|ies)|tariffs?|modifications?|they|it) (?:is|are) (?:expressly )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded)(?:,? (?:or |and )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded))*|\binconsistent with\b<240>\b(?:superseded|terminated|suspended|modified)(?:,? (?:or |and )?(?:superseded|terminated|suspended|modified))*|\bremoval, modification, continuance, or imposition of any\b|\bas (?:may be |it may be )?(?:further )?amended\b|\b(?:which|that) (?:could|may|might|would) (?:contribute|be used|enable|allow|generate)\b|\bwithdrawn from (?:a )?warehouse\b|\bwithdrawal from (?:a )?warehouse\b|\bmay \d{1,2}\b|\b\d{1,2} may \d{4}\b|\bmay \d{4}\b",
+        r"\bwhether or not\b|\b(?:not|declin(?:e|es|ed|ing)|refus(?:e|es|ed|ing)) to (?:exempt|exclude)\b|\bnot (?:limited to|only|elsewhere|otherwise|later than|exceeding)\b|\bno later than\b|\bnos?\.? ?[0-9]|\bwithout (?:regard|prejudice|limitation)\b|\bif (?:they|it) (?:originates?|(?:are|is) exported|(?:are|is) originating)\b|\bif applicable\b|\b(?:unless|until) (?:such |the |these |this |those )?(?:actions?|dut(?:y|ies)|tariffs?|modifications?|they|it) (?:is|are) (?:expressly )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded)(?:,? (?:or |and )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded))*|\binconsistent with\b<240>\b(?:superseded|terminated|suspended|modified)(?:,? (?:or |and )?(?:superseded|terminated|suspended|modified))*|\bremoval, modification, continuance, or imposition of any\b|\bas (?:may be |it may be )?(?:further )?amended\b|\b(?:which|that) (?:could|may|might|would) (?:contribute|be used|enable|allow|generate)\b|\bwithdrawn from (?:a )?warehouse\b|\bwithdrawal from (?:a )?warehouse\b|\bmay [0-9]{1,2}\b|\b[0-9]{1,2} may [0-9]{4}\b|\bmay [0-9]{4}\b",
     )
 });
 
@@ -301,12 +301,12 @@ static SHORT_EXCEPTION: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static PERCENT: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"(\d+(?:[.,]\d+)?) ?(?:%|per ?cent\b|percentage points?\b)"));
+    LazyLock::new(|| pattern(r"([0-9]+(?:[.,][0-9]+)?) ?(?:%|per ?cent\b|percentage points?\b)"));
 static FROM_TO: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"\bfrom (\d+(?:\.\d+)?) ?(?:%|percent) to (\d+(?:\.\d+)?) ?(?:%|percent)"));
+    LazyLock::new(|| pattern(r"\bfrom ([0-9]+(?:\.[0-9]+)?) ?(?:%|percent) to ([0-9]+(?:\.[0-9]+)?) ?(?:%|percent)"));
 static ON_TOP: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\badditional\b|\bin addition to\b|\bon top of\b|\bsupplementary\b|\bcountervailing\b|\banti-?dumping\b|\+ ?\d",
+        r"\badditional\b|\bin addition to\b|\bon top of\b|\bsupplementary\b|\bcountervailing\b|\banti-?dumping\b|\+ ?[0-9]",
     )
 });
 static RAISED: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(?:increas(?:e|es|ed|ing)|rais(?:e|es|ed|ing))\b"));
@@ -376,12 +376,12 @@ static NARROWED: LazyLock<Regex> = LazyLock::new(|| {
 /// Words behind which the codes of the goods stand, and not those of other goods that they are for.
 static UNDER: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\b(?:described|provided for|classified|classifiable|falling|covered|entered|specified|listed|enumerated|identified|reported|imported)(?: \w+)? (?:in|under|by|as)\b|\b(?:cn|taric|hs|hts|htsus)(?:-\d+)? codes?\b",
+        r"\b(?:described|provided for|classified|classifiable|falling|covered|entered|specified|listed|enumerated|identified|reported|imported)(?: \w+)? (?:in|under|by|as)\b|\b(?:cn|taric|hs|hts|htsus)(?:-[0-9]+)? codes?\b",
     )
 });
 
 static PARTS: LazyLock<Regex> = LazyLock::new(|| {
-    let id = r"(?:[a-z]|[ivxlc]{1,7}|\d{1,2})\b";
+    let id = r"(?:[a-z]|[ivxlc]{1,7}|[0-9]{1,2})\b";
     pattern(&format!(
         r"\b(annex(?:es)?|appendix|appendices|supplements?|schedules?|attachments?)\b(?: nos?\.?)?(?P<ids> {id}(?:(?:,|, and| and| or| to| through) (?:annex |supplement no\. )?{id})*)?(?:, part (?P<part>[a-z0-9]{{1,3}})\b)?,?(?P<of> (?:to|of|in) (?:this|these|the present|the|that|those|our|its|part|council|commission|regulation|directive|decision|implementing|delegated|proclamation|executive|general)\b(?: \w+)?)?"
     ))

@@ -42,13 +42,16 @@ impl Net {
         self
     }
 
-    fn try_to_ask(&self, q: &RegistryQuery) -> Result<RegistryAnswer, Failure> {
-        let server = self.server.urls().map(str::to_string).collect::<Vec<_>>();
-        let copy = server.into_iter().fold(Folder::new(), |f, url| {
+    /// The answers of the journal. They were fetched in 2025, so nothing of them is still good.
+    fn folder(&self) -> Folder {
+        self.server.urls().fold(Folder::new(), |f, url| {
             let path = self.folder.path().join(ContentHash::of(url.as_bytes()).to_string());
-            f.with(&url, path, FETCHED)
-        });
-        verify_policy_registry(&self.store, &World::new(&self.store).and(copy), q)
+            f.with(url, path, FETCHED)
+        })
+    }
+
+    fn try_to_ask(&self, q: &RegistryQuery) -> Result<RegistryAnswer, Failure> {
+        verify_policy_registry(&self.store, &World::new(&self.store).and(self.folder()), q)
     }
 
     /// Asks, and asks again without a network over what was kept: that has to give the same bytes.
@@ -464,4 +467,90 @@ fn codes_in_questions() {
     ] {
         assert_eq!(goods(q), code.map(|(c, more)| (c.to_string(), more)), "{q}");
     }
+}
+
+/// Digits of other scripts are digits to many patterns, and no code and no number to this program.
+#[test]
+fn questions_in_other_digits() {
+    let net = Net::new(&[]).finds("854231", &[], 0);
+    for q in
+        ["854231", "8542.31.00.20", "2024-21217", "chapter 85", "90 FR 76581", "Executive Order 14195", "32018R0886"]
+    {
+        for zero in ['٠', '０', '०'] {
+            let q = crate::damage::digits_of(q, zero);
+            assert_eq!(goods(&q), None);
+            for r in Registry::ALL {
+                let a = net.try_to_ask(&RegistryQuery::new(&q, r));
+                assert!(a.is_err() || !matches!(a.unwrap().r#match, Maybe::Known(Some(_))), "{q} in {r:?}");
+            }
+        }
+    }
+}
+
+/// Whatever is asked, the answer is an answer or a reason.
+#[test]
+fn questions_at_random() {
+    let n = notice(LISTED);
+    let net = Net::new(&[&n]).finds("854231", &[&n], 0);
+    net.ask(&journal("2025-99001"));
+    let pieces = [
+        "8542", ".", "31", "-", "FR", "EO", "HS", "heading", "chapter", " ", "\u{a0}", "\"", "%", "ß", "\u{202e}",
+        "\u{0}", "999999",
+    ];
+    for seed in crate::damage::rounds(150) {
+        let mut dice = crate::damage::Dice::new(seed + 5);
+        let q = dice.pick(&["2025-99001", "8542.31.00", "90 FR 199001", "chapter 85", "chips from Tokelau"]);
+        let q = dice.damage(q, &pieces);
+        let r = Registry::ALL[dice.below(Registry::ALL.len())];
+        if let Ok(a) = net.try_to_ask(&RegistryQuery::new(&q, r)) {
+            for s in notices_in(&a).iter().flat_map(|n| &n.shocks) {
+                assert!(s.shock.hs_codes.iter().all(|c| ["854110", "854231", "854232"].contains(&c.as_str())), "{q}");
+            }
+        }
+    }
+}
+
+/// Whoever has asked much has many notices, and all of them get old. A question must not ask for all of them again.
+#[test]
+fn a_store_with_many_old_notices() {
+    struct Counted<'f>(&'f dyn Fetch, Cell<usize>);
+    impl Fetch for Counted<'_> {
+        fn fetch(&self, r: &Request) -> Result<Document, FetchError> {
+            self.1.set(self.1.get() + 1);
+            self.0.fetch(r)
+        }
+    }
+    let many: Vec<Draft> =
+        (0..15).map(|i| notice(LISTED).called(&format!("2025-9910{i:02}"), &format!("2025-06-{:02}", i + 1))).collect();
+    let all: Vec<&Draft> = many.iter().collect();
+    let net = Net::new(&all).finds("854231", &all, 0);
+    for d in &all {
+        d.put(&net.store);
+    }
+    let world = World::new(&net.store).and(net.folder());
+    // They were put there just now, and only the search has to be asked for.
+    let counted = Counted(&world, Cell::new(0));
+    let a = verify_policy_registry(&net.store, &counted, &journal("854231")).unwrap();
+    let found = notices_in(&a);
+    let number = |i: usize| format!("2025-9910{i:02}");
+    assert_eq!(
+        found.iter().map(|n| n.number.clone()).collect::<Vec<_>>(),
+        (9..15).rev().map(number).collect::<Vec<_>>()
+    );
+    assert_eq!(
+        a.related.iter().map(|n| n.number.clone()).collect::<Vec<_>>(),
+        (0..9).rev().map(number).collect::<Vec<_>>()
+    );
+    assert!(a.related.iter().all(|r| r.why.as_ref().unwrap().contains("ask with its number")));
+
+    // What the made-up journal gives was fetched in 2025, so nothing of it is still good.
+    let net = Net::new(&all).finds("854231", &all, 0);
+    for d in &all[..12] {
+        net.ask(&journal(d.number()));
+    }
+    let world = World::new(&net.store).and(net.folder());
+    let counted = Counted(&world, Cell::new(0));
+    let a = verify_policy_registry(&net.store, &counted, &journal("854231")).unwrap();
+    assert_eq!(counted.1.get(), MOST_ASKED);
+    assert_eq!(a, net.ask(&journal("854231")), "the next question is asked in vain: everything is here now");
 }

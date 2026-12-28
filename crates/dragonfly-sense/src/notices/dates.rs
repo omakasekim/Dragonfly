@@ -10,10 +10,12 @@ const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "au
 
 static DAY: LazyLock<Regex> = LazyLock::new(|| {
     let month = r"(?P<MONTH>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?";
-    let us = format!(r"\b{}\s+(?P<d1>\d{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y1>\d{{4}})\b", month.replace("MONTH", "m1"));
-    let eu = format!(r"\b(?P<d2>\d{{1,2}})(?:st|nd|rd|th)?\s+{}\s+(?P<y2>\d{{4}})\b", month.replace("MONTH", "m2"));
-    let points = r"\b(?P<d3>\d{1,2})\.(?P<m3>\d{1,2})\.(?P<y3>\d{4})\b";
-    let iso = r"\b(?P<y4>\d{4})-(?P<m4>\d{2})-(?P<d4>\d{2})\b";
+    let us =
+        format!(r"\b{}\s+(?P<d1>[0-9]{{1,2}})(?:st|nd|rd|th)?,?\s+(?P<y1>[0-9]{{4}})\b", month.replace("MONTH", "m1"));
+    let eu =
+        format!(r"\b(?P<d2>[0-9]{{1,2}})(?:st|nd|rd|th)?\s+{}\s+(?P<y2>[0-9]{{4}})\b", month.replace("MONTH", "m2"));
+    let points = r"\b(?P<d3>[0-9]{1,2})\.(?P<m3>[0-9]{1,2})\.(?P<y3>[0-9]{4})\b";
+    let iso = r"\b(?P<y4>[0-9]{4})-(?P<m4>[0-9]{2})-(?P<d4>[0-9]{2})\b";
     Regex::new(&format!("(?i){us}|{eu}|{points}|{iso}")).expect("a pattern")
 });
 

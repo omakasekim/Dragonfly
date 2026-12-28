@@ -7,6 +7,8 @@ pub mod dates;
 pub(crate) mod draft;
 mod europe;
 mod federal;
+#[cfg(test)]
+mod hostile;
 pub mod measures;
 pub mod phrases;
 pub mod text;
@@ -203,10 +205,14 @@ pub fn number(registry: Registry, query: &str) -> Option<String> {
     }
 }
 
-fn about_request(registry: Registry, number: &str) -> Result<Request, Failure> {
+/// The numbers of later documents come from the journals too, and what is no number must not get into an address.
+fn about_request(registry: Registry, of: &str) -> Result<Request, Failure> {
+    if number(registry, of).as_deref() != Some(of) {
+        return Err(Failure(format!("{of:?} is no number of a notice that this program can read")));
+    }
     match registry {
-        Registry::FederalRegister => Ok(federal::about_request(number)),
-        Registry::EurLex => Ok(europe::about_request(number)),
+        Registry::FederalRegister => Ok(federal::about_request(of)),
+        Registry::EurLex => Ok(europe::about_request(of)),
         r => Err(Failure(format!("{} has no notices", r.as_str()))),
     }
 }
@@ -320,7 +326,7 @@ fn no_notice(e: FetchError) -> NoNotice {
 pub fn fetch(fetch: &dyn Fetch, registry: Registry, number: &str) -> Result<Notice, NoNotice> {
     let get = |r: &Request| fetch.fetch(r).map_err(no_notice);
     let unreadable = |e: Failure| NoNotice::Unreadable(e.0);
-    let first = fetch.fetch(&about_request(registry, number).map_err(NoNotice::Failed)?).map_err(|e| match e {
+    let first = fetch.fetch(&about_request(registry, number).map_err(unreadable)?).map_err(|e| match e {
         FetchError::NotFound { .. } => {
             NoNotice::Failed(Failure(format!("{} has no notice with the number {number}", registry.as_str())))
         }

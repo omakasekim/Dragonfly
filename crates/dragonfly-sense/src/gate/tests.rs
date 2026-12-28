@@ -225,6 +225,18 @@ fn quotes_that_are_too_short_or_cut() {
 
 // What the sentence says
 
+/// The gate reads whole sentences, but a person reads the quote: it has to show the measure and not only the end of its sentence.
+#[test]
+fn a_quote_without_the_measure() {
+    let n = plain();
+    let c = Court::new(&[&n]);
+    let end = "effective with respect to goods entered on or after July 1, 2025";
+    assert!(DUTY.contains(end));
+    let v = c.refuses(&n.duty(25.0, &["854231"], &[end]), "evidence", "leaves out the words that lay the measure down");
+    assert!(v.refused.iter().any(|r| r.to_do.contains(DUTY)), "{:?}", v.refused);
+    c.accepts(&n.duty(25.0, &["854231"], &["an additional ad valorem rate of duty of 25 percent"]));
+}
+
 /// The program reads the whole sentence, however much of it is quoted.
 #[test]
 fn the_opposite_in_the_next_words() {
@@ -377,6 +389,57 @@ fn a_list_of_goods_that_are_taken_out() {
     let c = Court::new(&[&n]);
     c.accepts(&n.duty(25.0, &["854231"], &[DUTY]));
     c.refuses(&n.duty(25.0, &["854231", "854232"], &[DUTY]), "hs_codes", "854232: The notice takes goods out here");
+}
+
+/// The description of one row narrows its own goods and those of no other.
+#[test]
+fn a_row_speaks_for_itself() {
+    let n = notice(&format!(
+        "{DUTY}
+         # Annex A
+         | HTSUS subheading | Product description |
+         | 3205.00.00 | Colour lakes, other than the preparations of heading 3208 and those of 3205.00.00.10 |
+         | 3208.10.00 | Paints |"
+    ));
+    let c = Court::new(&[&n]);
+    c.accepts(&n.duty(25.0, &["320810", "320500"], &[DUTY]));
+    c.refuses(&n.duty(25.0, &["320820"], &[DUTY]), "hs_codes", "320820");
+}
+
+/// The row of a heading of chapter 99 speaks for the whole measure, and so does a row that takes goods out by their code.
+#[test]
+fn a_row_that_speaks_for_the_measure() {
+    let row = |words: &str| {
+        notice(&format!(
+            "{DUTY}
+             # Annex A
+             | Heading/Subheading | Article Description | Rate |
+             | 9903.99.01 | {words} | The duty provided in the applicable subheading + 25% |
+             | 8542.31.00 | Processors and controllers | |
+             | 8542.32.00 | Memories | |"
+        ))
+    };
+    let words = "Articles the product of Tokelau, as provided for in this Annex";
+    let n = row(words);
+    let c = Court::new(&[&n]);
+    c.accepts(&n.duty(25.0, &["854231", "854232"], &[DUTY]));
+    for except in
+        ["except for goods classified in 8542.31.00", "except goods of heading 8542", "other than goods of 8542.31.00"]
+    {
+        let n = row(&format!("{words}, {except}"));
+        let c = Court::new(&[&n]);
+        c.refuses(&n.duty(25.0, &["854231"], &[DUTY]), "hs_codes", "854231");
+    }
+    // A row for one of the goods can name another one only to take it out of the list.
+    let n = notice(&format!(
+        "{DUTY}
+         # Annex A
+         | HTSUS subheading | Product description |
+         | 8542.31.00 | Processors and controllers |
+         | 8542.32.00 | Memories. Goods of 8542.31.00 are excluded from this Annex |"
+    ));
+    let c = Court::new(&[&n]);
+    c.refuses(&n.duty(25.0, &["854231"], &[DUTY]), "hs_codes", "854231");
 }
 
 // Which country

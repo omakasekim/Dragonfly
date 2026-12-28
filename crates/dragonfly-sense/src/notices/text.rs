@@ -140,13 +140,13 @@ pub struct Place {
 
 static PART: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)^[\s"'“‘«]*(?:proposed\s+)?(annex|appendix|supplement|schedule|attachment)\b(?:\s+no\.?)?(?:\s+([a-z]|[ivxlc]+|\d{1,3})\b)?(?:,?\s*part\s+([a-z]|[ivx]+|\d{1,2})\b)?(?:\s+to\s+part\s+(\d{3}))?"#,
+        r#"(?i)^[\s"'“‘«]*(?:proposed\s+)?(annex|appendix|supplement|schedule|attachment)\b(?:\s+no\.?)?(?:\s+([a-z]|[ivxlc]+|[0-9]{1,3})\b)?(?:,?\s*part\s+([a-z]|[ivx]+|[0-9]{1,2})\b)?(?:\s+to\s+part\s+([0-9]{3}))?"#,
     )
     .expect("a pattern")
 });
 
 static INNER_PART: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^[\s"'“‘]*(?:Part|PART)\s+([A-Z]|[IVX]+|\d{1,2})(?:\s*[.:—–-]|\s*$)"#).expect("a pattern")
+    Regex::new(r#"^[\s"'“‘]*(?:Part|PART)\s+([A-Z]|[IVX]+|[0-9]{1,2})(?:\s*[.:—–-]|\s*$)"#).expect("a pattern")
 });
 
 /// `Annexes` is `annex`.
@@ -435,7 +435,7 @@ pub(crate) struct Mark {
 }
 
 static MARK: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"^["“‘']{0,2}(?P<bracket>\()?(?:(?P<roman>(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|xvi))|(?P<number>\d{1,4})|(?P<small>[a-z]{1,3})|(?P<capital>[A-Z]))[).](?:\s|$)|^(?P<dash>[-–—•·])\s"#)
+    Regex::new(r#"^["“‘']{0,2}(?P<bracket>\()?(?:(?P<roman>(?:ii|iii|iv|vi|vii|viii|ix|xi|xii|xiii|xiv|xv|xvi))|(?P<number>[0-9]{1,4})|(?P<small>[a-z]{1,3})|(?P<capital>[A-Z]))[).](?:\s|$)|^(?P<dash>[-–—•·])\s"#)
         .expect("a pattern")
 });
 

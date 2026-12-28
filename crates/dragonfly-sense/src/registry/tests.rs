@@ -288,3 +288,51 @@ fn the_lists_are_found_and_fetched() {
     }
     assert!(sync(&world, Registry::FederalRegister).is_err());
 }
+
+/// Whatever is damaged in a list or a question: no panic, and no match that is not in the list.
+#[test]
+fn random_damage() {
+    let pieces = [
+        "<",
+        ">",
+        "</",
+        "&",
+        "&#x110000;",
+        "<uid>",
+        "]]>",
+        "\u{202e}",
+        "\u{0}",
+        "٠٦/٢٠/٢٠٢٥",
+        "31/02/2025",
+        "9999-99-99",
+        "\u{130}",
+    ];
+    let queries = [
+        "Atoll Chip Works Company Limited",
+        "IMO 1234567",
+        "inn 7700000101",
+        "MUP0001",
+        "uid 106",
+        "Атолл Чип Воркс",
+        "passport P00000102",
+    ];
+    for r in [Registry::OfacSdn, Registry::OfacConsolidated, Registry::EuSanctions, Registry::UkSanctions] {
+        let text = made_up::list(r).unwrap();
+        let good = list(r);
+        for seed in crate::damage::rounds(150) {
+            let mut dice = crate::damage::Dice::new(seed + 11);
+            let _ = List::read(r, &dice.damage(text, &pieces));
+            let q = dice.pick(&queries);
+            let q = dice.damage(q, &pieces);
+            for (e, by) in good.exactly(&q) {
+                if let FoundBy::Name { name, .. } = by {
+                    let of = |t: &str| {
+                        t.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>()
+                    };
+                    assert_eq!(of(&name), of(&q), "{seed}: {} for {q:?}", e.id);
+                }
+            }
+            let _ = (good.near(&q), mistyped(&q));
+        }
+    }
+}

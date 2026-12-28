@@ -43,6 +43,9 @@ pub struct Entry {
     pub found: Vec<Found>,
     /// Codes that the row itself takes out again.
     pub excepted: Vec<Found>,
+    /// Whether they only narrow the goods of this row, as in "3205 Colour lakes, other than preparations of heading 3208".
+    /// Otherwise they are taken out of the whole list.
+    pub narrows: bool,
     /// What the row says about the rate.
     pub rate: Option<Rate>,
     pub list: usize,
@@ -87,7 +90,7 @@ pub struct Reading {
 /// Sentences without any of these words are not read any further.
 static RELEVANT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)\b(?:dut(?:y|ies)|tariffs?|licen[sc]e|prohibit|bann?ed|barred|exclu|except|exempt|appl(?:y|ies)|subject to|impos|delet|suspen|terminat|revo[kc]|rescind|repeal|postpon|effective|in force|annex|\d+ ?(?:%|percent|per cent))|\d{4}[. \x{a0}]\d{2}",
+        r"(?i)\b(?:dut(?:y|ies)|tariffs?|licen[sc]e|prohibit|bann?ed|barred|exclu|except|exempt|appl(?:y|ies)|subject to|impos|delet|suspen|terminat|revo[kc]|rescind|repeal|postpon|effective|in force|annex|[0-9]+ ?(?:%|percent|per cent))|[0-9]{4}[. \x{a0}][0-9]{2}",
     )
     .expect("a pattern")
 });
@@ -106,7 +109,7 @@ static ELIGIBLE: LazyLock<Regex> =
 static PROPOSED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bpropos").expect("a pattern"));
 /// The title of a column with codes of goods.
 static CODE_COLUMN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)\b(?:(?:sub)?headings?|codes?|hts(?:us)?|cn(?: \d{4})?|hs|taric|schedule b|tariff (?:line|item|number)s?|statistical reporting numbers?)\b")
+    Regex::new(r"(?i)\b(?:(?:sub)?headings?|codes?|hts(?:us)?|cn(?: [0-9]{4})?|hs|taric|schedule b|tariff (?:line|item|number)s?|statistical reporting numbers?)\b")
         .expect("a pattern")
 });
 static RATE_COLUMN: LazyLock<Regex> =
@@ -130,7 +133,7 @@ static SUSPENDS: LazyLock<Regex> = LazyLock::new(|| {
 /// "In 2010, Brazil took steps to facilitate trade by suspending a tariff": that is a story and no act of the notice. An act
 /// has one of the words that such a story does without.
 static STORY: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^\W*in (?:early |late |mid-)?(?:january |february |march |april |may |june |july |august |september |october |november |december )?(?:19|20)\d\d,? ")
+    Regex::new(r"^\W*in (?:early |late |mid-)?(?:january |february |march |april |may |june |july |august |september |october |november |december )?(?:19|20)[0-9][0-9],? ")
         .expect("a pattern")
 });
 static ACT: LazyLock<Regex> =
@@ -369,6 +372,7 @@ impl Columns {
 struct Row {
     found: Vec<Found>,
     excepted: Vec<Found>,
+    narrows: bool,
     rate: Option<Rate>,
     /// A line of the tariff with a heading of chapter 99.
     tariff: Option<Sentence>,
@@ -377,7 +381,7 @@ struct Row {
 impl Row {
     fn read(b: &Block, columns: &Columns) -> Row {
         let at = |n: usize, f: Found| Found { at: f.at.start + b.cells[n].start..f.at.end + b.cells[n].start, ..f };
-        let mut out = Row::default();
+        let mut out = Row { narrows: true, ..Row::default() };
         let mut words = String::new();
         let mut rates: Vec<Rate> = Vec::new();
         for n in 0..b.cells.len() {
@@ -405,7 +409,9 @@ impl Row {
                     words.push(' ');
                 }
                 words += cell;
-                out.excepted.extend(behind_except(cell).into_iter().map(|f| at(n, f)));
+                let (excepted, narrows) = described(cell);
+                out.excepted.extend(excepted.into_iter().map(|f| at(n, f)));
+                out.narrows &= narrows;
             }
         }
         let has_rates = !rates.is_empty();
@@ -434,8 +440,38 @@ impl Row {
             (out.found, out.excepted) = (s.codes.clone(), s.excepted.clone());
             out.tariff = Some(s);
         }
+        out.narrows &= out.tariff.is_none() && !out.found.is_empty();
         out
     }
+}
+
+/// The codes that a description of goods takes out, and whether it only narrows its own goods with them. "Goods of 8542.31.00 are
+/// excluded from this Annex" is no description but a rule, wherever it stands.
+fn described(cell: &str) -> (Vec<Found>, bool) {
+    static TAKEN_OUT: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:excl(?:\.|uded\b)|exempt(?:ed)?\b|excepted\b|omitted\b)").expect("a pattern")
+    });
+    if !cell.contains(|c: char| c.is_ascii_digit()) {
+        return (Vec::new(), true);
+    }
+    let (mut out, mut narrows) = (Vec::new(), true);
+    for part in sentences(cell) {
+        let own = &cell[part.clone()];
+        let behind = behind_except(own);
+        let all = codes::in_text(own);
+        let named_before = all.iter().any(|f| !behind.iter().any(|b| b.at.start <= f.at.start));
+        let rule = match Sentence::read(own).says {
+            Says::Excepts | Says::TakesBack | Says::Deletes => !all.is_empty() || !behind.is_empty(),
+            Says::Denies => named_before,
+            _ => false,
+        };
+        narrows &= !rule;
+        let taken = if rule || TAKEN_OUT.is_match(own) { all } else { Vec::new() };
+        out.extend(
+            behind.into_iter().chain(taken).map(|f| Found { at: f.at.start + part.start..f.at.end + part.start, ..f }),
+        );
+    }
+    (out, narrows)
 }
 
 /// `Edible vegetables, except: 0713 10 peas`: in a table no word says that these are codes.
@@ -444,7 +480,8 @@ fn behind_except(cell: &str) -> Vec<Found> {
         Regex::new(r"(?i)\b(?:except(?:ing)?|excluding|other than|with the exception of)\b").expect("a pattern")
     });
     static CODE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\b\d{4}(?:[ .\x{a0}]\d{2}){1,3}\b|\b\d{4}\b|\b\d{6}\b|\b\d{8}\b").expect("a pattern")
+        Regex::new(r"\b[0-9]{4}(?:[ .\x{a0}][0-9]{2}){1,3}\b|\b[0-9]{4}\b|\b[0-9]{6}\b|\b[0-9]{8}\b")
+            .expect("a pattern")
     });
     let Some(cue) = CUE.find(cell) else { return Vec::new() };
     CODE.find_iter(&cell[cue.end()..])
@@ -505,8 +542,8 @@ impl Reading {
                     }
                     if !row.found.is_empty() || !row.excepted.is_empty() {
                         let list = out.list(text, &mut filling, i, direct);
-                        let (found, excepted) = (row.found, row.excepted);
-                        out.entries.push(Entry { block: i, found, excepted, rate: row.rate, list });
+                        let Row { found, excepted, narrows, rate, .. } = row;
+                        out.entries.push(Entry { block: i, found, excepted, narrows, rate, list });
                     }
                 }
                 Kind::Paragraph if is_codes(&b.text) => {
@@ -517,7 +554,14 @@ impl Reading {
                     out.mentions.extend(found.iter().map(|f| (i, f.clone())));
                     if !found.is_empty() {
                         let list = out.list(text, &mut filling, i, above);
-                        out.entries.push(Entry { block: i, found, excepted: Vec::new(), rate: None, list });
+                        out.entries.push(Entry {
+                            block: i,
+                            found,
+                            excepted: Vec::new(),
+                            narrows: false,
+                            rate: None,
+                            list,
+                        });
                     }
                 }
                 Kind::Paragraph => {
@@ -566,7 +610,7 @@ impl Reading {
                         if !found.is_empty() || !excepted.is_empty() {
                             let direct = std::iter::once(id).chain(above.iter().copied()).collect();
                             let list = out.list(text, &mut filling, i, direct);
-                            out.entries.push(Entry { block: i, found, excepted, rate: None, list });
+                            out.entries.push(Entry { block: i, found, excepted, narrows: false, rate: None, list });
                         }
                     }
                 }

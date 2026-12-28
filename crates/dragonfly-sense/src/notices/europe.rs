@@ -20,19 +20,20 @@ pub(super) const LICENCE: &str =
 pub(super) const MAX_TEXT: u64 = 40 << 20;
 
 static CELEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^3\d{4}[A-Z]{1,2}\d{4}(?:R?\(\d{2}\))?$").expect("a pattern"));
+    LazyLock::new(|| Regex::new(r"^3[0-9]{4}[A-Z]{1,2}[0-9]{4}(?:R?\([0-9]{2}\))?$").expect("a pattern"));
 
 /// The CELEX number out of itself, of an address, or of the name of an act: `Implementing Regulation (EU) 2018/886` and
 /// `Regulation (EU) No 833/2014`.
 pub(super) fn number(query: &str) -> Option<String> {
     static IN_ADDRESS: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)celex(?::|%3a|=)(3\d{4}[a-z]{1,2}\d{4})").expect("a pattern"));
+        LazyLock::new(|| Regex::new(r"(?i)celex(?::|%3a|=)(3[0-9]{4}[a-z]{1,2}[0-9]{4})").expect("a pattern"));
     static ELI: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"/eli/(reg|reg_impl|reg_del|dec|dec_impl|dec_del|dir)/(\d{4})/(\d{1,4})\b").expect("a pattern")
+        Regex::new(r"/eli/(reg|reg_impl|reg_del|dec|dec_impl|dec_del|dir)/([0-9]{4})/([0-9]{1,4})\b")
+            .expect("a pattern")
     });
     static NAME: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
-            r"(?i)^(?:council |commission )?(?:(?:implementing |delegated )?(?P<kind>regulation|decision|directive) )?\((?:EU|EC|CFSP|EU, Euratom)\) (?:(?P<no>no\.? ?)?(?P<a>\d{1,4})/(?P<b>\d{1,4}))$",
+            r"(?i)^(?:council |commission )?(?:(?:implementing |delegated )?(?P<kind>regulation|decision|directive) )?\((?:EU|EC|CFSP|EU, Euratom)\) (?:(?P<no>no\.? ?)?(?P<a>[0-9]{1,4})/(?P<b>[0-9]{1,4}))$",
         )
         .expect("a pattern")
     });
@@ -210,22 +211,64 @@ pub(super) fn about(json: &str) -> Result<About, Failure> {
     })
 }
 
+/// What a relation of the catalogue says that a later document does to an act. The name of one that this program does not know
+/// can mean a change, so it is taken for one, and then the document has to be read.
+fn effect(relation: &str) -> How {
+    let has = |words: &[&str]| words.iter().any(|w| relation.contains(w));
+    // "amended by": then the other one is the older. And whoever asks a court to annul an act ends nothing.
+    let by = has(&["_by_"]) && !has(&["declares_void_by_preliminary_ruling"]);
+    if by || has(&["request", "propos", "submits"]) {
+        How::Names
+    } else if has(&["void", "annuls", "repeal", "obsolete", "legal_replaces"]) {
+        How::Ends
+    } else if has(&["suspends", "defers"]) {
+        How::Suspends
+    } else if has(&["corrects"]) {
+        How::Corrects
+    } else if !relation.starts_with("resource_legal_") && !relation.starts_with("case-law_")
+        || has(&[
+            "_adopts",
+            "basis_for",
+            "based_on",
+            "confirms",
+            "contains",
+            "declares_",
+            "enforces",
+            "implements",
+            "incorporates",
+            "interpretes",
+            "opinion",
+            "question",
+            "refer",
+            "related_to",
+            "reviews_judgement",
+            "states_failure",
+        ])
+    {
+        How::Names
+    } else {
+        How::Amends
+    }
+}
+
+/// What kind of document it is, by its CELEX number.
+fn kind(celex: &str) -> &'static str {
+    match celex.as_bytes() {
+        [b'3', ..] if celex.contains("R(") => "Corrigendum",
+        [b'3', ..] => "Act",
+        [b'5', ..] => "Preparatory document",
+        [b'6', _, _, _, _, _, b'N', ..] => "Case brought before the court",
+        [b'6', _, _, _, _, _, b'C', ..] => "Opinion of an advocate general",
+        [b'6', _, _, _, _, _, b'A' | b'J' | b'O', ..] => "Decision of the court",
+        [b'6', ..] => "Document of the court",
+        _ => "Document",
+    }
+}
+
 pub(super) fn later(json: &str) -> Result<Vec<Later>, Failure> {
     let mut out: Vec<Later> = Vec::new();
     for r in rows(json)? {
-        let relation = value(&r, "how").rsplit(['#', '/']).next().unwrap_or_default().to_string();
-        let how = if relation.contains("suspend") {
-            How::Suspends
-        } else if relation.contains("repeal") || relation.contains("annul") || relation.contains("invalidat") {
-            How::Ends
-        } else if relation.contains("correct") {
-            How::Corrects
-        } else if ["amends", "modif", "replac", "derogat", "extends", "completes"].iter().any(|w| relation.contains(w))
-        {
-            How::Amends
-        } else {
-            How::Names
-        };
+        let how = effect(value(&r, "how").rsplit(['#', '/']).next().unwrap_or_default());
         // A consolidated version is the same law again, with what has changed since.
         let number = value(&r, "celex").to_string();
         if number.starts_with('0') {
@@ -241,7 +284,7 @@ pub(super) fn later(json: &str) -> Result<Vec<Later>, Failure> {
             None => out.push(Later {
                 how,
                 name: clean(value(&r, "title")),
-                kind: if number.contains("R(") { "Corrigendum" } else { "Act" }.to_string(),
+                kind: kind(&number).to_string(),
                 signed: day("signed"),
                 begins: begins.into_iter().collect(),
                 page: Some(format!("https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=CELEX:{number}")),
@@ -498,6 +541,86 @@ mod tests {
         ] {
             assert_eq!(number(query).as_deref(), n, "{query}");
         }
+    }
+
+    /// All relations between acts, and from the courts to acts, that the catalogue had in December 2026.
+    #[test]
+    fn what_later_documents_do() {
+        let ends = "case-law_declares_void_by_preliminary_ruling case-law_declares_void case-law_incidentally_declares_void \
+                    case-law_partially_annuls does_repeal_of implicitly_repeals renders_obsolete repeals replaces";
+        let suspends = "case-law_defers_application_of case-law_suspends_application_of defers_application_of partially_suspends \
+                        suspends";
+        let corrects = "case-law_corrects_judgement corrects";
+        let amends = "adds_to amends case-law_affects case-law_amends completes derogates does_deletion_of does_impact_of \
+                      does_insertion_of does_renumbering_of does_replacement_of extends_application extends_validity_of influences \
+                      reestablishes added_to does_something_new_with";
+        let names = "adopted_by adopts amended_by amendment_proposed_by application_deferred_by application_extended_by based_on \
+                     basis_for case-law_confirms case-law_declares_incidentally_valid case-law_declares_valid \
+                     case-law_immediately_enforces case-law_interpretes case-law_interpretes_judgement \
+                     case-law_national_based_on case-law_requests_annulment_of \
+                     case-law_requests_for_failure_to_fulfill_an_obligation_for case-law_requests_interpretation \
+                     case-law_requests_opinion case-law_requests_validation case-law_reviews_judgement \
+                     case-law_states_failure_concerning communication_case_new_requests_annulment_of \
+                     communication_case_new_requests_establishment_of_failure_of_obligation \
+                     communication_case_new_requests_inapplicability communication_case_new_requests_partial_annulment_of \
+                     communication_case_new_submits_preliminary_question communication_request_opinion_requests_opinion_on \
+                     completed_by confirmed_by confirms contains_ep_opinion_on corrected_by derogated_by implemented_by \
+                     implements implicitly_repealed_by incorporated_by incorporates influenced_by \
+                     interpreted_authoritatively_by interpretes_authoritatively opinion_cjeu_given_on partially_adopted_by \
+                     partially_adopts partially_referred_to partially_refers_to partially_suspended_by proposes_to_amend \
+                     reestablished_by related_question_to related_to rendered_obsolete_by repealed_by replaced_by suspended_by \
+                     tackles_similar_question_as validity_extended_by measure_national_implementing_implements \
+                     summary_legislation_eu_summarizes";
+        for (names, how) in [
+            (ends, How::Ends),
+            (suspends, How::Suspends),
+            (corrects, How::Corrects),
+            (amends, How::Amends),
+            (names, How::Names),
+        ] {
+            for n in names.split_whitespace() {
+                let whole = ["case-law_", "communication_", "opinion_", "measure_", "summary_"]
+                    .iter()
+                    .any(|p| n.starts_with(p));
+                let relation = format!("{}{n}_resource_legal", if whole { "" } else { "resource_legal_" });
+                assert_eq!(effect(&relation), how, "{relation}");
+            }
+        }
+        for n in [
+            "work_cites_work",
+            "work_related_to_work",
+            "act_consolidated_based_on_resource_legal",
+            "work_has_successor_work",
+            "",
+        ] {
+            assert_eq!(effect(n), How::Names);
+        }
+    }
+
+    /// An action that was brought against an act is no end of it, and a judgment that declares it void is one.
+    #[test]
+    fn courts() {
+        let row = |how: &str, celex: &str, signed: &str| {
+            let v = |v: &str| serde_json::json!({ "type": "literal", "value": v });
+            let how = format!("http://publications.europa.eu/ontology/cdm#{how}");
+            serde_json::json!({ "how": v(&how), "celex": v(celex), "signed": v(signed), "title": v("Made up") })
+        };
+        let rows = [
+            row("communication_case_new_requests_annulment_of_resource_legal", "62025TN9001", "2025-01-21"),
+            row("work_cites_work", "62025TJ9001", "2026-05-06"),
+            row("case-law_declares_void_resource_legal", "62025TJ9001", "2026-05-06"),
+            row("work_cites_work", "62025CC9002", "2026-01-15"),
+        ];
+        let all = later(&serde_json::json!({ "results": { "bindings": rows } }).to_string()).unwrap();
+        let got: Vec<_> = all.iter().map(|l| (l.number.as_deref().unwrap(), l.how, l.kind.as_str())).collect();
+        assert_eq!(
+            got,
+            [
+                ("62025TN9001", How::Names, "Case brought before the court"),
+                ("62025TJ9001", How::Ends, "Decision of the court"),
+                ("62025CC9002", How::Names, "Opinion of an advocate general"),
+            ]
+        );
     }
 
     #[test]

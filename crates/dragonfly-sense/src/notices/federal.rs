@@ -3,7 +3,8 @@
 
 use std::sync::LazyLock;
 
-use dragonfly_core::{Date, Failure, Maybe, Registry, Request};
+use dragonfly_core::jiff::ToSpan;
+use dragonfly_core::{Date, Failure, Maybe, Registry, Request, day, now};
 use regex::Regex;
 use serde::Deserialize;
 
@@ -43,8 +44,9 @@ fn fields(more: &[&str]) -> String {
     FIELDS.iter().chain(more).map(|f| format!("fields%5B%5D={f}")).collect::<Vec<_>>().join("&")
 }
 
-static NUMBER: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:[A-Z]\d{1,2}-)?(?:\d{4}|\d{2})-\d{1,6}$|^E\d{1,2}-\d{1,6}$").expect("a pattern"));
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:[A-Z][0-9]{1,2}-)?(?:[0-9]{4}|[0-9]{2})-[0-9]{1,6}$|^E[0-9]{1,2}-[0-9]{1,6}$").expect("a pattern")
+});
 
 /// `2024-21217` out of itself, of `FR Doc. 2024-21217` or of an address of the Federal Register.
 pub(super) fn number(query: &str) -> Option<String> {
@@ -72,17 +74,17 @@ pub(super) fn later_request(about: &About) -> Request {
     let words: Vec<String> = about.citations.iter().map(|c| format!("\"{c}\"")).collect();
     let since =
         about.published.known().map_or(String::new(), |d| format!("&conditions%5Bpublication_date%5D%5Bgte%5D={d}"));
-    search("federal_register_later", &words.join(" | "), &since, MOST)
+    search("federal_register_later", &words.join(" | "), &since, "oldest", MOST)
 }
 
 /// `Executive Order 14195`, `Proclamation 10896` or `89 FR 76581`, as the journal writes it.
 pub(super) fn citation(query: &str) -> Option<String> {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"(?i)^(?:(?P<eo>executive order|e\.? ?o\.?)|proclamation|proc\.?) (?:no\.? ?)?(?P<n>\d{4,5})$")
+        Regex::new(r"(?i)^(?:(?P<eo>executive order|e\.? ?o\.?)|proclamation|proc\.?) (?:no\.? ?)?(?P<n>[0-9]{4,5})$")
             .expect("a pattern")
     });
     static PAGE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?i)^(\d{1,3}) (?:fr|fed\.? ?reg\.?) (\d{1,6})$").expect("a pattern"));
+        LazyLock::new(|| Regex::new(r"(?i)^([0-9]{1,3}) (?:fr|fed\.? ?reg\.?) ([0-9]{1,6})$").expect("a pattern"));
     let q = clean(query);
     if let Some(c) = ORDER.captures(&q) {
         let kind = if c.name("eo").is_some() { "Executive Order" } else { "Proclamation" };
@@ -94,7 +96,9 @@ pub(super) fn citation(query: &str) -> Option<String> {
 /// The documents of the President that name an order, the oldest first: that is the order itself.
 pub(super) fn order_request(name: &str) -> Option<Request> {
     let order = name.starts_with("Executive Order") || name.starts_with("Proclamation");
-    order.then(|| search("federal_register_search", &format!("\"{name}\""), "&conditions%5Btype%5D%5B%5D=PRESDOCU", 20))
+    order.then(|| {
+        search("federal_register_search", &format!("\"{name}\""), "&conditions%5Btype%5D%5B%5D=PRESDOCU", "oldest", 20)
+    })
 }
 
 /// Everything that prints a code of four or six digits, the newest first. The days are not in the question, so that one
@@ -104,23 +108,21 @@ pub(super) fn code_request(code: &str) -> Request {
         (heading, "") => format!("\"heading {heading}\" | {heading}.*"),
         (heading, rest) => format!("\"{heading}.{rest}\" | {heading}.{rest}* | \"{code}\""),
     };
-    search_request(&words, None, None, MOST)
+    search("federal_register_search", &words, "", "newest", MOST)
 }
 
-/// The newest notices with these words, from a day on.
+/// The notices that fit these words best, in this time.
 pub(super) fn search_request(words: &str, since: Option<Date>, until: Option<Date>, most: usize) -> Request {
     let day = |what: &str, d: Option<Date>| {
         d.map_or(String::new(), |d| format!("&conditions%5Bpublication_date%5D%5B{what}%5D={d}"))
     };
     let rest = day("gte", since) + &day("lte", until);
-    let mut r = search("federal_register_search", words, &rest, most);
-    r.url = r.url.replace("&order=oldest", "&order=newest");
-    r
+    search("federal_register_search", words, &rest, "relevance", most)
 }
 
-fn search(source: &str, words: &str, rest: &str, most: usize) -> Request {
+fn search(source: &str, words: &str, rest: &str, order: &str, most: usize) -> Request {
     let url = format!(
-        "{API}.json?conditions%5Bterm%5D={}{rest}&order=oldest&per_page={most}&{}",
+        "{API}.json?conditions%5Bterm%5D={}{rest}&order={order}&per_page={most}&{}",
         encoded(words),
         fields(&[])
     );
@@ -128,8 +130,10 @@ fn search(source: &str, words: &str, rest: &str, most: usize) -> Request {
 }
 
 pub(super) fn text_request(about: &About) -> Request {
-    // It can be corrected for some days after it has come out.
-    Request::new(Registry::FederalRegister.as_str(), about.text_url.clone(), LICENCE).max_bytes(MAX_TEXT)
+    let r = Request::new(Registry::FederalRegister.as_str(), about.text_url.clone(), LICENCE).max_bytes(MAX_TEXT);
+    // It can be corrected for some days after it has come out. Then it stays, and whoever has it needs not ask every day.
+    let old = about.published.known().and_then(|d| d.checked_add(60.days()).ok()).is_some_and(|d| d < day(now()));
+    if old { r.fresh_for(std::time::Duration::from_secs(30 * 24 * 3600)) } else { r }
 }
 
 #[derive(Deserialize)]
@@ -225,7 +229,8 @@ pub(super) fn about(json: &str) -> Result<(About, Vec<Later>), Failure> {
 
 /// `Amended by: EO 14228, March 3, 2025; EO 14256, April 2, 2025`, one line for each kind.
 fn dispositions(notes: &str) -> Vec<Later> {
-    static ITEM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([A-Z][a-z]+\.? \d{1,2}, \d{4})").expect("a pattern"));
+    static ITEM: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"([A-Z][a-z]+\.? [0-9]{1,2}, [0-9]{4})").expect("a pattern"));
     let mut out = Vec::new();
     for line in notes.lines() {
         let Some((kind, items)) = line.split_once(':') else { continue };

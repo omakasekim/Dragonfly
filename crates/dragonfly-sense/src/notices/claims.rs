@@ -84,6 +84,8 @@ pub(crate) struct Finding {
 
 /// Shorter quotes stand in too many places to prove anything.
 const MIN_QUOTE_WORDS: usize = 5;
+/// The program reads the whole sentence, but somebody who reads only the quote could not see the measure in it.
+const LEFT_OUT: &str = "The quote leaves out the words that lay the measure down.";
 /// More exceptions in words nobody would read, and then nobody knows on what the result depends.
 const MAX_EXCEPTIONS: usize = 30;
 const MAX_EXCEPTION_BYTES: usize = 16_000;
@@ -95,7 +97,7 @@ const SHOWN: usize = 12;
 struct Judged {
     /// The sentences of the right kind, the nearest first.
     laying: Vec<usize>,
-    /// Whether a quote touches one of them.
+    /// Whether a quote shows the words of one of them that lay the measure down.
     touched: bool,
     /// The sentence that names the country, or all of them.
     country: Option<usize>,
@@ -119,6 +121,8 @@ pub(crate) struct Court<'a> {
     c: &'a Claim<'a>,
     /// The sentences that the quotes touch, and the blocks.
     touched: Vec<usize>,
+    /// Those of them of which the quotes show the words that lay something down.
+    shown: Vec<usize>,
     blocks: BTreeSet<usize>,
     lists: HashMap<usize, Rc<Judged>>,
     out: Finding,
@@ -238,6 +242,7 @@ impl<'a> Court<'a> {
             r,
             c,
             touched: Vec::new(),
+            shown: Vec::new(),
             blocks: BTreeSet::new(),
             lists: HashMap::new(),
             out: Finding::default(),
@@ -283,7 +288,7 @@ impl<'a> Court<'a> {
     fn run(&mut self) {
         self.document();
         self.quotes();
-        if !self.touched.iter().any(|i| self.lays(*i)) {
+        if !self.shown.iter().any(|i| self.lays(*i)) {
             self.nothing_laid_down();
             return;
         }
@@ -437,6 +442,11 @@ impl<'a> Court<'a> {
             self.refuse("timestamp_utc", begin, "The journal gives no number for it, so this program cannot read it.");
             return false;
         };
+        if super::number(self.n.about.registry, number).is_none() {
+            let to_do = "This program reads acts and notices and no other documents, such as judgments. Somebody has to look at it.";
+            self.refuse("timestamp_utc", begin, to_do);
+            return false;
+        }
         let Some(there) = look(number) else {
             self.out.wanted.push(number.clone());
             self.refuse(
@@ -539,12 +549,21 @@ impl<'a> Court<'a> {
 
     fn touch(&mut self, p: &Place) {
         self.blocks.extend(p.first..=p.last);
-        let touched = self.r.statements.iter().enumerate().filter(|(_, s)| {
-            (p.first..=p.last).contains(&s.block)
-                && (s.block != p.first || s.at.end > p.from)
-                && (s.block != p.last || s.at.start < p.to)
-        });
-        self.touched.extend(touched.map(|(i, _)| i));
+        for (i, s) in self.r.statements.iter().enumerate() {
+            let covers = |from: usize, to: usize| {
+                (p.first..=p.last).contains(&s.block)
+                    && (s.block != p.first || to > p.from)
+                    && (s.block != p.last || from < p.to)
+            };
+            if covers(s.at.start, s.at.end) {
+                self.touched.push(i);
+                // An item of a list and a line of the tariff have no such words of their own.
+                let words = &s.s.laying;
+                if words.is_empty() || covers(s.at.start + words.start, s.at.start + words.end) {
+                    self.shown.push(i);
+                }
+            }
+        }
     }
 
     fn not_there(&mut self, field: &str, words: &str) {
@@ -609,6 +628,11 @@ impl<'a> Court<'a> {
             let words = short(self.sentence(i), 400);
             let binding = self.text().blocks[s.block].binding;
             let reason = match s.s.says {
+                Says::LaysDown(_) if self.lays(i) => {
+                    said = true;
+                    self.refuse(&field, LEFT_OUT, format!("Quote the whole sentence: “{words}”"));
+                    continue;
+                }
                 Says::LaysDown(act) => {
                     said = true;
                     self.refuse(
@@ -670,7 +694,7 @@ impl<'a> Court<'a> {
             let lays = self.lays(*i);
             if lays {
                 out.laying.push(*i);
-                out.touched |= self.touched.contains(i);
+                out.touched |= self.shown.contains(i);
                 match (&s.s.whose, has) {
                     (Whose::All, _) => out.all = out.all.or(Some(*i)),
                     (_, Some(true)) => out.country = out.country.or(Some(*i)),
@@ -742,15 +766,16 @@ impl<'a> Court<'a> {
         if let Some(s) = good.first() {
             let i = s.judged.laying[0];
             let words = short(self.sentence(i), 500);
-            self.code(
-                hs,
-                "The notice lists it, but under another sentence than the quoted one.",
-                format!("Quote the sentence that the list hangs on: “{words}”"),
-            );
+            let why = if s.judged.laying.iter().any(|i| self.touched.contains(i)) {
+                LEFT_OUT
+            } else {
+                "The notice lists it, but under another sentence than the quoted one."
+            };
+            self.code(hs, why, format!("Quote the sentence that the list hangs on: “{words}”"));
             return Vec::new();
         }
         let mut all_goods: Vec<usize> =
-            self.touched.iter().copied().filter(|i| self.lays(*i) && r.statements[*i].s.all_goods).collect();
+            self.shown.iter().copied().filter(|i| self.lays(*i) && r.statements[*i].s.all_goods).collect();
         // Of several sentences about all goods those that name this country count.
         let names_it = |i: &usize| {
             let whose = &r.statements[*i].s.whose;
@@ -1353,6 +1378,10 @@ impl<'a> Court<'a> {
         for s in supports.iter().filter(|s| s.judged.touched) {
             for e in r.entries_of(s.hs) {
                 let l = &r.lists[e.list];
+                // The description of other goods says nothing about these.
+                if e.narrows && l.spoilt.is_none() && !e.found.iter().any(|f| f.cover(s.hs).is_some()) {
+                    continue;
+                }
                 let (says, why) = match &l.spoilt {
                     Some((says @ (Says::Excepts | Says::TakesBack | Says::Denies | Says::Deletes), why)) => {
                         (*says, why.as_str())
@@ -1538,10 +1567,10 @@ impl<'a> Court<'a> {
     fn only_points(&self, words: &str) -> bool {
         static PLACES: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(
-                r"(?x)\b(?:sub)?headings?\ 99\d\d[\d.,\ -]*(?:(?:and|or|through|to)\ 99\d\d[\d.,\ -]*)*
+                r"(?x)\b(?:sub)?headings?\ 99[0-9][0-9][0-9.,\ -]*(?:(?:and|or|through|to)\ 99[0-9][0-9][0-9.,\ -]*)*
                   |\b(?:sub)?(?:divisions?|paragraphs?|sections?)\ (?:\(\w{1,5}\))+(?:(?:,|\ and|\ or|\ through|\ to|,\ and)\ (?:\(\w{1,5}\))+)*
                   |\bthis\ (?:sub)?(?:division|paragraph|section|chapter|note)\b
-                  |\b(?:u\.?s\.?\ )?notes?\ \d{1,3}(?:\(\w{1,5}\))*",
+                  |\b(?:u\.?s\.?\ )?notes?\ [0-9]{1,3}(?:\(\w{1,5}\))*",
             )
             .expect("a pattern")
         });
@@ -1620,7 +1649,7 @@ impl<'a> Court<'a> {
     /// The blocks between the headings around the sentence that was quoted.
     fn section(&self, j: &Judged) -> std::ops::Range<usize> {
         let blocks = &self.text().blocks;
-        let Some(i) = j.laying.iter().find(|i| self.touched.contains(i)) else { return 0..0 };
+        let Some(i) = j.laying.iter().find(|i| self.shown.contains(i)) else { return 0..0 };
         let at = self.r.statements[*i].block;
         let heading = |b: &super::text::Block| matches!(b.kind, Kind::Heading(_));
         let from = blocks[..at].iter().rposition(heading).unwrap_or(0);
@@ -1770,7 +1799,7 @@ impl<'a> Court<'a> {
     /// The first sentence of the notice with which the claim would hold.
     fn better_quote(&self) -> Option<&'a str> {
         (0..self.r.statements.len())
-            .filter(|i| self.lays(*i) && !self.touched.contains(i))
+            .filter(|i| self.lays(*i) && !self.shown.contains(i))
             .take(120)
             .map(|i| self.sentence(i))
             .find(|words| {
@@ -1797,8 +1826,8 @@ fn spoils(says: Says) -> &'static str {
 
 /// `20` of "subdivision (s)(i) of note 20 to subchapter III of chapter 99", `31` of "U.S. note 31 to this subchapter".
 fn notes_of_chapter_99(text: &str) -> BTreeSet<String> {
-    static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bnotes? (\d{1,3})\b").expect("a pattern"));
-    static OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^["“]?(\d{1,3})\. ?\("#).expect("a pattern"));
+    static NOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bnotes? ([0-9]{1,3})\b").expect("a pattern"));
+    static OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^["“]?([0-9]{1,3})\. ?\("#).expect("a pattern"));
     NOTE.captures_iter(text).chain(OWN.captures(text)).map(|c| c[1].to_string()).collect()
 }
 
