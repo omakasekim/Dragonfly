@@ -47,9 +47,14 @@ pub fn read(path: &Path, max: u64) -> Result<Vec<u8>, Failure> {
     if !fs::metadata(path).map_err(|e| say(&e))?.is_file() {
         return Err(say(&"it is no ordinary file"));
     }
+    read_all(fs::File::open(path).map_err(|e| say(&e))?, max).map_err(|e| say(&e))
+}
+
+/// Everything that comes, if it is at most `max` bytes.
+pub fn read_all(from: impl Read, max: u64) -> Result<Vec<u8>, Failure> {
     let mut out = Vec::new();
-    fs::File::open(path).and_then(|f| f.take(max + 1).read_to_end(&mut out)).map_err(|e| say(&e))?;
-    if out.len() as u64 > max { Err(say(&format!("it has more than {max} bytes"))) } else { Ok(out) }
+    from.take(max + 1).read_to_end(&mut out).map_err(|e| Failure(e.to_string()))?;
+    if out.len() as u64 > max { Err(Failure(format!("it has more than {max} bytes"))) } else { Ok(out) }
 }
 
 /// Such as `12 MB`, for a person.

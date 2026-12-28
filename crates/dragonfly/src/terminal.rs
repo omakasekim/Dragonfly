@@ -74,7 +74,8 @@ impl Terminal {
         self.columns(&t.head, &t.rows, t.left)
     }
 
-    /// Columns under each other: the first `left` begin at the same place, the others end there.
+    /// Columns under each other: the first `left` begin at the same place, the others end there. What does not fit is cut,
+    /// but a text in the last column goes on in the next line.
     fn columns(&self, head: &[String], rows: &[Vec<String>], left: usize) -> String {
         const BETWEEN: usize = 2;
         let head: Vec<String> = head.iter().map(|h| line(h, usize::MAX)).collect();
@@ -85,8 +86,11 @@ impl Terminal {
         let word = |i: usize| head.get(i).map_or(0, |h| h.split(' ').map(|w| w.chars().count()).max().unwrap_or(0));
         let mut widths: Vec<usize> =
             (0..n).map(|i| rows.iter().map(|r| long(r, i)).max().unwrap_or(0).max(word(i)).max(1)).collect();
+        let goes_on = |i: usize| i + 1 == n && n <= left;
         while widths.iter().sum::<usize>() + BETWEEN * n.saturating_sub(1) > self.width {
-            let widest = (0..n).max_by_key(|i| widths[*i]).expect("more than nothing is too wide");
+            let widest = (0..n)
+                .max_by_key(|i| if goes_on(*i) && widths[*i] > 40 { usize::MAX } else { widths[*i] })
+                .expect("more than nothing is too wide");
             if widths[widest] <= 12 {
                 break;
             }
@@ -110,7 +114,17 @@ impl Terminal {
                 out.push(self.pale(&one(&folded.iter().map(cell).collect::<Vec<_>>())));
             }
         }
-        out.extend(rows.iter().map(|r| one(r)));
+        for mut r in rows {
+            let long = if r.len() == n && goes_on(n - 1) { r.pop() } else { None };
+            let mut parts = long.map(|c| fold(&c, widths[n - 1])).unwrap_or_default().into_iter();
+            r.extend(parts.next());
+            out.push(one(&r));
+            for part in parts {
+                let mut below = vec![String::new(); n - 1];
+                below.push(part);
+                out.push(one(&below));
+            }
+        }
         out.join("\n")
     }
 
@@ -195,6 +209,16 @@ mod tests {
             plain(100).table(&t),
             "                                 Lost\n                              output,\n                              million\n\
              Economy        Industry           EUR\nTokelau        metals (C24)     14.01\nCôte d'Ivoire  metals (C24)  −1,252.2"
+        );
+    }
+
+    #[test]
+    fn a_long_text_in_the_last_column_goes_on_below() {
+        let rows = [["missing", "source baci", "not here: who sold which goods to whom in a year, from CEPII. Get it"]];
+        let t = Table { head: vec![], rows: rows.map(|r| r.map(String::from).to_vec()).to_vec(), left: 3 };
+        assert_eq!(
+            plain(63).table(&t),
+            "missing  source baci  not here: who sold which goods to whom in\n                      a year, from CEPII. Get it"
         );
     }
 

@@ -190,6 +190,17 @@ impl Engine {
     }
 }
 
+impl Engine {
+    /// Does a step of a run once more, with what is in the store and nothing else.
+    pub fn again(store: &Store, step: &crate::runs::Step, job: &Job) -> Result<Vec<u8>, String> {
+        let Some(tool) = TOOLS.iter().find(|t| t.name == step.tool) else {
+            return Err(format!("this version has no tool {:?}", line(&step.tool, 60)));
+        };
+        let web = Web::new(store).offline();
+        (tool.run)(store, &Watched { fetch: &web, job }, step.arguments.clone(), job).map(|a| a.json)
+    }
+}
+
 /// The definitions as MCP wants them.
 pub fn definitions() -> Vec<Value> {
     let one = |t: &Tool| {

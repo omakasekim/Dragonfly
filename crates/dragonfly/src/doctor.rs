@@ -1,0 +1,116 @@
+//! `dragonfly doctor`: what is here, what is missing, what it is needed for, and how to get it. It asks no server.
+
+use dragonfly_core::{Store, now};
+use dragonfly_sense::gdelt::{self, Stream};
+use serde::{Deserialize, Serialize};
+
+use crate::sync::SOURCES;
+use crate::text::{count, size};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    Ok,
+    /// Missing, but a part of Dragonfly works without it.
+    Optional,
+    /// Nothing works before this is right.
+    Wrong,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Finding {
+    pub state: State,
+    pub what: String,
+    pub detail: String,
+}
+
+/// Less than this is too little for the sources and the tables made of them.
+const ROOM: u64 = 3 << 30;
+
+/// Looks at everything. `opened` is the store, or why it does not open.
+pub fn look(opened: &Result<Store, String>, runs: usize) -> Vec<Finding> {
+    let mut out = Vec::new();
+    let mut add = |state, what: &str, detail: String| out.push(Finding { state, what: what.into(), detail });
+    let store = match opened {
+        Ok(s) => s,
+        Err(e) => {
+            add(State::Wrong, "data", e.clone());
+            return out;
+        }
+    };
+    let root = store.root().display();
+    match rustix::fs::statvfs(store.root()) {
+        Ok(s) => {
+            let free = s.f_bavail.saturating_mul(s.f_frsize);
+            let state = if free < ROOM { State::Optional } else { State::Ok };
+            let small =
+                if free < ROOM { ", which is little: the sources and their tables take some gigabytes" } else { "" };
+            add(state, "data", format!("{root}, {} free{small}", size(free)));
+        }
+        Err(e) => {
+            add(State::Optional, "data", format!("{root}, and the system does not say how much room there is: {e}"))
+        }
+    }
+    match store.audit_log(i64::MAX, 0).and_then(|_| store.moment()) {
+        Ok(m) => add(State::Ok, "log", format!("whole, {} documents and {} records so far", m.documents, m.records)),
+        Err(e) => add(State::Wrong, "log", e.0),
+    }
+    match store.tables() {
+        Ok(_) => add(State::Ok, "tables", "DuckDB opens them".into()),
+        Err(e) => add(State::Wrong, "tables", e.0),
+    }
+    for s in &SOURCES {
+        let get = format!("run dragonfly sync {}", s.name);
+        let state = State::Optional;
+        let what = format!("source {}", s.name);
+        let stream = match s.name {
+            "gdelt" => Some(Stream::English),
+            "gdelt_translated" => Some(Stream::Translated),
+            _ => None,
+        };
+        if let Some(stream) = stream {
+            match gdelt::last_day(store, stream) {
+                Ok(Some(day)) => add(State::Ok, &what, format!("events up to {day}")),
+                Ok(None) => add(state, &what, format!("not here: {}. To get it, {get}", s.about)),
+                Err(e) => add(State::Wrong, &what, e.0),
+            }
+            continue;
+        }
+        match store.documents_of(s.name) {
+            Ok(d) if d.is_empty() => add(state, &what, format!("not here: {}. To get it, {get}", s.about)),
+            Ok(d) => {
+                let bytes = d.iter().map(|d| d.provenance.bytes).sum();
+                let last = d.iter().map(|d| d.provenance.fetched_at).max().unwrap_or_else(now);
+                let days = (now().as_second() - last.as_second()) / 86_400;
+                let age = match days {
+                    ..=0 => "today".to_string(),
+                    1 => "yesterday".into(),
+                    n => format!("{n} days ago"),
+                };
+                add(State::Ok, &what, format!("{}, {}, fetched {age}", count(d.len(), "document"), size(bytes)));
+            }
+            Err(e) => add(State::Wrong, &what, e.0),
+        }
+    }
+    add(State::Ok, "runs", if runs == 0 { "none yet: try dragonfly demo".into() } else { count(runs, "run") });
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_store_is_fine_and_a_strange_one_is_not() {
+        let d = tempfile::tempdir().unwrap();
+        let all = look(&Store::open(d.path()).map_err(|e| e.0), 0);
+        assert!(all.iter().all(|f| f.state != State::Wrong), "{all:?}");
+        let missing: Vec<_> =
+            all.iter().filter(|f| f.detail.starts_with("not here")).map(|f| f.what.as_str()).collect();
+        assert_eq!(missing.len(), SOURCES.len());
+        assert!(all.iter().any(|f| f.detail.contains("run dragonfly sync figaro")));
+        std::fs::write(d.path().join("state.sqlite"), "something else entirely, and long enough to be read").unwrap();
+        let all = look(&Store::open(d.path()).map_err(|e| e.0), 0);
+        assert_eq!((all.len(), all[0].state), (1, State::Wrong));
+    }
+}

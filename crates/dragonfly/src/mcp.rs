@@ -21,7 +21,7 @@ const NOW: &str = "2026-07-28";
 /// Those with a handshake, the newest first.
 const BEFORE: [&str; 3] = ["2025-11-25", "2025-06-18", "2024-11-05"];
 /// The largest call that makes sense is a shock with 2,000 goods and 50 quotes, a tenth of this.
-const MAX_LINE: usize = 4 << 20;
+pub const MAX_LINE: usize = 4 << 20;
 /// Calls that wait for their turn, with the one that runs.
 const MAX_CALLS: usize = 32;
 /// For the calls that are still there when the input ends. Whoever wants more has to stay.
