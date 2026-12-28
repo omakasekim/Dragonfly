@@ -248,6 +248,21 @@ def gaps(t, good, first, last):
     return out
 
 
+def by_chance(name, **wanted):
+    """The row of a table of false alarms."""
+    with open(ROOT / f"crates/dragonfly-trace/src/{name}.csv", encoding="utf-8") as f:
+        return next({k: float(v) for k, v in r.items()} for r in csv.DictReader(f) if all(int(r[k]) == v for k, v in wanted.items()))
+
+
+def chance_of_search(ways):
+    """How many countries stand out and how many pass the first leg where nothing has happened, in a search like this one."""
+    first, last = map(index, JUDGED_OF_CARS)
+    row = by_chance("chance", gap=first - index(BASELINE_OF_CARS) - 12, months=last - first + 1)
+    old = sum(1 for w in ways.values() if any(w[0]))
+    of = lambda what: old * row[what] / row["tested"] + (len(ways) - old) * row[f"new_{what}"] / row["new_tested"]
+    return of("flagged"), of("passed")
+
+
 class Page:
     """The tables and sentences of the page, and whether they say what comes out here."""
 
@@ -293,6 +308,7 @@ def check_cars(t, page):
     page.same("the countries of the first sentence", str(sorted(re.split(", | and ", named[1]))), str(sorted(passed)))
     old = [w for w in ways.values() if any(w[0])]
     page.sentence(r"\n(\d+) countries were put to the test, and (\d+) more", len(old), len(ways) - len(old))
+    page.sentence(r"a search like this one flags (.*?) countries in the mean, and (.*?) of them pass", *chance_of_search(ways))
     rows = {row[0]: row for row in page.table("Country", "Alert")[0]}
     page.same("the countries that stand out", ", ".join(sorted(rows)), ", ".join(sorted(t.name[c] for c in found)))
     for country, says in found.items():
@@ -359,6 +375,11 @@ def check_parts(t, page):
             r"In the same months of the year before it was (\d+) of (\d+), and (\d+) passed",
             len(now), len(of(now, 0)), len(of(now, 1)), len(of(earlier, 0)), len(earlier), len(of(earlier, 1)),
         )  # fmt: skip
+        chance = by_chance("chance_gaps", months=10)
+        page.sentence(
+            rf"\n{good} .*? at dates where nothing is known to have happened, it would be (.*?) and (.*?)\. In",
+            *(chance[what] / chance["pairs"] * len(now) for what in ("flagged", "moderate")),
+        )
         listed = {(row[0], row[1]): row for row in rows}
         passed = {(t.name[a], t.name[b]): now[a, b] for a, b in of(now, 1)}
         page.same(f"{good}, pairs", str(sorted(listed)), str(sorted(passed)))
@@ -375,7 +396,7 @@ def check_parts(t, page):
 
 def check_further(t, page):
     """Six goods, of which only the first leg is judged, for the member of the EU whose sales to Russia fell the most."""
-    rows, all_three, any_of_them, elsewhere, all_passed = page.table("Good")[0], 0, 0, 0, 0
+    rows, all_three, any_of_them, elsewhere, all_passed, chance = page.table("Good")[0], 0, 0, 0, 0, 0
     before, now = months(BASELINE_OF_CARS, plus(BASELINE_OF_CARS, 11)), months(*JUDGED_OF_CARS)
     for row in rows:
         good = row[0][:6]
@@ -387,7 +408,8 @@ def check_further(t, page):
         page.same(f"{good}, seller", row[3], t.name[seller])
         for text, value in zip(row[4].split(" to "), sold[seller]):
             page.same(f"{good}, sales to Russia", text, value)
-        found = search(t, *JUDGED_OF_CARS, good, seller)[1]
+        ways, found = search(t, *JUDGED_OF_CARS, good, seller)
+        chance += chance_of_search(ways)[1]
         first_leg = lambda says: [passed for name, passed in says["checks"].items() if name != "second_leg"]
         passed = [c for c, says in found.items() if False not in first_leg(says)]
         passed.sort(key=lambda c: mean(found[c]["way"][0]) - mean(found[c]["way"][1]))
@@ -401,7 +423,10 @@ def check_further(t, page):
         all_three += set(NEIGHBOURS) <= set(passed)
         any_of_them += bool(set(NEIGHBOURS) & set(passed))
     page.sentence(r"all three among them in (\d+) of (\d+) goods, and at least one of them in (\d+)", all_three, len(rows), any_of_them)
-    page.sentence(r"In all these searches together (\d+) countries passed", all_passed)
+    page.sentence(
+        r"In all these searches together (\d+) countries passed\. Where nothing has happened, it would be (.*?)\. The",
+        all_passed, chance,
+    )  # fmt: skip
     page.sentence(r"In (\d+) goods the largest rise to the three came from another one", elsewhere)
 
 
