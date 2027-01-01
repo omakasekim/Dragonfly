@@ -2,6 +2,11 @@
 
 All notable changes to Dragonfly. 0.X.0 brings features, 0.0.X fixes.
 
+## Unreleased
+
+- **Evidence:** "New Mexico", "New Jersey", "Northern Ireland", "Inner Mongolia" and "the State of Georgia" are no longer read as
+  Mexico, Jersey, Ireland, Mongolia and Georgia.
+
 ## 0.1.0 (2026-12-29)
 
 The first release.

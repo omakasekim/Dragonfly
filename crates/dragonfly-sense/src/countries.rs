@@ -225,6 +225,9 @@ const GROUPS: &[(&str, Group)] = &[
     ("Korea", Group::Korea),
 ];
 
+/// Places that bear the name of a country and are not that country.
+const OTHER_PLACES: &[&str] = &["Inner Mongolia", "New Jersey", "New Mexico", "Northern Ireland", "State of Georgia"];
+
 /// What is said of the goods and people of a country.
 const ADJECTIVES: &[(&str, &str)] = &[
     ("Afghan", "AFG"),
@@ -374,19 +377,21 @@ pub struct Mention {
 
 struct Named {
     words: Vec<String>,
-    who: Who,
+    /// `None` for a place that only shares the name.
+    who: Option<Who>,
     adjective: bool,
 }
 
 /// By the first word, the longest name first.
 static IN_TEXTS: LazyLock<HashMap<String, Vec<Named>>> = LazyLock::new(|| {
-    let country = |c: &str| Who::Country(c.parse().expect("a code of the table"));
-    let names = Country::all().map(|c| (c.name(), Who::Country(c), false));
+    let country = |c: &str| Some(Who::Country(c.parse().expect("a code of the table")));
+    let names = Country::all().map(|c| (c.name(), Some(Who::Country(c)), false));
     let more = MORE.iter().map(|(name, iso3)| (*name, country(iso3), false));
-    let groups = GROUPS.iter().map(|(name, g)| (*name, Who::Group(*g), false));
+    let groups = GROUPS.iter().map(|(name, g)| (*name, Some(Who::Group(*g)), false));
     let adjectives = ADJECTIVES.iter().map(|(name, iso3)| (*name, country(iso3), true));
+    let others = OTHER_PLACES.iter().map(|name| (*name, None, false));
     let mut out: HashMap<String, Vec<Named>> = HashMap::new();
-    for (name, who, adjective) in names.chain(more).chain(groups).chain(adjectives) {
+    for (name, who, adjective) in names.chain(more).chain(groups).chain(adjectives).chain(others) {
         // Lists turn a name around, texts do not.
         if name.contains(", ") || name.contains('(') {
             continue;
@@ -466,7 +471,9 @@ pub fn mentions(text: &str) -> Vec<Mention> {
         match named.and_then(|all| all.iter().find(fits)) {
             Some(n) => {
                 let end = words[i + n.words.len() - 1].at.end;
-                out.push(Mention { at: words[i].at.start..end, who: n.who, adjective: n.adjective });
+                if let Some(who) = n.who {
+                    out.push(Mention { at: words[i].at.start..end, who, adjective: n.adjective });
+                }
                 i += n.words.len();
             }
             None => i += 1,
@@ -511,6 +518,11 @@ mod tests {
         );
         assert_eq!(found("Japan, Korea, or Switzerland"), ["Japan=JPN", "Korea=Korea", "Switzerland=CHE"]);
         let none: [&str; 0] = [];
+        assert_eq!(
+            found("Albuquerque, New Mexico, Trenton, New Jersey, Northern Ireland and the State of Georgia"),
+            none
+        );
+        assert_eq!(found("New Zealand, Mexico, Jersey, Ireland and Georgia").len(), 5);
         assert_eq!(found("tableware of china, turkey meat and a jersey; it tells us"), none);
         assert_eq!(found("the Republic. Of China"), ["China=CHN"], "a sentence ends in between");
     }
