@@ -72,6 +72,102 @@ fn what_a_notice_says_is_accepted() {
     assert_eq!(v.published, Maybe::Known(on("2025-06-24")));
 }
 
+/// A number that stands beside another one, or that is only the end of one, is no rate that anybody has laid down.
+#[test]
+fn half_a_number_is_no_rate() {
+    for (words, claims) in [
+        ("1,000 percent", &[1.0, 0.5][..]),
+        ("1,000.5 percent", &[0.5, 1.0]),
+        (".5 percent", &[5.0]),
+        ("2 1/2 percent", &[2.0]),
+        ("2\u{bd} percent", &[2.0, 10.5]),
+        ("10 to 25 percent", &[10.0, 15.0, 25.0]),
+        ("10-25 percent", &[10.0, 15.0, 25.0]),
+        ("10\u{2013}25%", &[10.0, 15.0, 25.0]),
+        ("10 or 25 percent", &[10.0, 25.0]),
+        ("either 10 or 25 percent", &[10.0, 25.0]),
+        ("between 10 and 25 percent", &[10.0, 15.0, 25.0]),
+        ("10, 15, or 25 percent", &[10.0, 15.0, 25.0]),
+        ("50 percent of the rate of duty in column 1", &[50.0]),
+        ("50 percent of the otherwise applicable duty", &[50.0]),
+        ("25 percent on the value of the non-U.S. content", &[25.0]),
+        ("one-half of 25 percent", &[25.0, 12.5]),
+        ("25 percent in place of the additional duty", &[25.0]),
+    ] {
+        let laid = DUTY.replace("25 percent", words);
+        let n = notice(&plain().text.replace(DUTY, &laid));
+        let c = Court::new(&[&n]);
+        for claim in claims {
+            c.refuses(&n.duty(*claim, &["854231"], &[&laid]), "magnitude", "");
+        }
+    }
+    for (words, claim) in
+        [("1,000 percent", 1000.0), (".5 percent", 0.5), ("2 1/2 percent", 2.5), ("2\u{bd} percent", 2.5)]
+    {
+        let laid = DUTY.replace("25 percent", words);
+        let n = notice(&plain().text.replace(DUTY, &laid));
+        Court::new(&[&n]).accepts(&n.duty(claim, &["854231"], &[&laid]));
+    }
+}
+
+/// "Not exceeding 25 percent" says where a rate lies, and not which one it is.
+#[test]
+fn a_bound_is_no_rate() {
+    for words in [
+        "-25 percent",
+        "approximately 25 percent",
+        "less than 25 percent",
+        "more than 25 percent",
+        "a maximum 25 percent",
+        "not exceeding 25 percent",
+        "capped at 25 percent",
+        "25 percent or more",
+        "25 percent at most",
+        "25 percent per year",
+    ] {
+        let laid = DUTY.replace("25 percent", words);
+        let n = notice(&plain().text.replace(DUTY, &laid));
+        Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[&laid]), "magnitude", "");
+    }
+}
+
+/// What waits for somebody's word is not in force yet.
+#[test]
+fn a_duty_that_waits_for_somebody_is_not_in_force() {
+    for words in [
+        "once the Secretary has certified the finding",
+        "contingent on a finding of the Secretary",
+        "at the discretion of the Secretary",
+        "subject to approval by Congress",
+        "subject to the consent of the Commission",
+    ] {
+        let laid = DUTY.replace("July 1, 2025.", &format!("July 1, 2025, {words}."));
+        assert_ne!(laid, DUTY);
+        let n = notice(&plain().text.replace(DUTY, &laid));
+        let reason = "only proposes something, makes it depend on something";
+        Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[&laid]), "evidence[0].quote", reason);
+    }
+}
+
+/// "Products missing from Annex A" are all but those that stand there.
+#[test]
+fn goods_that_are_not_in_the_annex_are_not_its_goods() {
+    for words in [
+        " missing from Annex A",
+        " absent from Annex A",
+        " omitted from Annex A",
+        " outside the scope of Annex A",
+        " beyond those listed in Annex A",
+        ", save those listed in Annex A,",
+        ", but for those listed in Annex A,",
+    ] {
+        let laid = DUTY.replace(" listed in Annex A", words);
+        assert_ne!(laid, DUTY);
+        let n = notice(&plain().text.replace(DUTY, &laid));
+        Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[&laid]), "hs_codes", "");
+    }
+}
+
 /// The exceptions of every quoted sentence count, and not only those of the one that the first code hangs on.
 #[test]
 fn exceptions_of_the_second_measure_are_told_too() {

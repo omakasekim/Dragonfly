@@ -300,6 +300,8 @@ static PROPOSES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\b(?:up to|not to exceed|at least|no less than|not less than|no more than|not more than|a minimum of|a maximum of) \$?[0-9]",
         r"\bdirect(?:s|ed|ing)? (?:the|that)\b",
         r"\b(?:whether|unless and until|in the event)\b",
+        r"\bonce (?:an?|any|it|that|the|they|this)\b|\bcontingent (?:up)?on\b|\bat the discretion of\b",
+        r"\bsubject to (?:the )?(?:approval|certification|confirmation|consent|ratification)\b",
         r"\b(?:said|says|wrote|argued|asserted|alleged|claims?|claimed)\b|\bstated(?: that\b|:)",
     ])
 });
@@ -314,11 +316,18 @@ static NOT: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\b(?:not|nor|neither|never|nobody|without|cannot|none|no)\b|n't\b"));
 
 /// Words that look like a doubt or a "not" and are none. They are taken out before the others are looked for.
-pub(super) static HARMLESS: LazyLock<Regex> = LazyLock::new(|| {
+static HARMLESS: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
         r"\bwhether or not\b|\b(?:not|declin(?:e|es|ed|ing)|refus(?:e|es|ed|ing)) to (?:exempt|exclude)\b|\bnot (?:limited to|only|elsewhere|otherwise|later than|exceeding)\b|\bno later than\b|\bnos?\.? ?[0-9]|\bwithout (?:regard|prejudice|limitation)\b|\bif (?:they|it) (?:originates?|(?:are|is) exported|(?:are|is) originating)\b|\bif applicable\b|\b(?:unless|until) (?:such |the |these |this |those )?(?:actions?|dut(?:y|ies)|tariffs?|modifications?|they|it) (?:is|are) (?:expressly )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded|supplemented)(?:,? (?:or |and )?(?:reduced|modified|terminated|suspended|amended|revoked|superseded|rescinded|supplemented))*|\binconsistent with\b<240>\b(?:superseded|terminated|suspended|modified)(?:,? (?:or |and )?(?:superseded|terminated|suspended|modified))*|\bremoval, modification, continuance, or imposition of any\b|\bas (?:may be |it may be )?(?:further )?amended\b|\b(?:which|that) (?:could|may|might|would) (?:contribute|be used|enable|allow|generate)\b|\bwithdrawn from (?:a )?warehouse\b|\bwithdrawal from (?:a )?warehouse\b|\bmay [0-9]{1,2}\b|\b[0-9]{1,2} may [0-9]{4}\b|\bmay [0-9]{4}\b",
     )
 });
+
+/// Of "not exceeding 25 percent" only the "not" is harmless: what is left says that this is no rate.
+pub(super) fn harmless(low: &str) -> impl Iterator<Item = Range<usize>> {
+    HARMLESS
+        .find_iter(low)
+        .map(|m| m.start()..m.start() + m.as_str().strip_suffix(" exceeding").unwrap_or(m.as_str()).len())
+}
 
 /// That something applies from a day on, and not only "prices applicable in the Union" or "persons who apply for a licence".
 static TAKES_EFFECT: LazyLock<Regex> = LazyLock::new(|| {
@@ -336,7 +345,7 @@ static OF_DUTIES: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(?:duties|addit
 /// Where an exception begins.
 static CUE: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\b(?:with the exception of|except(?:ing| that| for| as| those| where| when| in)?|excluding|exclusive of|other than|unless|notwithstanding|provided that|provided, however|apart from|save for)\b",
+        r"\b(?:with the exception of|except(?:ing| that| for| as| those| where| when| in)?|excluding|exclusive of|other than|unless|notwithstanding|provided that|provided, however|apart from|save (?:as|for|that|those|where)|but for (?:those|the (?:articles|goods|products))|(?:absent|missing|omitted) from|outside (?:of )?(?:the scope of )?annex|beyond those<40>\bannex)\b",
     )
 });
 
@@ -346,8 +355,31 @@ static SHORT_EXCEPTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^excluding [^;:]{3,900}?, (?:currently |presently )falling (?:under|within)\b").expect("a pattern")
 });
 
-static PERCENT: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"([0-9]+(?:[.,][0-9]+)?) ?(?:%|per ?cent\b|percentage points?\b)"));
+/// With its fraction, its thousands and a point in front: the end of a number is another number.
+static PERCENT: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"((?:\b[0-9]+[ -])?\b[0-9]+/[0-9]+|\b[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?|[0-9]+[.,][0-9]+|\.?[0-9]+) ?(?:%|per ?cent\b|percentage points?\b)",
+    )
+});
+/// "An additional duty of 10 to 25 percent", "between 10 and 25 percent": the numbers that share their sign with the last one.
+static SHARED: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"\b(?:an?|additional|at|be|between|by|dut(?:y|ies)|either|from|is|of|rates?|tariffs?|to|valorem)((?: [0-9]{1,3}(?:\.[0-9]+)?,)* [0-9]{1,3}(?:\.[0-9]+)?)(?: ?- ?|,? (?:and|or|through|to) )[0-9]{1,3}(?:\.[0-9]+)? ?(?:%|per ?cent\b|percentage points?\b)",
+    )
+});
+/// "50 percent of the rate in column 1", "25 percent on the value of the steel content": a part of another duty or of a part of
+/// the value, and not of the value. Nor is "one half of 25 percent" the number that stands there.
+static OF_ANOTHER: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"(?:%|\bper ?cent)<60>\b(?:of|on|to|upon) (?:only )?(?:the value of )?(?:its |such |that |the |their )?(?:[\w.-]+ ){0,3}content\b|\b(?:half|thirds?|quarters?|fifths?|tenths?) of [0-9.,]+ ?(?:%|per ?cent\b)|(?:%|\bper ?cent) (?:times|divided by|multiplied by)\b|(?:%|\bper ?cent) of (?:an?|any|each|its|such|that|the|their|this) (?:(?:ad valorem|additional|anti-?dumping|applicable|base|column [0-9]|combined|corresponding|countervailing|current|customs|existing|full|general|import|mfn|most-favou?red-nation|normal|ordinary|otherwise|respective|total|usual) ){0,5}(?:difference|dut(?:y|ies)|rates?|tariffs?)\b",
+    )
+});
+/// "Not exceeding 25 percent", "approximately 25 percent", "25 percent or more": no rate, only where it lies.
+static BOUND: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(
+        r"\b(?:about|above|almost|approximately|around|at least|at most|below|capped at|exceeding|(?:greater|higher|less|lower|more) than|maximum|maximum of|minimum|minimum of|nearly|negative|not to exceed|over|roughly|under|up to)(?: an?)?(?: additional)? [0-9][0-9.,]* ?(?:%|per ?cent\b)|(?:^| )-[0-9][0-9.,]* ?(?:%|per ?cent\b)|(?:%|\bper ?cent)(?: ad valorem)?,? (?:or (?:above|below|greater|higher|less|lower|more)|at (?:least|most|the most)|(?:per|a|each) (?:year|month|week|day))\b",
+    )
+});
 static FROM_TO: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\bfrom ([0-9]+(?:\.[0-9]+)?) ?(?:%|percent) to ([0-9]+(?:\.[0-9]+)?) ?(?:%|percent)"));
 static ON_TOP: LazyLock<Regex> = LazyLock::new(|| {
@@ -358,7 +390,7 @@ static ON_TOP: LazyLock<Regex> = LazyLock::new(|| {
 static RAISED: LazyLock<Regex> = LazyLock::new(|| pattern(r"\b(?:increas(?:e|es|ed|ing)|rais(?:e|es|ed|ing))\b"));
 static TOTAL: LazyLock<Regex> = LazyLock::new(|| {
     pattern(
-        r"\b(?:sum of|net of|inclusive of|in lieu of|instead of|total of|combined (?:dut|rate|tariff|total)|minus|less the|whichever|the higher of)",
+        r"\b(?:sum of|net of|inclusive of|in lieu of|in place of|instead of|total of|combined (?:dut|rate|tariff|total)|minus|less the|whichever|the (?:greater|higher|lesser|lower) of)",
     )
 });
 static COMPOUND: LazyLock<Regex> = LazyLock::new(|| {
@@ -511,7 +543,7 @@ pub(super) fn blanked(low: &str, ranges: impl IntoIterator<Item = Range<usize>>)
 impl Sentence {
     pub fn read(text: &str) -> Sentence {
         let low = Low::of(text);
-        let mut harmless: Vec<_> = HARMLESS.find_iter(&low.text).map(|m| m.range()).collect();
+        let mut harmless: Vec<_> = harmless(&low.text).collect();
         harmless
             .extend(CONCESSIONS.find_iter(&low.text).filter(|m| !OF_DUTIES.is_match(m.as_str())).map(|m| m.range()));
         let all = blanked(&low.text, harmless);
@@ -779,9 +811,24 @@ fn behind_under(gap: &str) -> bool {
     })
 }
 
+/// The number before a percent sign: `25`, `12.5`, `12,5`, `.5`, `1,000`, `2 1/2`.
+fn value(s: &str) -> Option<f64> {
+    if let Some((above, below)) = s.split_once('/') {
+        let (whole, above) = above.split_once([' ', '-']).unwrap_or(("0", above));
+        let [whole, above, below] = [whole, above, below].map(|n| n.parse::<f64>().ok());
+        return Some(whole? + above? / below?);
+    }
+    // Three digits behind a comma are thousands, but nobody writes 0,125 for 125.
+    let mut groups = s.split('.').next()?.split(',');
+    let first = groups.next().filter(|g| !g.starts_with('0') && !g.is_empty());
+    let mut more = groups.peekable();
+    let thousands = first.is_some() && more.peek().is_some() && more.all(|g| g.len() == 3);
+    s.replace(',', if thousands { "" } else { "." }).parse().ok()
+}
+
 /// How high a duty is, from a text in small letters.
 pub(super) fn rate_in(main: &str) -> Rate {
-    let number = |s: &str| s.replace(',', ".").parse::<f64>().ok().filter(|v| *v > 0.0);
+    let number = |s: &str| value(s).filter(|v| v.is_finite() && *v > 0.0);
     if let Some(c) = FROM_TO.captures(main)
         && PERCENT.find_iter(main).count() == 2
         && let (Some(from), Some(to)) = (number(&c[1]), number(&c[2]))
@@ -793,11 +840,14 @@ pub(super) fn rate_in(main: &str) -> Rate {
         return Rate::Compound;
     }
     let mut all: Vec<f64> = PERCENT.captures_iter(main).filter_map(|c| number(&c[1])).collect();
+    all.extend(
+        SHARED.captures_iter(main).flat_map(|c| c[1].split([',', ' ']).filter_map(number).collect::<Vec<f64>>()),
+    );
     all.sort_by(f64::total_cmp);
     all.dedup();
     match all[..] {
         [] => Rate::NotStated,
-        [v] if TOTAL.is_match(main) => Rate::Total(v),
+        [v] if [&TOTAL, &OF_ANOTHER, &BOUND].iter().any(|r| r.is_match(main)) => Rate::Total(v),
         [v] if RAISED.is_match(main) => Rate::RaisedTo(v),
         [v] if ON_TOP.is_match(main) => Rate::Added(v),
         [v] => Rate::Plain(v),
@@ -1312,6 +1362,29 @@ mod tests {
             ("an additional duty of 12.5 percent net of the usual duty", Total(12.5)),
             ("additional duties of 10 percent and 25 percent", Several(vec![10.0, 25.0])),
             ("increase the additional duty to 50 percent", RaisedTo(50.0)),
+            ("an additional duty of 1,000 percent", Added(1000.0)),
+            ("an additional duty of 1,000.5 percent", Added(1000.5)),
+            ("an additional duty of 0,125 %", Added(0.125)),
+            ("an additional duty of .5 percent", Added(0.5)),
+            ("an additional duty of 2 1/2 percent", Added(2.5)),
+            ("an additional duty of 1/2 percent", Added(0.5)),
+            ("an additional duty of 1/0 percent", NotStated),
+            ("an additional duty of 10 to 25 percent", Several(vec![10.0, 25.0])),
+            ("an additional 10-25 % ad valorem duty", Several(vec![10.0, 25.0])),
+            ("an additional duty of between 10 and 25 percent", Several(vec![10.0, 25.0])),
+            ("additional duties of 7.5, 10, or 25 percent", Several(vec![7.5, 10.0, 25.0])),
+            ("an additional duty of 50 percent of the rate in column 1", Total(50.0)),
+            ("an additional duty of 50 percent of the otherwise applicable duty", Total(50.0)),
+            ("an additional duty of 25 percent on the value of the non-u.s. content", Total(25.0)),
+            ("an additional duty of 25 percent only on the steel content", Total(25.0)),
+            ("an additional duty of one-half of 25 percent", Total(25.0)),
+            ("an additional duty of the lesser of 25 percent or 10 dollars", Total(25.0)),
+            ("an additional duty of 50 percent of the value", Added(50.0)),
+            ("an additional duty of 25 percent on articles with a steel content of 2 kilograms", Added(25.0)),
+            // A number of something else shares nothing with the rate.
+            ("from july 1 to 31 an additional duty of 25 percent", Added(25.0)),
+            ("increase the additional duty on goods of chapter 72 to 50 percent", RaisedTo(50.0)),
+            ("goods of heading 8542 and 25 percent in addition to the usual duty", Added(25.0)),
             ("an additional duty of 6,5 % and EUR 45 per tonne", Compound),
             ("the duty provided in the applicable subheading + $0.22/watt", Compound),
             ("an additional duty", NotStated),

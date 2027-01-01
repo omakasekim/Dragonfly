@@ -315,6 +315,11 @@ impl Low {
                 c if c.is_ascii() => out.text.push(c.to_ascii_lowercase()),
                 c if c.is_whitespace() => out.text.push(' '),
                 c if is_invisible(c) => {}
+                // `2½` is 2 1/2 and not 21/2.
+                '¼'..='¾' | '⅐'..='⅞' | '↉' => {
+                    out.text.push(' ');
+                    out.text.push_str(any_ascii::any_ascii_char(c));
+                }
                 c => out.text.push_str(&any_ascii::any_ascii_char(c).to_ascii_lowercase()),
             }
             out.from.extend(std::iter::repeat_n(i as u32, out.text.len() - before));

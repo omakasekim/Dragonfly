@@ -1387,7 +1387,8 @@ impl<'a> Court<'a> {
                 Rate::Total(v) => self.refuse(
                     "magnitude",
                     format!(
-                        "In the {} of the notice the usual duty is counted in, or something is taken off: “{words}”",
+                        "In the {} of the notice the usual duty is counted in, something is taken off, or it names no \
+                         exact part of the whole value: “{words}”",
                         percent(v)
                     ),
                     to_do,

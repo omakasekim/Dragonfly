@@ -6,6 +6,13 @@ All notable changes to Dragonfly. 0.X.0 brings features, 0.0.X fixes.
 
 - **Evidence:** "New Mexico", "New Jersey", "Northern Ireland", "Inner Mongolia" and "the State of Georgia" are no longer read as
   Mexico, Jersey, Ireland, Mongolia and Georgia.
+- **Evidence:** a rate is accepted only if it is the whole number that the notice lays down. "1,000 percent" passed as 1, "2½ percent"
+  as 2 and ".5 percent" as 5. So did one end of "10 to 25 percent", the 50 of "50 percent of the rate in column 1", the 25 of "25
+  percent on the value of the steel content", and bounds such as "not exceeding 25 percent".
+- **Evidence:** goods "missing from Annex A", "outside the scope of Annex A" or behind "save those listed in Annex A" were taken for
+  the goods of Annex A. They are refused.
+- **Evidence:** a duty that waits for somebody is not in force: "once the Secretary has certified", "contingent on", "at the
+  discretion of", "subject to approval".
 
 ## 0.1.0 (2026-12-29)
 

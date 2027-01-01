@@ -14,7 +14,7 @@ use regex::Regex;
 use super::clauses;
 use super::codes::{Cover, Found};
 use super::dates::{self, Role};
-use super::phrases::{HARMLESS, NARROWED, NEXT_ONE, PARTS, Rate, SOME_BEFORE, Says, Sentence, blanked, rate_in};
+use super::phrases::{NARROWED, NEXT_ONE, PARTS, Rate, SOME_BEFORE, Says, Sentence, blanked, harmless, rate_in};
 use super::text::Low;
 use crate::countries::{self, Who};
 
@@ -164,7 +164,7 @@ pub(super) fn of_annex(s: &Sentence, at: usize, duty: Option<f64>, day: Date) ->
     let Some(at) = at.checked_sub(s.shift) else { return Stance::Silent };
     let low = Low::of(&s.text);
     let Some(m) = PARTS.find_at(&low.text, at).filter(|m| m.start() == at) else { return Stance::Silent };
-    let all = blanked(&low.text, HARMLESS.find_iter(&low.text).map(|m| m.range()));
+    let all = blanked(&low.text, harmless(&low.text));
     let text = format!("{}{HERE}{}", &all[..m.start()], &all[m.end()..]);
     let clauses: Vec<String> =
         clauses::split(&text).into_iter().map(|c| text[c].to_string()).filter(|c| c.contains(HERE)).collect();
@@ -295,7 +295,7 @@ fn begins_later(clause: &str, day: Date) -> bool {
 /// reads as if it stood there alone. `spans`: all names of this kind, and whether they are meant.
 fn marked(s: &Sentence, spans: Vec<(Range<usize>, bool)>, next: &Regex) -> Vec<String> {
     let low = Low::of(&s.text);
-    let all = blanked(&low.text, HARMLESS.find_iter(&low.text).map(|m| m.range()));
+    let all = blanked(&low.text, harmless(&low.text));
     let mut text = String::with_capacity(all.len());
     let mut done = 0;
     let mut spans = spans.into_iter().peekable();

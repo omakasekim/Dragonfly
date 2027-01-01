@@ -102,7 +102,8 @@ The program refuses what it cannot read or does not understand. As far as we kno
 - **Goods in words**, or by the numbers of the control list (ECCN), for which there is no official table to customs codes.
 - **Measures that say how high only in another document**, and rates that stand in a text beside a table of countries.
 - **Duties that are not only a part of the value**, such as 40 euros a tonne: only `not_stated`. The same goes for duties that are
-  raised from one rate to another.
+  raised from one rate to another, that are a part of another duty or of the value of some content, and for a number that is only
+  a bound ("not exceeding 25 percent").
 - **Duties that end, quotas, and closed straits**: no shock at all.
 - **Orders against dumping and subsidies of the United States**, which are worded in another way.
 - **Unusual wording.** A sentence that the program does not know lays nothing down. One that lays two measures down is read with the
