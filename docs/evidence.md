@@ -49,7 +49,7 @@ answer says what.
 | `instrument` | What the sentence does: a duty, a ban or a licence, on imports or on exports |
 | `hs_codes` | Each code stands in the sentence or in the list that belongs to it, and in no exception. The edition of the codes is the one in which the notice was printed |
 | `magnitude` | How much comes on top of the duty of the day before. "Raised to 100 percent" is not 100 percent more, and can only be `not_stated` |
-| `timestamp_utc` | The day on which this measure begins for these goods, and nothing suspended, ended or changed it before |
+| `timestamp_utc` | The day on which this measure begins for these goods, as it is written and not counted from another day, and nothing suspended, ended or changed it before |
 
 What makes a quote worthless although its words are there: the sentence only proposes, reports, denies, suspends or makes an
 exception; or it only mentions a measure while it orders something else, as in "goods for which a licence is required shall be

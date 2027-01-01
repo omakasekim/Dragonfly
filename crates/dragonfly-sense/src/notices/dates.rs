@@ -54,6 +54,14 @@ static ELSEWHERE: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a pattern")
 });
 
+/// "30 days after July 1, 2025", "one year from July 1, 2025", "after July 1, 2025": what happens then happens on another day.
+static ANOTHER_DAY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:\b(?:days?|weeks?|months?|years?) (?:after|following|from)|\bafter)(?: the)?\s*$")
+        .expect("a pattern")
+});
+static ON_OR_AFTER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:on|at),? (?:or|and),? after\s*$").expect("a pattern"));
+
 /// Every day that a text names, where it stands, and what happens on it.
 pub fn days(text: &str) -> Vec<(Range<usize>, Date, Role)> {
     let mut out: Vec<(Range<usize>, Date, Role)> = Vec::new();
@@ -93,6 +101,7 @@ pub fn days(text: &str) -> Vec<(Range<usize>, Date, Role)> {
         let role = match (last(&BEGIN), last(&END)) {
             (Some(b), Some(e)) if b < e => Role::Ends,
             (Some(_), _) if ELSEWHERE.is_match(before) => Role::Other,
+            (Some(_), _) if ANOTHER_DAY.is_match(before) && !ON_OR_AFTER.is_match(before) => Role::Other,
             (Some(_), _) => Role::Begins,
             (None, Some(_)) => Role::Ends,
             (None, None) => Role::Other,
@@ -126,6 +135,10 @@ mod tests {
             ),
             ("This rule is effective on May 19, 2023.", vec![("2023-05-19", Role::Begins)]),
             ("It shall apply from 16 May 2025.", vec![("2025-05-16", Role::Begins)]),
+            ("effective 30 days after July 1, 2025", vec![("2025-07-01", Role::Other)]),
+            ("effective one year from July 1, 2025", vec![("2025-07-01", Role::Other)]),
+            ("effective on a day to be announced after July 1, 2025", vec![("2025-07-01", Role::Other)]),
+            ("effective for goods entered on and after July 1, 2025", vec![("2025-07-01", Role::Begins)]),
             ("until 31 December 2025", vec![("2025-12-31", Role::Ends)]),
             ("an omission in the rule that became effective February 24, 2023", vec![("2023-02-24", Role::Other)]),
             ("the order which takes effect on March 4, 2025", vec![("2025-03-04", Role::Other)]),

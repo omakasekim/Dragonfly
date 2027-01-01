@@ -13,6 +13,8 @@ All notable changes to Dragonfly. 0.X.0 brings features, 0.0.X fixes.
   the goods of Annex A. They are refused.
 - **Evidence:** a duty that waits for somebody is not in force: "once the Secretary has certified", "contingent on", "at the
   discretion of", "subject to approval".
+- **Evidence:** "effective 30 days after July 1, 2025" does not begin on July 1, 2025. The day that a notice counts from was accepted
+  as the first day of the measure.
 
 ## 0.1.0 (2026-12-29)
 

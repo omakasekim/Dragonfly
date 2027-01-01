@@ -149,6 +149,20 @@ fn a_duty_that_waits_for_somebody_is_not_in_force() {
     }
 }
 
+/// The day that a notice counts from is not the one on which the duty begins.
+#[test]
+fn a_day_to_count_from_is_not_the_first_day() {
+    let day = "with respect to goods entered on or after July 1, 2025";
+    for words in
+        ["30 days after July 1, 2025", "one year from July 1, 2025", "on a day to be announced after July 1, 2025"]
+    {
+        let laid = DUTY.replace(day, words);
+        assert_ne!(laid, DUTY);
+        let n = notice(&plain().text.replace(DUTY, &laid));
+        Court::new(&[&n]).refuses(&n.duty(25.0, &["854231"], &[&laid]), "timestamp_utc", "");
+    }
+}
+
 /// "Products missing from Annex A" are all but those that stand there.
 #[test]
 fn goods_that_are_not_in_the_annex_are_not_its_goods() {
