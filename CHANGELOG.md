@@ -15,6 +15,8 @@ All notable changes to Dragonfly. 0.X.0 brings features, 0.0.X fixes.
   discretion of", "subject to approval".
 - **Evidence:** "effective 30 days after July 1, 2025" does not begin on July 1, 2025. The day that a notice counts from was accepted
   as the first day of the measure.
+- **Evidence:** a rate raised from 7.5 to 17.6 percent is 10.1 percent more. The right claim was refused where the computer's
+  difference of the two is off in the last digit.
 
 ## 0.1.0 (2026-12-29)
 

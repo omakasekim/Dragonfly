@@ -1357,7 +1357,8 @@ impl<'a> Court<'a> {
             let words = short(words, 400);
             match rate {
                 Rate::Added(v) if v == duty => found = Some((i, row)),
-                Rate::Raised { from, to } if to - from == duty => found = Some((i, row)),
+                // 17.6 - 7.5 is not quite 10.1 in the computer.
+                Rate::Raised { from, to } if (to - from - duty).abs() < 1e-9 => found = Some((i, row)),
                 Rate::Added(v) => self.refuse(
                     "magnitude",
                     format!("The notice adds {}, and not {}: “{words}”", percent(v), percent(duty)),

@@ -874,6 +874,12 @@ fn rates_that_the_notice_does_not_give() {
     let n = notice(raised);
     let c = Court::new(&[&n]);
     assert_eq!(c.judge(&n.duty(50.0, &["854231"], &[raised])).outcome, Outcome::Refused);
+    c.accepts(&n.duty(25.0, &["854231"], &[raised]));
+    let raised = raised.replace("from 25 percent to 50", "from 7.5 percent to 17.6");
+    let n = notice(&raised);
+    let c = Court::new(&[&n]);
+    c.accepts(&n.duty(10.1, &["854231"], &[&raised]));
+    assert_eq!(c.judge(&n.duty(10.0, &["854231"], &[&raised])).outcome, Outcome::Refused);
 }
 
 #[test]
