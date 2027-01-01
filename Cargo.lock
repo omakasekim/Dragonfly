@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "dragonfly"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "clap_complete",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "dragonfly-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cc",
  "duckdb",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "dragonfly-model"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dragonfly-core",
  "flate2",
@@ -629,7 +629,7 @@ dependencies = [
 
 [[package]]
 name = "dragonfly-sense"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "any_ascii",
  "csv",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "dragonfly-trace"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "dragonfly-core",
  "dragonfly-model",
